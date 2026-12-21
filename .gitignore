@@ -1,0 +1,99 @@
+# ==========================================
+# SAM — Personal AI Companion (.gitignore)
+# Strict privacy-first rules: NEVER commit
+# secrets, personal memories, logs, or media
+# ==========================================
+
+# --- Private User Data & Runtime State ---
+data/
+logs/
+backups/
+updates/
+plugins/*
+!plugins/README.md
+config/local.*
+config/*.local.*
+config/secrets.*
+
+# --- Secrets, Credentials & Keys ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+*.cer
+*.jks
+*.keystore
+credentials.json
+secrets.json
+secrets.toml
+secrets.yaml
+token.json
+*secret*
+*credential*
+
+# --- Databases & Encrypted Memory Stores ---
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlcipher
+*.enc
+
+# --- Personal Media & Voice / Avatar Assets ---
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.onnx
+*.pth
+*.pt
+*.safetensors
+*.gguf
+*.bin
+
+# --- Python Environments & Caches ---
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+htmlcov/
+.coverage
+.coverage.*
+
+# --- Node / Frontend (if used later) ---
+node_modules/
+
+# --- OS & Editor Artifacts ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.tmp
+*.bak
+.vscode/*
+!.vscode/extensions.json
+.idea/

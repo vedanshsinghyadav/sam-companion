@@ -1,0 +1,167 @@
+# SAM — System Architecture
+
+> **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
+> **Implementation Status:** Blueprint only (no code or folders created yet).
+
+---
+
+## 1. Architecture Goals (In Plain Language)
+
+Think of SAM like a **modern desk setup with plug-in accessories**:
+
+- The **desk** (Core Engine) provides power, organization, and safety rules.
+- The **accessories** (Voice, Avatar, Memory, AI Models, PC Control, Research, Browser, Plugins) plug into standard sockets (documented **Extension Interfaces**).
+- If you unplug the webcam/avatar or switch speakers/voice, the desk keeps working smoothly.
+- No accessory is allowed to secretly take over your computer or erase SAM's personality.
+
+---
+
+## 2. High-Level System Diagram
+
+```mermaid
+flowchart TD
+    User["User (Dashboard / Chat / Voice)"] --> UI["Presentation Layer (UI / Avatar / CLI)"]
+    UI --> Core["Core Engine & Lifecycle Manager"]
+
+    Core --> EventBus["Internal Event Bus & Permission Gate"]
+    Core --> Resource["Resource & Power Monitor"]
+    Core --> Config["Configuration & Backup Manager"]
+    Core --> Logger["Privacy-Safe Logger"]
+
+    EventBus --> Personality["Personality Core & Mode Manager"]
+    EventBus --> Models["AI Model Adapter Interface"]
+    EventBus --> Memory["Encrypted Local Memory Store"]
+    EventBus --> Voice["Voice Engine & Voice Profiles"]
+    EventBus --> PCControl["PC Control (SCAN-REPORT-APPROVE-EXECUTE-VERIFY)"]
+    EventBus --> Research["Research Module"]
+    EventBus --> Browser["Browser Integration Module"]
+    EventBus --> Plugins["Plugin Host & Extensions"]
+```
+
+---
+
+## 3. All 17 Required Modular Areas
+
+Every single required area gets its own clear home. Core source code (`src/sam/`) is strictly separated from your personal runtime data (`data/`, `logs/`, `backups/`) so updating code never wipes your memories or settings.
+
+| # | Area | Planned Folder | Responsibility | Editable Without Core Code? |
+|---|---|---|---|---|
+| 1 | **Core engine** | `src/sam/core/` | App startup/shutdown, event bus, module registry, health checks, graceful degradation | No (core), controlled by config |
+| 2 | **Personality** | `src/sam/personality/` + `config/personality/` | Immutable Constitution validator + mode rules + user presentation preferences | Presentation yes; core identity protected |
+| 3 | **Voice engine & voice profiles** | `src/sam/voice/` + `data/voice_profiles/` | Pluggable STT/TTS adapters, speed/pitch/expression settings, importable compatible voice profiles | Yes (swap profiles & tune via dashboard) |
+| 4 | **Avatar** | `src/sam/avatar/` + `data/avatars/` | Avatar renderer adapter, appearance packs, animation triggers, idle/off fallback | Yes (swap compatible packs & settings) |
+| 5 | **Memory** | `src/sam/memory/` + `data/memory/` | Encrypted short-term/long-term memory, search, view, edit, export, delete | Yes (manage via dashboard/user controls) |
+| 6 | **AI models** | `src/sam/models/` + `config/models/` | Common adapter for local (and optional opt-in cloud) models, streaming, context limits | Yes (switch compatible models & settings) |
+| 7 | **PC control** | `src/sam/pc_control/` | Windows actions strictly behind `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` | Permissions/enablement yes |
+| 8 | **Research** | `src/sam/research/` | Structured web/doc research workflows with source citations and explicit network consent | Enable/disable & settings yes |
+| 9 | **Browser integration** | `src/sam/browser/` | Consent-gated browser assistance (only when explicitly authorized) | Enable/disable & permissions yes |
+| 10 | **Plugins & extensions** | `src/sam/plugins/` + `plugins/` | Manifest validator, permission gate, install/uninstall/enable/disable compatible plugins | Yes (install/remove compatible plugins) |
+| 11 | **Configuration** | `config/` | User settings, module toggles, resource profiles, schema-validated TOML/JSON | Yes (dashboard or config file) |
+| 12 | **User data** | `data/` *(gitignored)* | Encrypted memories, imported voice profiles, avatars, user files — never committed to Git | Yes (user-owned local data) |
+| 13 | **Logs** | `logs/` *(gitignored)* | Rotating, privacy-redacted diagnostic and audit logs | Retention/verbosity yes |
+| 14 | **Backups** | `backups/` *(gitignored)* | Versioned snapshots of config, encrypted memory, and module manifests for rollback | Yes (restore from dashboard/CLI) |
+| 15 | **Tests** | `tests/` | Unit, integration, regression, edge-case, security, privacy, and performance tests | N/A (dev & release verification) |
+| 16 | **Documentation** | `docs/` + root `.md` files | Architecture, policies, guides, release reports, security/perf audits | N/A (kept updated per version) |
+| 17 | **Updates** | `src/sam/updates/` + `updates/` | Version checking, backup-before-update, compatibility checks, module updates, rollback | Yes (update compatible modules safely) |
+
+> **Golden Rule of Separation:** Nothing inside `data/`, `logs/`, `backups/`, or `.env` (if ever created) may ever be tracked by Git.
+
+---
+
+## 4. Planned Top-Level Directory Layout
+
+```text
+<SAM_ROOT>/
+├── README.md
+├── SAM_MASTER_BLUEPRINT.md
+├── ARCHITECTURE.md
+├── PERSONALITY_CONSTITUTION.md
+├── SECURITY_POLICY.md
+├── PRIVACY_POLICY.md
+├── TESTING_STRATEGY.md
+├── GITHUB_WORKFLOW.md
+├── VERSION_ROADMAP.md
+├── CHANGELOG.md
+├── pyproject.toml              # (Added in V1) Project metadata, deps, ruff/pytest config
+├── .gitignore                  # (Added in V1) Strictly blocks data/, logs/, backups/, secrets
+├── src/
+│   └── sam/
+│       ├── core/               # Lifecycle, event bus, module loader, resource monitor
+│       ├── personality/        # Constitution lock, mode engine, prompt builder
+│       ├── voice/              # STT/TTS interfaces & profile manager
+│       ├── avatar/             # Avatar interface & pack loader
+│       ├── memory/             # Memory interface & encrypted storage
+│       ├── models/             # LLM provider interface & router
+│       ├── pc_control/         # Safe action pipeline & permission gate
+│       ├── research/           # Research workflows
+│       ├── browser/            # Browser integration adapter
+│       ├── plugins/            # Plugin host, manifest & sandbox checks
+│       └── updates/            # Safe updater & rollback manager
+├── config/                     # Default & schema templates (no personal secrets)
+├── plugins/                    # User-installed compatible plugins (gitignored except README)
+├── data/                       # Private user data & encrypted memory (GITIGNORED)
+├── logs/                       # Local rotating logs (GITIGNORED)
+├── backups/                    # Config & memory snapshots (GITIGNORED)
+├── updates/                    # Staged update packages & rollback metadata (GITIGNORED)
+├── tests/                      # Automated test suites mirroring src/sam/
+└── docs/
+    ├── releases/               # Per-version test, security, performance reports
+    └── guides/                 # Beginner setup, backup, restore, plugin guides
+```
+
+---
+
+## 5. How Extension Interfaces Work (Beginner Explanation)
+
+An **Extension Interface** is simply a clear "plug shape" (a Python protocol/abstract base class + a versioned manifest file). Any module that fits that shape can be loaded by SAM without editing the Core Engine.
+
+Planned core interfaces:
+
+1. **`ModelProvider`** — Takes conversation context + personality instructions, returns text (or stream), reports local vs. cloud status and resource cost.
+2. **`VoiceInputProvider` (STT)** — Converts mic audio (only when user activates listening!) into text + language hint.
+3. **`VoiceOutputProvider` (TTS)** — Converts text + emotion/expression hint + voice profile (`speed`, `pitch`, `style`) into audio.
+4. **`AvatarProvider`** — Receives mood/speaking state and displays lightweight 2D/3D visuals (or no-op when disabled).
+5. **`MemoryStore`** — Stores, searches, edits, exports, and deletes encrypted memory records with user consent tags.
+6. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await user approval token, `execute()`, and `verify()`.
+7. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
+
+> **Honest Scope Caveat:** If you want a totally new kind of feature (for example, controlling a brand-new smart-home device SAM has never supported), someone still has to write a compatible plugin for it. What this architecture guarantees is that once that plugin exists, you can install, enable, configure, update, or remove it without modifying SAM's core code.
+
+---
+
+## 6. Resource-Aware Operating Modes
+
+Because the target laptop had only **`2.62 GB` free RAM** during inspection (out of `15.38 GB` visible) and shares an `8 GB` RTX 5060 GPU with Windows/games, SAM uses adaptive operating modes:
+
+| Mode | Trigger | Behavior |
+|---|---|---|
+| **Normal Mode** | AC power, healthy free RAM/VRAM, low CPU load | Active UI, optional voice/avatar, standard local model if enabled |
+| **Eco / Battery Mode** | Running on battery or elevated thermals | Lower polling rate, pause non-essential animations, prefer lightweight models |
+| **Low-Resource Mode** | Free RAM or VRAM drops below configured threshold | Unload heavy optional modules (avatar/local LLM/TTS), keep text core alive |
+| **Gaming / Focus Mode** | User toggle or detected fullscreen game/app (opt-in) | Minimal idle tray footprint, zero GPU/VRAM usage, mute proactive pings |
+| **Offline Mode** | No internet or user lock | Disable research/browser/cloud adapters automatically; local core continues |
+
+If a requested feature cannot run because RAM/VRAM is too low, SAM **degrades gracefully**: she tells the user honestly in plain language (e.g., *"I don't have enough free memory for local voice right now, so I switched to text mode"*) instead of crashing Windows or lagging the laptop.
+
+---
+
+## 7. Data Flow Rules
+
+1. **Every user request** enters through the Core Engine → checks active mode & permissions → attaches Personality Core context → routes to allowed modules.
+2. **No module bypasses the Permission Gate.** For example, a plugin cannot silently call PC Control, read Memory, or access the microphone.
+3. **Every PC action** pauses for explicit user approval between `REPORT` and `EXECUTE`.
+4. **Every external/cloud call** (if ever enabled by the user) must carry a visible badge showing *what* is sent and *which* provider receives it.
+5. **Independent failures stay isolated.** If a voice pack or plugin fails to load, SAM disables that module, logs a privacy-safe error, notifies the user, and keeps running.
+
+---
+
+## 8. Architecture Open Questions
+
+See full list in [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md#9-open-questions-require-user-decision-beforeduring-early-versions). Key architecture decisions still open:
+- `OQ-03` Local AI model runtime (`ollama` vs `llama.cpp` vs multi-adapter)
+- `OQ-05` Desktop UI framework (`PySide6`, `Tauri`, `CustomTkinter`, local web UI)
+- `OQ-06` / `OQ-07` STT and TTS engines + voice profile packaging format
+- `OQ-08` Avatar rendering technology
+- `OQ-09` Database & encryption key architecture
+- `OQ-11` Plugin sandboxing / subprocess isolation model
+- `OQ-10` Concrete RAM/CPU/VRAM threshold numbers (to be benchmarked starting in V1)

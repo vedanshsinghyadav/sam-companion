@@ -1,0 +1,87 @@
+# SAM — Privacy Policy (Local-First Data Contract)
+
+> **Status:** Foundational Privacy Promise (applies from V1 onward)
+> **In One Sentence:** Your conversations, memories, voice, settings, and files belong strictly to **you** — they stay on your computer by default and are never silently collected or uploaded.
+
+---
+
+## 1. Local-First & Free-by-Default Promise
+
+- **No mandatory account or cloud subscription.**
+- **No hidden analytics, telemetry, crash auto-upload, or tracking pixels.**
+- **No selling, sharing, or training external models on your personal data.**
+- **No uploading private user data to GitHub** — ever.
+- Core features (startup, configuration, personality core, local memory management, resource monitoring, and offline local AI when installed) run on your Windows 11 PC without needing internet access.
+
+---
+
+## 2. What Data Exists & Where It Lives
+
+| Data Type | Storage Location | Encrypted? | Leaves Your PC? |
+|---|---|---|---|
+| **Core settings & module toggles** | `config/` (non-secret templates tracked; personal overrides gitignored) | Optional for sensitive fields | Never |
+| **Conversations & personal memories** | `data/memory/` *(gitignored)* | **Yes (mandatory)** | Only if you explicitly enable & confirm a cloud AI request |
+| **Voice profiles (imported)** | `data/voice_profiles/` *(gitignored)* | Sensitive metadata protected | Never |
+| **Voice recordings (if you opt in to save)** | Off by default — never recorded covertly | If saved, **Yes** | Never without explicit opt-in |
+| **Avatar assets** | `data/avatars/` *(gitignored)* | No (visual assets) | Never |
+| **Diagnostic & audit logs** | `logs/` *(gitignored)* | Redacted by default | Never |
+| **Backups** | `backups/` *(gitignored)* | **Yes** when containing memories/secrets | Only if *you* manually copy them |
+| **API keys (optional cloud only)** | OS credential store / untracked local secret store | **Yes** | Sent only as auth header to the provider you chose |
+
+---
+
+## 3. Your Memory Rights (Full User Control)
+
+Whenever the Memory module is active (planned starting V4–V8), SAM must give you easy controls to:
+
+1. **View** every memory stored about you in plain language (including why it was saved and when).
+2. **Edit** or correct any memory.
+3. **Delete** individual memories, topics, or **wipe all memory** completely (with clear confirmation).
+4. **Export** your memories into a readable, user-owned format (e.g., JSON/Markdown) and choose whether the export is encrypted.
+5. **Pause / Incognito Chat** so sensitive conversations are never saved to long-term memory.
+6. **Consent Before Saving Sensitive Facts** (such as health, finances, private relationships, or passwords — passwords must never be saved to memory at all).
+
+---
+
+## 4. Camera, Microphone & Screen Privacy
+
+- **Off by default.**
+- **Zero covert recording.**
+- **Clear visual indicator** whenever the microphone or camera is actively listening/watching.
+- **Instant stop button / hotkey** plus automatic release when switching to Gaming/Focus Mode or closing SAM.
+- **No silent screenshots or keylogging.** Screen inspection only happens if you explicitly trigger it and approve it through the safety gate.
+
+---
+
+## 5. Transparent Cloud Usage & Data Routing
+
+SAM is free and offline-first by default. If you later *choose* to enable an online feature (Research, Browser integration, Update check, or an optional Cloud AI provider):
+
+- You must **explicitly opt in** for that feature.
+- SAM clearly labels **LOCAL** vs. **CLOUD** responses so you always know where a message went.
+- Before sending personal memory or files to a cloud provider, SAM tells you *what* will be sent and *to whom*.
+- Switching to **Offline Mode** instantly cuts all outbound requests from SAM.
+
+*(Whether any optional cloud AI adapter is allowed at all in early versions is tracked as **`OQ-04`** in [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md).)*
+
+---
+
+## 6. Privacy in Logs & GitHub Releases
+
+- Default logs record **operational facts** (e.g., `module voice disabled`, `RAM low: 1.8 GB free`), **never** message contents, voice transcripts, API keys, or personal memories.
+- Automated `.gitignore` rules plus secret scanning prevent accidental commits of:
+  - `data/`
+  - `logs/`
+  - `backups/`
+  - `.env` / credential files
+  - personal voice/audio/image captures
+  - exported conversation histories
+- Before every GitHub push, inspect `git status` and `git diff` to double-check that zero private data is staged.
+
+---
+
+## 7. Open Privacy Questions
+
+- **`OQ-04`** Optional cloud AI fallback policy (strictly offline vs. opt-in per-request cloud).
+- **`OQ-09`** Memory encryption recovery UX (what happens if you forget your local passphrase).
+- **`OQ-12`** Encrypted backup retention policy and whether you want manual off-device backups.
