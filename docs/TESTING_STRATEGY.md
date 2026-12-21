@@ -1,6 +1,6 @@
 # SAM — Testing & Security Verification Strategy
 
-> **Status:** Foundation Strategy (No application code or tests exist yet — zero tests have been run)
+> **Status:** Active Strategy — **V1 (`v0.1.0`) test suite implemented and executed** (`46` tests, `89%` coverage; see [V001_RELEASE_REPORT.md](releases/V001_RELEASE_REPORT.md)).
 > **Core Rule:** **Never mark a version complete just because the app opens.** Never fabricate test results or claim "100% bug-free" / exhaustive testing of every theoretical possibility.
 
 ---

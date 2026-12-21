@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "app": {
+    "name": "SAM",
+    "version": "0.1.0",
+    "roadmap_version": "V1"
+  },
+  "modes": {
+    "personality_mode": "companion",
+    "resource_mode": "normal",
+    "network_mode": "offline"
+  },
+  "personality": {
+    "language_mix": "mirror",
+    "warmth": "balanced",
+    "playfulness": "moderate",
+    "response_length": "adaptive",
+    "quiet_hours": {
+      "enabled": false,
+      "start": "23:00",
+      "end": "07:00"
+    }
+  },
+  "logging": {
+    "level": "INFO",
+    "max_bytes": 1048576,
+    "backup_count": 3,
+    "redact_sensitive": true
+  },
+  "resources": {
+    "low_ram_free_mb": 2048,
+    "eco_on_battery": true,
+    "lazy_gpu_checks": true
+  },
+  "modules": {
+    "personality": { "enabled": true },
+    "resources": { "enabled": true },
+    "diagnostics": { "enabled": true }
+  }
+}

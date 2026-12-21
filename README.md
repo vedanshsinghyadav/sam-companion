@@ -1,108 +1,138 @@
+<div align="center">
+
 # SAM — Personal AI Companion
 
-> **Status:** Prompt 04 — Migrated & Ready for Initial Public Push (No application code written yet)
-> **Application Code:** Not started (V1 `v0.1.0` awaits user approval)
-> **Public GitHub Repo:** `https://github.com/vedanshsinghyadav/sam-companion.git` *(created PUBLIC & empty; `origin` separated; push awaits approval)*
+**Local-first, modular, privacy-first Windows desktop AI companion**
+
+*Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
+
+![Version](https://img.shields.io/badge/version-v0.1.0%20(V1)-blue)
+![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
+![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
+![Status](https://img.shields.io/badge/status-V1%20foundation-informational)
+
+</div>
 
 ---
 
-## What is SAM?
+## What Is SAM?
 
-**SAM** is a fresh, ground-up Windows desktop AI companion designed to be:
+**SAM** is a ground-up Windows 11 desktop AI companion designed around three non-negotiable promises:
 
-- **Personal and emotionally expressive:** Warm, affectionate, playful, curious, mature, and honest — communicating naturally in English, Hindi, and Hinglish while remaining transparent that she is an AI, not a human.
-- **Private and local-first:** Runs locally on your PC wherever possible, works free by default with no mandatory paid APIs, encrypts sensitive local data, and never spies on your camera, microphone, or files.
-- **Modular and easy to manage:** Separated into clear modules (personality, voice, avatar, memory, AI models, PC control, plugins, and more) so you can configure, enable, disable, back up, and update compatible parts without editing core source code.
-- **Resource-aware:** Built specifically to respect laptop RAM, VRAM, CPU, battery, and thermals on an ASUS ROG Strix G16 (never assuming all 16 GB RAM or 8 GB VRAM is free).
-- **Safe and user-controlled:** Every PC control action follows the mandatory safety chain: **SCAN → REPORT → APPROVE → EXECUTE → VERIFY**. SAM can never grant herself extra permissions.
-- **Built to last across 100 versions (`V1`–`V100` / `v0.1.0`–`v10.0.0`):** Every release must pass strict testing, security, privacy, and performance gates before it can be marked complete.
-
-> **Important Honesty Note:** Installing and configuring an *already-developed compatible module* will not require editing the core app. However, creating a *brand-new capability* that does not exist yet still requires writing compatible code for that module or plugin.
+- **Consistent Identity:** A permanent, protected [Personality Constitution](docs/PERSONALITY_CONSTITUTION.md) (Rev `2.0`) — warm, affectionate, playful, mature, independent-minded, and fluent across **English, Hindi, and Hinglish**, while always honest that she is an AI, not a human.
+- **Privacy & Control:** Local-first, offline by default, free by default (no mandatory paid APIs), no covert mic/camera access, and strict user approval (`SCAN → REPORT → APPROVE → EXECUTE → VERIFY`) for future PC control.
+- **Modular & Lightweight:** Cleanly separated modules built to respect shared laptop RAM/VRAM (never assuming full 16 GB RAM or 8 GB VRAM is free).
 
 ---
 
-## Project Location Status
+## V1 (`v0.1.0`) — What Works Today
 
-- **Old repository (strictly protected):** `<USER_HOME>\SAM` (`15` items, HEAD `f979d05`, remote `https://github.com/vedanshsinghyadav/sam.git`). **Never touched, modified, deleted, renamed, or reused.**
-- **Backup workspace:** `<USER_HOME>\Downloads\SAM` (preserved intact after verified SHA-256 copy).
-- **Permanent workspace (`OQ-01` — Done):** `<USER_HOME>\Projects\SAM` (copied with `.git/`, verified `51/51` files, `0` SHA-256 mismatches).
-
----
-
-## Target Machine & Verified Environment Snapshot
-
-Inspected on this machine before writing any code:
-
-| Component | Verified Value | What It Means for SAM |
+| Component | Module | Status |
 |---|---|---|
-| **Operating System** | Microsoft Windows 11 Home Single Language (`10.0.26300`, 64-bit) | Primary target OS is Windows 11 desktop |
-| **CPU** | Intel Core Ultra 9 275HX (24 cores / 24 logical processors) | Strong CPU headroom, but avoid burning battery at idle |
-| **GPU** | NVIDIA GeForce RTX 5060 Laptop GPU — `8151 MiB` total VRAM (`7899 MiB` free during inspection), Driver `591.91` | Supports modest local AI/voice workloads if polled lazily and shared carefully |
-| **RAM** | `15.38 GB` total visible — **`2.62 GB` free during inspection** | Critical constraint: SAM must stay lightweight at idle |
-| **Storage (`C:`)** | `367.33 GB` free / `556.75 GB` used (~1 TB SSD class) | Plenty of room for code, backups, and optional local models |
-| **Baseline Python** | **Python 3.12.10** (`<USER_HOME>\AppData\Local\Programs\Python\Python312\python.exe`), `pip 25.0.1` | Official project baseline for best Windows AI/audio compatibility |
-| **Other Python** | Python 3.14.8 (currently default for `py` launcher) | Never run bare `py` for `.venv`; always use **`py -3.12`** |
-| **`python3` command** | Windows Store stub (not a real interpreter) | Do not use `python3` in scripts or commands |
-| **Git** | `2.56.1.windows.2` (`user.name` and `user.email` globally configured) | Ready for clean `sam-companion` remote separation |
-| **GitHub CLI (`gh`)** | Not installed | Create `sam-companion` manually on GitHub web UI |
-| **Secret Scanners** | `gitleaks`, `detect-secrets`, `trufflehog` not installed | Install `detect-secrets` in `.venv` during V1 (or optional `gitleaks` binary) |
-| **Other Dev Tools** | VS Code (`code`) and `node` installed; `ollama`, `uv`, `poetry`, `ruff`, `pytest`, `bandit`, `pip-audit` not installed globally | V1 uses plain `py -3.12 -m venv .venv` + `pip` — no `uv`/`poetry` required |
+| **Application Core & Lifecycle** | `sam.core.app` | Startup, health, diagnostics, safe-mode fallback, clean shutdown |
+| **Configuration Manager** | `sam.core.config` | Schema validation, secret-key rejection, Windows atomic writes, backup-before-write, recovery |
+| **Module Registry** | `sam.core.modules` | Safe local discovery, API-version check, enable/disable, no untrusted auto-execution |
+| **Personality Foundation** | `sam.personality.loader` | Read-only Rev `2.0` manifest, 7 modes, fail-closed SHA-256 integrity check |
+| **Resource Monitor** | `sam.monitoring.resources` | On-demand CPU, RAM, disk, battery (`psutil`) + optional lazy GPU check (zero background polling) |
+| **Privacy-Safe Logging** | `sam.core.logging_setup` | Rotating local logs with automatic secret, token, password & private-field redaction |
+| **Diagnostic CLI** | `sam.cli.main` | `start`, `health`, `config`, `modules`, `resources`, `personality`, `diagnose`, `shutdown` |
 
-*Note: Windows WMI reports GPU `AdapterRAM` as 4 GB due to a 32-bit reporting cap; `nvidia-smi` confirmed the real total VRAM is `8151 MiB` (~8 GB).*
+> **Out of Scope in V1 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, long-term memory, cloud APIs, browser automation, PC control execution, or third-party plugin execution.
 
 ---
 
-## Beginner-Friendly Python 3.12 Setup (For When V1 Begins)
+## Quick Start (Windows 11 + Python 3.12)
 
-*(Not run yet — reference commands for V1 only!)*
+Always use **`py -3.12`** explicitly (avoid bare `py` if Python 3.14 is installed, and avoid the Windows Store `python3` alias).
 
 ```powershell
-# 1. Confirm Python 3.12 (never bare `py` or `python3`)
-py -3.12 --version
-
-# 2. Create the project virtual environment inside the approved folder
+# 1. Create an isolated Python 3.12 virtual environment
 py -3.12 -m venv .venv
 
-# 3. Activate the environment in PowerShell
-.\.venv\Scripts\Activate.ps1
+# 2. Install minimal runtime dependency (psutil) and dev/security tools
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install psutil pytest pytest-cov hypothesis ruff bandit pip-audit detect-secrets
 
-# 4. Run Python explicitly inside .venv (always safe even without activation)
-.\.venv\Scripts\python.exe --version
+# 3. Run SAM from the project root (using PYTHONPATH=src)
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m sam diagnose
 ```
 
-SAM uses plain standard **`venv` + `pip`** so beginners do not need extra package managers like `uv` or `poetry`.
+### Everyday CLI Commands
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m sam start          # Start SAM and report health
+.\.venv\Scripts\python.exe -m sam health         # Check app health & active modes
+.\.venv\Scripts\python.exe -m sam personality    # Verify read-only Constitution Rev 2.0
+.\.venv\Scripts\python.exe -m sam modules        # List registered local modules
+.\.venv\Scripts\python.exe -m sam resources      # Read-only CPU/RAM/disk/battery check
+.\.venv\Scripts\python.exe -m sam resources --gpu  # Single lazy NVIDIA VRAM check
+.\.venv\Scripts\python.exe -m sam config --check # Validate local config strictly
+.\.venv\Scripts\python.exe -m sam diagnose --json  # Full machine-readable diagnostics
+.\.venv\Scripts\python.exe -m sam shutdown       # Clean shutdown marker
+```
 
 ---
 
-## Documentation Map
+## Project Layout
 
-1. **[README.md](README.md)** — Project overview, verified environment, beginner Python 3.12 setup, and navigation.
-2. **[SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md)** — Vision, absolute rules, hardware limits, V1 (`v0.1.0`) plan, and synced open questions (`OQ-01`–`OQ-16`).
-3. **[ARCHITECTURE.md](ARCHITECTURE.md)** — All 17 modular areas, extension interfaces (including `ResearchProvider` & `BrowserProvider`), separated modes (`personality_mode` / `resource_mode` / `network_mode`), Windows atomic writes, and lazy GPU polling.
-4. **[PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md)** — SAM's Rev `2.0` core identity, 10 pillars, 7 personality modes, emotional intelligence, voice direction & cloning consent, boundaries, integrity checksum, and prompt-injection resistance.
-5. **[SECURITY_POLICY.md](SECURITY_POLICY.md)** — Zero-trust local rules, hash-bound/single-use `SCAN → REPORT → APPROVE → EXECUTE → VERIFY`, `127.0.0.1` loopback binding, secret-exposure incident response, and plugin safety.
-6. **[PRIVACY_POLICY.md](PRIVACY_POLICY.md)** — Local-first data rules, "no secrets in `config/`", SSD crypto-shredding limitation, consent, and memory rights.
-7. **[TESTING_STRATEGY.md](TESTING_STRATEGY.md)** — All 15 mandatory test & security gates, `detect-secrets` vs. `gitleaks` note, and rollback drill requirement.
-8. **[GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md)** — Fresh **Public** `sam-companion` repository setup, public security checklist, `V1`–`V100` ↔ SemVer rules, and rollback guide.
-9. **[VERSION_ROADMAP.md](VERSION_ROADMAP.md)** — Official `V1` (`v0.1.0`) through `V100` (`v10.0.0`) roadmap across 11 eras.
-10. **[CHANGELOG.md](CHANGELOG.md)** — Official history covering Prompt 01, Prompt 02 audit, and Prompt 03 finalization.
+```text
+sam-companion/
+├── README.md                  # You are here
+├── CHANGELOG.md               # Release & foundation history
+├── pyproject.toml             # Metadata, deps, pytest/ruff/bandit config
+├── config/
+│   └── default_config.json    # Safe non-secret defaults template
+├── plugins/
+│   └── README.md              # Placeholder (third-party execution disabled in V1)
+├── src/sam/
+│   ├── core/                  # app, config, errors, logging_setup, modules, paths
+│   ├── personality/           # constitution.json (Rev 2.0) + SHA-256 loader
+│   ├── monitoring/            # Lazy CPU/RAM/disk/battery/GPU monitor
+│   └── cli/                   # Beginner-friendly CLI
+├── tests/                     # Unit, integration, fuzz & CLI tests
+└── docs/                      # Architecture, Constitution, policies, roadmap & release reports
+```
 
----
-
-## Current Status
-
-- [x] Prompt 01 — Environment inspected & 10 foundation docs created
-- [x] Prompt 02 — Read-only documentation audit completed & issues classified
-- [x] Prompt 03 — Documentation corrections, narrowed `.gitignore`, `.gitattributes`, and `V1`–`V100` SemVer mapping finalized locally
-- [x] Permanent workspace migrated to `<USER_HOME>\Projects\SAM` (`51/51` files SHA-256 verified; `<USER_HOME>\Downloads\SAM` kept as backup)
-- [x] Empty **PUBLIC** GitHub repo `https://github.com/vedanshsinghyadav/sam-companion.git` created (no README, no `.gitignore`, no license)
-- [x] Local `origin` separated from `SAM.git` to `https://github.com/vedanshsinghyadav/sam-companion.git` & public privacy cleanup completed
-- [ ] User final approval to push `main` to `sam-companion.git`
-- [ ] V1 (`v0.1.0`) `.venv`, code, tests, and security scans (not started)
+Runtime folders (`data/`, `logs/`, `backups/`, `updates/`, `.venv/`) are strictly ignored by `.gitignore` and never committed to GitHub.
 
 ---
 
-## Next Step
+## Running Tests & Security Checks
 
-1. Approve pushing `main` to **`https://github.com/vedanshsinghyadav/sam-companion.git`**.
-2. Begin **Prompt 05 — SAM V1 (`v0.1.0`)** inside `<USER_HOME>\Projects\SAM`.
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m pytest --cov=sam --cov-report=term-missing
+.\.venv\Scripts\ruff.exe check src tests
+.\.venv\Scripts\bandit.exe -r src -q
+.\.venv\Scripts\detect-secrets.exe scan --exclude-files '\.venv/|\.git/|logs/|data/|backups/|__pycache__/'
+.\.venv\Scripts\pip-audit.exe --progress-spinner off
+```
+
+See the full V1 results in [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
+
+---
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [Master Blueprint](docs/SAM_MASTER_BLUEPRINT.md) | Vision, rules, hardware reality, open questions (`OQ-01`–`OQ-16`) |
+| [Architecture](docs/ARCHITECTURE.md) | 17 modular areas, extension interfaces, 3 mode axes, atomic writes |
+| [Personality Constitution](docs/PERSONALITY_CONSTITUTION.md) | Rev `2.0` core identity, 10 pillars, 7 modes, boundaries, integrity lock |
+| [Security Policy](docs/SECURITY_POLICY.md) | `SCAN → REPORT → APPROVE → EXECUTE → VERIFY`, TOCTOU, incident response |
+| [Privacy Policy](docs/PRIVACY_POLICY.md) | Local-first contract, memory rights, voice-cloning consent, SSD note |
+| [Testing Strategy](docs/TESTING_STRATEGY.md) | 15 mandatory release gates & rollback drill rules |
+| [GitHub Workflow](docs/GITHUB_WORKFLOW.md) | `V1`–`V100` ↔ SemVer mapping, branching, release artifacts & rollback |
+| [Version Roadmap](docs/VERSION_ROADMAP.md) | 11-era roadmap (`V1` / `v0.1.0` through `V100` / `v10.0.0`) |
+| [Changelog](CHANGELOG.md) | Full chronological history |
+
+---
+
+## Troubleshooting & Restore
+
+- **Corrupt `config/local_config.json`:** SAM recovers automatically to safe defaults on `start`. To reset cleanly with a timestamped backup in `backups/config/`, run: `.\.venv\Scripts\python.exe -m sam config --reset`.
+- **Personality integrity error (`safe_mode`):** Do not edit `src/sam/personality/constitution.json`. Restore the verified file via `git checkout -- src/sam/personality/constitution.json` or roll back to the previous tag.
+- **Rolling back a version:** Back up `config/` and `data/` first, list tags with `git tag --sort=-v:refname`, then inspect/branch from a prior tag (see [docs/GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md)).

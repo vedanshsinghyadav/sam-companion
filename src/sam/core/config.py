@@ -1,0 +1,378 @@
+"""Validated, atomic, backup-before-write configuration manager for SAM."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sam.core.errors import ConfigError
+
+SCHEMA_VERSION = 1
+
+ALLOWED_PERSONALITY_MODES = frozenset(
+    {"companion", "best_friend", "assistant", "teacher", "researcher", "agent", "support"}
+)
+ALLOWED_RESOURCE_MODES = frozenset({"normal", "eco", "low_resource", "gaming_focus"})
+ALLOWED_NETWORK_MODES = frozenset({"offline", "online_approved"})
+ALLOWED_LANGUAGE_MIX = frozenset({"mirror", "english", "hindi", "hinglish"})
+ALLOWED_WARMTH = frozenset({"reserved", "balanced", "warm"})
+ALLOWED_PLAYFULNESS = frozenset({"off", "light", "moderate"})
+ALLOWED_RESPONSE_LENGTH = frozenset({"concise", "adaptive", "expressive"})
+ALLOWED_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+# Security rule: never allow secrets/credentials to be stored in config/.
+_FORBIDDEN_KEY_NAMES = frozenset(
+    {"password", "passwd", "api_key", "apikey", "secret", "token", "private_key", "credential"}
+)
+_TIME_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "schema_version": SCHEMA_VERSION,
+    "app": {
+        "name": "SAM",
+        "version": "0.1.0",
+        "roadmap_version": "V1",
+    },
+    "modes": {
+        "personality_mode": "companion",
+        "resource_mode": "normal",
+        "network_mode": "offline",
+    },
+    "personality": {
+        "language_mix": "mirror",
+        "warmth": "balanced",
+        "playfulness": "moderate",
+        "response_length": "adaptive",
+        "quiet_hours": {
+            "enabled": False,
+            "start": "23:00",
+            "end": "07:00",
+        },
+    },
+    "logging": {
+        "level": "INFO",
+        "max_bytes": 1_048_576,
+        "backup_count": 3,
+        "redact_sensitive": True,
+    },
+    "resources": {
+        "low_ram_free_mb": 2048,
+        "eco_on_battery": True,
+        "lazy_gpu_checks": True,
+    },
+    "modules": {
+        "personality": {"enabled": True},
+        "resources": {"enabled": True},
+        "diagnostics": {"enabled": True},
+    },
+}
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Return a new dict merging `override` recursively onto a copy of `base`."""
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _scan_forbidden_keys(data: Any, path: str = "") -> list[str]:
+    violations: list[str] = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            key_str = str(key)
+            key_lower = key_str.lower()
+            full_path = f"{path}.{key_str}" if path else key_str
+            if key_lower in _FORBIDDEN_KEY_NAMES or any(
+                frag in key_lower
+                for frag in ("api_key", "private_key", "secret_key", "access_token")
+            ):
+                violations.append(f"Secret-like key '{full_path}' is forbidden in config/.")
+            violations.extend(_scan_forbidden_keys(value, full_path))
+    elif isinstance(data, list):
+        for idx, item in enumerate(data):
+            violations.extend(_scan_forbidden_keys(item, f"{path}[{idx}]"))
+    return violations
+
+
+def validate_config(data: Any) -> list[str]:
+    """Validate a SAM configuration mapping and return a list of error messages."""
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["Configuration root must be a JSON object."]
+
+    errors.extend(_scan_forbidden_keys(data))
+
+    if data.get("schema_version") != SCHEMA_VERSION:
+        errors.append(f"schema_version must be {SCHEMA_VERSION}.")
+
+    modes = data.get("modes")
+    if not isinstance(modes, dict):
+        errors.append("modes section must be an object.")
+    else:
+        if modes.get("personality_mode") not in ALLOWED_PERSONALITY_MODES:
+            errors.append(
+                f"modes.personality_mode must be one of {sorted(ALLOWED_PERSONALITY_MODES)}."
+            )
+        if modes.get("resource_mode") not in ALLOWED_RESOURCE_MODES:
+            errors.append(f"modes.resource_mode must be one of {sorted(ALLOWED_RESOURCE_MODES)}.")
+        if modes.get("network_mode") not in ALLOWED_NETWORK_MODES:
+            errors.append(f"modes.network_mode must be one of {sorted(ALLOWED_NETWORK_MODES)}.")
+        elif modes.get("network_mode") != "offline":
+            errors.append("V1 supports only modes.network_mode = 'offline'.")
+
+    personality = data.get("personality")
+    if not isinstance(personality, dict):
+        errors.append("personality section must be an object.")
+    else:
+        allowed_personality_keys = {
+            "language_mix",
+            "warmth",
+            "playfulness",
+            "response_length",
+            "quiet_hours",
+        }
+        extra_keys = set(personality.keys()) - allowed_personality_keys
+        if extra_keys:
+            errors.append(
+                f"personality contains disallowed keys: {sorted(extra_keys)}. "
+                "Core identity cannot be overridden via config."
+            )
+        if personality.get("language_mix") not in ALLOWED_LANGUAGE_MIX:
+            errors.append(
+                f"personality.language_mix must be one of {sorted(ALLOWED_LANGUAGE_MIX)}."
+            )
+        if personality.get("warmth") not in ALLOWED_WARMTH:
+            errors.append(f"personality.warmth must be one of {sorted(ALLOWED_WARMTH)}.")
+        if personality.get("playfulness") not in ALLOWED_PLAYFULNESS:
+            errors.append(
+                f"personality.playfulness must be one of {sorted(ALLOWED_PLAYFULNESS)}."
+            )
+        if personality.get("response_length") not in ALLOWED_RESPONSE_LENGTH:
+            errors.append(
+                f"personality.response_length must be one of {sorted(ALLOWED_RESPONSE_LENGTH)}."
+            )
+        quiet = personality.get("quiet_hours")
+        if not isinstance(quiet, dict):
+            errors.append("personality.quiet_hours must be an object.")
+        else:
+            if not isinstance(quiet.get("enabled"), bool):
+                errors.append("personality.quiet_hours.enabled must be a boolean.")
+            for field in ("start", "end"):
+                val = quiet.get(field)
+                if not isinstance(val, str) or not _TIME_HHMM_RE.match(val):
+                    errors.append(f"personality.quiet_hours.{field} must use HH:MM (24-hour).")
+
+    logging_cfg = data.get("logging")
+    if not isinstance(logging_cfg, dict):
+        errors.append("logging section must be an object.")
+    else:
+        if logging_cfg.get("level") not in ALLOWED_LOG_LEVELS:
+            errors.append(f"logging.level must be one of {sorted(ALLOWED_LOG_LEVELS)}.")
+        max_bytes = logging_cfg.get("max_bytes")
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1024:
+            errors.append("logging.max_bytes must be an integer >= 1024.")
+        backup_count = logging_cfg.get("backup_count")
+        if (
+            isinstance(backup_count, bool)
+            or not isinstance(backup_count, int)
+            or not (1 <= backup_count <= 20)
+        ):
+            errors.append("logging.backup_count must be an integer between 1 and 20.")
+        if logging_cfg.get("redact_sensitive") is not True:
+            errors.append("logging.redact_sensitive must remain true in V1.")
+
+    resources = data.get("resources")
+    if not isinstance(resources, dict):
+        errors.append("resources section must be an object.")
+    else:
+        low_ram = resources.get("low_ram_free_mb")
+        if isinstance(low_ram, bool) or not isinstance(low_ram, int) or low_ram < 256:
+            errors.append("resources.low_ram_free_mb must be an integer >= 256.")
+        if not isinstance(resources.get("eco_on_battery"), bool):
+            errors.append("resources.eco_on_battery must be a boolean.")
+        if not isinstance(resources.get("lazy_gpu_checks"), bool):
+            errors.append("resources.lazy_gpu_checks must be a boolean.")
+
+    modules = data.get("modules")
+    if not isinstance(modules, dict):
+        errors.append("modules section must be an object.")
+    else:
+        for mod_id, mod_cfg in modules.items():
+            if not isinstance(mod_cfg, dict) or not isinstance(mod_cfg.get("enabled"), bool):
+                errors.append(f"modules.{mod_id}.enabled must be a boolean.")
+
+    return errors
+
+
+def atomic_write_json(
+    target: Path,
+    payload: dict[str, Any],
+    *,
+    retries: int = 3,
+    retry_delay_s: float = 0.05,
+) -> None:
+    """Write JSON atomically on Windows via temp file + fsync + os.replace()."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.stem}_",
+        suffix=".tmp",
+        dir=str(target.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        last_err: OSError | None = None
+        for attempt in range(max(1, retries)):
+            try:
+                os.replace(tmp_path, target)
+                return
+            except PermissionError as exc:
+                last_err = exc
+                if attempt + 1 < retries:
+                    time.sleep(retry_delay_s)
+        if last_err is not None:
+            raise last_err
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+@dataclass(slots=True)
+class ConfigLoadResult:
+    """Result of loading configuration with recovery diagnostics."""
+
+    config: dict[str, Any]
+    source: str
+    recovered: bool = False
+    warnings: list[str] | None = None
+
+
+class ConfigManager:
+    """Manages safe loading, validation, backup-before-write, and atomic updates."""
+
+    def __init__(
+        self,
+        local_config_path: Path,
+        *,
+        default_config_path: Path | None = None,
+        backups_dir: Path | None = None,
+    ) -> None:
+        self.local_config_path = local_config_path
+        self.default_config_path = default_config_path
+        self.backups_dir = backups_dir or (local_config_path.parent.parent / "backups" / "config")
+
+    def _base_defaults(self) -> dict[str, Any]:
+        if self.default_config_path is not None and self.default_config_path.exists():
+            try:
+                raw = json.loads(self.default_config_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and not validate_config(raw):
+                    return copy.deepcopy(raw)
+            except (OSError, json.JSONDecodeError):
+                pass
+        return copy.deepcopy(DEFAULT_CONFIG)
+
+    def load(self, *, recover: bool = True) -> ConfigLoadResult:
+        """Load local configuration; optionally recover cleanly to safe defaults."""
+        defaults = self._base_defaults()
+        warnings: list[str] = []
+
+        if not self.local_config_path.exists():
+            return ConfigLoadResult(
+                config=defaults,
+                source="defaults (local_config.json not created yet)",
+                recovered=False,
+                warnings=warnings,
+            )
+
+        try:
+            raw = json.loads(self.local_config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            if not recover:
+                raise ConfigError(f"Failed to read configuration: {exc}") from exc
+            warnings.append(f"Corrupted or unreadable config ({exc}); recovered safe defaults.")
+            return ConfigLoadResult(
+                config=defaults,
+                source="defaults (recovered from corrupt local_config.json)",
+                recovered=True,
+                warnings=warnings,
+            )
+
+        if not isinstance(raw, dict):
+            if not recover:
+                raise ConfigError("Configuration root must be a JSON object.")
+            warnings.append("Invalid config root type; recovered safe defaults.")
+            return ConfigLoadResult(
+                config=defaults,
+                source="defaults (recovered from invalid root)",
+                recovered=True,
+                warnings=warnings,
+            )
+
+        merged = deep_merge(defaults, raw)
+        errors = validate_config(merged)
+        if errors:
+            if not recover:
+                raise ConfigError("Configuration validation failed: " + "; ".join(errors))
+            warnings.append(
+                "Invalid config values detected; recovered safe defaults: " + "; ".join(errors)
+            )
+            return ConfigLoadResult(
+                config=defaults,
+                source="defaults (recovered from invalid values)",
+                recovered=True,
+                warnings=warnings,
+            )
+
+        return ConfigLoadResult(
+            config=merged,
+            source=str(self.local_config_path),
+            recovered=False,
+            warnings=warnings,
+        )
+
+    def backup_existing(self) -> Path | None:
+        """Save a timestamped backup copy of `local_config.json` if it exists."""
+        if not self.local_config_path.exists():
+            return None
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%fZ")
+        backup_path = self.backups_dir / f"local_config.{stamp}.json.bak"
+        shutil.copy2(self.local_config_path, backup_path)
+        return backup_path
+
+    def save(self, config: dict[str, Any]) -> Path | None:
+        """Validate, back up existing file, and atomically write configuration."""
+        errors = validate_config(config)
+        if errors:
+            raise ConfigError("Refusing to save invalid configuration: " + "; ".join(errors))
+        try:
+            backup_path = self.backup_existing()
+            atomic_write_json(self.local_config_path, config)
+            return backup_path
+        except OSError as exc:
+            raise ConfigError(f"Failed to write configuration atomically: {exc}") from exc
+
+    def reset_to_defaults(self) -> tuple[dict[str, Any], Path | None]:
+        """Back up existing local config and atomically write validated safe defaults."""
+        defaults = self._base_defaults()
+        backup_path = self.save(defaults)
+        return defaults, backup_path

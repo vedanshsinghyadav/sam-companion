@@ -8,7 +8,28 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — Prompt 04 (Workspace Migration & Public Repo Separation)
+## [Unreleased] — V1 (`v0.1.0` — First Working Foundation)
+
+### Added
+- Clean GitHub repository layout: moved detailed planning/policy docs into `docs/` (keeping `README.md`, `CHANGELOG.md`, `pyproject.toml` at root) and polished `README.md` with badges, quick start, and clear tables.
+- `pyproject.toml` — Python 3.12 packaging metadata, minimal runtime dep (`psutil`), dev/security tooling config (`pytest`, `ruff`, `bandit`).
+- `config/default_config.json` & `plugins/README.md` — Safe non-secret default configuration and plugin placeholder (third-party execution disabled in V1).
+- `src/sam/core/` — `app.py` (`SamApp` lifecycle, health, diagnostics, safe mode), `config.py` (schema validation, secret-key rejection, Windows atomic writes, backup-before-write, recovery), `modules.py` (`ModuleRegistry`, `SamModule` protocol, API-version checks, untrusted-module denial), `logging_setup.py` (rotating privacy-redacted logger), `paths.py` (safe traversal-proof paths), `errors.py`.
+- `src/sam/personality/` — `constitution.json` (Rev `2.0` immutable core manifest) and `loader.py` (read-only loader with fail-closed SHA-256 verification).
+- `src/sam/monitoring/resources.py` — Lazy, zero-background-thread CPU, RAM, disk, battery (`psutil`) and optional on-demand NVIDIA GPU reader.
+- `src/sam/cli/main.py` & `__main__.py` — Beginner-friendly CLI (`start`, `health`, `config`, `modules`, `resources`, `personality`, `diagnose`, `shutdown`).
+- `tests/` — 46 automated unit, integration, fuzz (`hypothesis`), security, and CLI tests (`89%` coverage).
+- `docs/releases/V001_RELEASE_REPORT.md` — Real V1 test, security (`ruff`, `bandit`, `pip-audit`, `detect-secrets`), and ROG Strix G16 performance report.
+
+### Changed
+- Updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md), and [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) to reflect implemented V1 modules and docs layout.
+
+### Pending Before Tagging `v0.1.0`
+- User manual test sign-off (Gate 15), rollback drill confirmation, commit, and push approval.
+
+---
+
+## Prompt 04 (Workspace Migration & Public Repo Separation)
 
 ### Completed
 - Created & verified empty **PUBLIC** GitHub repository `https://github.com/vedanshsinghyadav/sam-companion.git` (no README, no `.gitignore`, no license).
@@ -24,21 +45,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - `.gitattributes` — Consistent LF line endings for docs/code/configs, CRLF for Windows scripts (`.ps1`, `.bat`, `.cmd`), binary markers for media.
 
 ### Changed
-- Reconciled all stale Git status contradictions across [README.md](README.md), [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING_STRATEGY.md](TESTING_STRATEGY.md), and [CHANGELOG.md](CHANGELOG.md).
-- Locked official `V1`–`V100` ↔ SemVer mapping (`V{N} = v{N // 10}.{N % 10}.0`) and synced all `OQ-01`–`OQ-16` milestones with [VERSION_ROADMAP.md](VERSION_ROADMAP.md).
+- Reconciled all stale Git status contradictions across [README.md](README.md), [SAM_MASTER_BLUEPRINT.md](docs/SAM_MASTER_BLUEPRINT.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md), and [CHANGELOG.md](CHANGELOG.md).
+- Locked official `V1`–`V100` ↔ SemVer mapping (`V{N} = v{N // 10}.{N % 10}.0`) and synced all `OQ-01`–`OQ-16` milestones with [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md).
 - Added missing `support` personality mode to V1 blueprint scope and separated `personality_mode`, `resource_mode`, and `network_mode`.
 - Narrowed `.gitignore` patterns (removed overly broad `*secret*` / `*credential*` wildcards; added `*.log`, `.envrc`, SSH keys, `.secrets.baseline`).
-- Strengthened [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) with manifest path, SHA-256 integrity check + fail-closed behavior, schema separation, and prompt-injection resistance.
-- Strengthened [SECURITY_POLICY.md](SECURITY_POLICY.md) with TOCTOU/hash-bound single-use approval tokens, `127.0.0.1` loopback binding, "no secrets in `config/`", and public-repo secret-exposure incident response.
-- Updated [PRIVACY_POLICY.md](PRIVACY_POLICY.md) with Memory timeline sync (`V11–V15`) and SSD wear-leveling / crypto-shredding limitation.
-- Updated [ARCHITECTURE.md](ARCHITECTURE.md) with `ResearchProvider` / `BrowserProvider` interfaces, Windows atomic config writes, and lazy GPU polling.
-- Updated [TESTING_STRATEGY.md](TESTING_STRATEGY.md) to clarify `detect-secrets` (pip) vs. `gitleaks` (external Go binary) and require tested rollback drills.
-- Updated [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) for the new **PUBLIC** `sam-companion` repository (no license initially), separate from `<USER_HOME>\SAM` / `sam.git`.
-- Added beginner-friendly Python 3.12 `venv` + `pip` setup instructions to [README.md](README.md) and marked Prompt 01 & Prompt 02 complete in [VERSION_ROADMAP.md](VERSION_ROADMAP.md).
+- Strengthened [PERSONALITY_CONSTITUTION.md](docs/PERSONALITY_CONSTITUTION.md) with manifest path, SHA-256 integrity check + fail-closed behavior, schema separation, and prompt-injection resistance.
+- Strengthened [SECURITY_POLICY.md](docs/SECURITY_POLICY.md) with TOCTOU/hash-bound single-use approval tokens, `127.0.0.1` loopback binding, "no secrets in `config/`", and public-repo secret-exposure incident response.
+- Updated [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) with Memory timeline sync (`V11–V15`) and SSD wear-leveling / crypto-shredding limitation.
+- Updated [ARCHITECTURE.md](docs/ARCHITECTURE.md) with `ResearchProvider` / `BrowserProvider` interfaces, Windows atomic config writes, and lazy GPU polling.
+- Updated [TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) to clarify `detect-secrets` (pip) vs. `gitleaks` (external Go binary) and require tested rollback drills.
+- Updated [GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md) for the new **PUBLIC** `sam-companion` repository (no license initially), separate from `<USER_HOME>\SAM` / `sam.git`.
+- Added beginner-friendly Python 3.12 `venv` + `pip` setup instructions to [README.md](README.md) and marked Prompt 01 & Prompt 02 complete in [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md).
 
 ### Changed (Master Identity & Personality Rev `2.0`)
-- Upgraded [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) to Revision `2.0`: added 8 roles, 10 permanent personality pillars, independent-thinking contract, 7 configurable presentation modes (`companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support`), 11 emotional expressions, natural Indian feminine voice direction + informed-permission voice-cloning rule, memory context requirements, boundaries, voice/avatar independence, and exact Final Identity Rule.
-- Synced all 7 `personality_mode` values across [ARCHITECTURE.md](ARCHITECTURE.md), [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md), [README.md](README.md), and [VERSION_ROADMAP.md](VERSION_ROADMAP.md), and noted voice-cloning consent in [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
+- Upgraded [PERSONALITY_CONSTITUTION.md](docs/PERSONALITY_CONSTITUTION.md) to Revision `2.0`: added 8 roles, 10 permanent personality pillars, independent-thinking contract, 7 configurable presentation modes (`companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support`), 11 emotional expressions, natural Indian feminine voice direction + informed-permission voice-cloning rule, memory context requirements, boundaries, voice/avatar independence, and exact Final Identity Rule.
+- Synced all 7 `personality_mode` values across [ARCHITECTURE.md](docs/ARCHITECTURE.md), [SAM_MASTER_BLUEPRINT.md](docs/SAM_MASTER_BLUEPRINT.md), [README.md](README.md), and [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md), and noted voice-cloning consent in [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md).
 
 ### Security Note
 - `gitleaks`, `detect-secrets`, `trufflehog`, and `gh` CLI are not installed yet. Target public repo `https://github.com/vedanshsinghyadav/sam-companion.git` does not exist yet on GitHub.
@@ -60,14 +81,14 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 ### Added
 - `.gitignore` — Strict privacy-first rules blocking `data/`, `logs/`, `backups/`, `updates/`, `.venv/`, secrets, keys, databases, media, and model weights.
 - [README.md](README.md) — Project overview, verified environment snapshot, and documentation map.
-- [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md) — Vision, absolute rules, customization goals, hardware reality, V1 proposal, and 16 open questions (`OQ-01`–`OQ-16`).
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Modular architecture for all 17 required areas, extension interfaces, resource modes, and planned directory structure.
-- [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) — Non-negotiable core identity, traits, situational modes, boundaries, AI honesty disclosure, and version anti-regression rules.
-- [SECURITY_POLICY.md](SECURITY_POLICY.md) — Least-privilege policy, mandatory `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` PC Control pipeline, encryption, plugin safety, and release-blocking severities.
-- [PRIVACY_POLICY.md](PRIVACY_POLICY.md) — Local-first data contract, memory user rights, camera/mic rules, cloud transparency, and log/GitHub hygiene.
-- [TESTING_STRATEGY.md](TESTING_STRATEGY.md) — All 15 mandatory testing & security gates, fuzzing/risk-based policy, failure handling, and per-version evidence template.
-- [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) — GitHub workflow, 11 required release artifacts per version, branching/commit rules, and rollback guide (updated for public `sam-companion` in Prompt 03).
-- [VERSION_ROADMAP.md](VERSION_ROADMAP.md) — Living `V1`–`V100` roadmap across 11 eras plus Era 1 breakdown.
+- [SAM_MASTER_BLUEPRINT.md](docs/SAM_MASTER_BLUEPRINT.md) — Vision, absolute rules, customization goals, hardware reality, V1 proposal, and 16 open questions (`OQ-01`–`OQ-16`).
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modular architecture for all 17 required areas, extension interfaces, resource modes, and planned directory structure.
+- [PERSONALITY_CONSTITUTION.md](docs/PERSONALITY_CONSTITUTION.md) — Non-negotiable core identity, traits, situational modes, boundaries, AI honesty disclosure, and version anti-regression rules.
+- [SECURITY_POLICY.md](docs/SECURITY_POLICY.md) — Least-privilege policy, mandatory `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` PC Control pipeline, encryption, plugin safety, and release-blocking severities.
+- [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) — Local-first data contract, memory user rights, camera/mic rules, cloud transparency, and log/GitHub hygiene.
+- [TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) — All 15 mandatory testing & security gates, fuzzing/risk-based policy, failure handling, and per-version evidence template.
+- [GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md) — GitHub workflow, 11 required release artifacts per version, branching/commit rules, and rollback guide (updated for public `sam-companion` in Prompt 03).
+- [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) — Living `V1`–`V100` roadmap across 11 eras plus Era 1 breakdown.
 - [CHANGELOG.md](CHANGELOG.md) — Initial release history file.
 
 ### Changed

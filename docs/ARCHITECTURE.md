@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** Blueprint only (no code or folders created yet).
+> **Implementation Status:** **V1 (`v0.1.0`) foundation implemented** (`core/`, `personality/`, `monitoring/`, `cli/`). Voice, avatar, memory, AI models, PC control, research, browser, plugins, and updater remain planned interfaces for later eras.
 
 ---
 

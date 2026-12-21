@@ -50,7 +50,7 @@ Every completed version must ship with **all 11 artifacts**:
 
 1. Source code (clean, modular, beginner-readable)
 2. Updated documentation
-3. Updated [CHANGELOG.md](CHANGELOG.md)
+3. Updated [CHANGELOG.md](../CHANGELOG.md)
 4. Real test results (15-gate summary)
 5. Security audit report (static analysis, secret scan, dependency audit, permission review)
 6. Performance & resource report (RAM RSS MB, CPU %, VRAM if used, startup ms)

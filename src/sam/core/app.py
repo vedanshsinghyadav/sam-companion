@@ -1,0 +1,288 @@
+"""Core application lifecycle, health reporting, and diagnostics for SAM V1."""
+
+from __future__ import annotations
+
+import logging
+import os
+import platform
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.core.config import ConfigManager, atomic_write_json
+from sam.core.errors import PersonalityIntegrityError, ResourceMonitorError, SamError
+from sam.core.logging_setup import close_logging, configure_logging
+from sam.core.modules import BuiltinModule, ModuleRegistry
+from sam.core.paths import ProjectPaths
+from sam.monitoring.resources import ResourceMonitor
+from sam.personality.loader import PersonalityConstitution, PersonalityLoader
+
+
+class SamApp:
+    """Lightweight, local-first SAM V1 application engine."""
+
+    def __init__(
+        self,
+        root: Path | str | None = None,
+        *,
+        personality_loader: PersonalityLoader | None = None,
+        resource_monitor: ResourceMonitor | None = None,
+    ) -> None:
+        self.paths = ProjectPaths.from_root(root)
+        self.config_manager = ConfigManager(
+            self.paths.local_config_file,
+            default_config_path=self.paths.default_config_file,
+            backups_dir=self.paths.backups_dir / "config",
+        )
+        self.personality_loader = personality_loader or PersonalityLoader()
+        self._custom_resource_monitor = resource_monitor
+        self.resource_monitor: ResourceMonitor | None = None
+        self.registry = ModuleRegistry()
+        self.config: dict[str, Any] = {}
+        self.config_source: str = "unloaded"
+        self.constitution: PersonalityConstitution | None = None
+        self.logger: logging.Logger | None = None
+        self.safe_mode: bool = False
+        self.running: bool = False
+        self.startup_warnings: list[str] = []
+        self.startup_errors: list[str] = []
+        self.startup_ms: float = 0.0
+
+    def start(self) -> dict[str, Any]:
+        """Start SAM safely, handling failures cleanly without crashing silently."""
+        if self.running:
+            return self.health()
+
+        t0 = time.perf_counter()
+        self.startup_warnings = []
+        self.startup_errors = []
+        self.safe_mode = False
+        self.constitution = None
+        self.registry = ModuleRegistry()
+
+        # 1. Load & validate configuration (with recovery to safe defaults)
+        load_result = self.config_manager.load(recover=True)
+        self.config = load_result.config
+        self.config_source = load_result.source
+        if load_result.warnings:
+            self.startup_warnings.extend(load_result.warnings)
+
+        # 2. Configure privacy-safe rotating logging
+        log_cfg = self.config["logging"]
+        self.logger, log_warning = configure_logging(
+            self.paths.log_file,
+            level=str(log_cfg["level"]),
+            max_bytes=int(log_cfg["max_bytes"]),
+            backup_count=int(log_cfg["backup_count"]),
+        )
+        if log_warning:
+            self.startup_warnings.append(log_warning)
+
+        # 3. Initialize lazy resource monitor
+        res_cfg = self.config["resources"]
+        self.resource_monitor = self._custom_resource_monitor or ResourceMonitor(
+            low_ram_free_mb=int(res_cfg["low_ram_free_mb"]),
+            eco_on_battery=bool(res_cfg["eco_on_battery"]),
+        )
+
+        # 4. Load read-only Personality Constitution (fail closed on mismatch!)
+        try:
+            self.constitution = self.personality_loader.load()
+        except PersonalityIntegrityError as exc:
+            self.safe_mode = True
+            self.startup_errors.append(str(exc))
+            self.logger.error("Personality integrity check failed: %s", exc)
+
+        # 5. Register V1 built-in modules safely (no untrusted plugin execution)
+        self._register_builtin_modules()
+        mod_warnings = self.registry.apply_config(self.config.get("modules", {}))
+        self.startup_warnings.extend(mod_warnings)
+
+        # 6. Record non-sensitive runtime state marker (optional, fails softly)
+        self._write_runtime_state(status="running")
+
+        self.running = True
+        self.startup_ms = (time.perf_counter() - t0) * 1000.0
+        self.logger.info(
+            "SAM started: version=%s roadmap=%s safe_mode=%s startup_ms=%.2f",
+            __version__,
+            ROADMAP_VERSION,
+            self.safe_mode,
+            self.startup_ms,
+        )
+        return self.health()
+
+    def _register_builtin_modules(self) -> None:
+        self.registry.register(
+            BuiltinModule(
+                module_id="personality",
+                name="Personality Constitution Loader",
+                version=__version__,
+                description="Read-only Rev 2.0 core identity with SHA-256 integrity verification.",
+                health_fn=lambda: {
+                    "ok": self.constitution is not None,
+                    "revision": self.constitution.revision if self.constitution else None,
+                    "safe_mode": self.safe_mode,
+                },
+            ),
+            trusted_builtin=True,
+            enabled=not self.safe_mode,
+        )
+        self.registry.register(
+            BuiltinModule(
+                module_id="resources",
+                name="Lazy Resource Monitor",
+                version=__version__,
+                description="On-demand read-only CPU, RAM, disk, battery, and optional GPU reader.",
+                health_fn=self._resource_health_check,
+            ),
+            trusted_builtin=True,
+            enabled=True,
+        )
+        self.registry.register(
+            BuiltinModule(
+                module_id="diagnostics",
+                name="Local Diagnostics",
+                version=__version__,
+                description=(
+                    "Read-only self-checks for configuration, modules, logging, and identity."
+                ),
+                health_fn=lambda: {"ok": True, "running": self.running},
+            ),
+            trusted_builtin=True,
+            enabled=True,
+        )
+
+    def _resource_health_check(self) -> dict[str, object]:
+        if self.resource_monitor is None:
+            return {"ok": False, "error": "resource monitor not initialized"}
+        snap = self.resource_monitor.snapshot(include_gpu=False, disk_path=str(self.paths.root))
+        return {
+            "ok": True,
+            "recommended_resource_mode": snap.recommended_resource_mode,
+            "ram_available_mb": round(snap.ram_available_mb, 1),
+        }
+
+    def _write_runtime_state(self, *, status: str) -> None:
+        try:
+            payload = {
+                "app": APP_NAME,
+                "version": __version__,
+                "roadmap_version": ROADMAP_VERSION,
+                "status": status,
+                "pid": os.getpid(),
+                "safe_mode": self.safe_mode,
+                "updated_utc": datetime.now(tz=UTC).isoformat(),
+            }
+            atomic_write_json(self.paths.runtime_state_file, payload)
+        except OSError as exc:
+            self.startup_warnings.append(f"Could not write runtime state file: {exc}")
+
+    def health(self) -> dict[str, Any]:
+        """Return structured health status without throwing on partial failures."""
+        mod_health = self.registry.check_health() if self.running or self.config else {}
+        all_mods_ok = all(bool(item.get("ok", True)) for item in mod_health.values())
+        ok = self.running and not self.safe_mode and all_mods_ok
+        modes = self.config.get("modes", {}) if self.config else {}
+        return {
+            "ok": ok,
+            "status": "safe_mode" if self.safe_mode else ("healthy" if ok else "degraded"),
+            "app": APP_NAME,
+            "version": __version__,
+            "roadmap_version": ROADMAP_VERSION,
+            "running": self.running,
+            "safe_mode": self.safe_mode,
+            "modes": modes,
+            "config_source": self.config_source,
+            "personality_loaded": self.constitution is not None,
+            "personality_revision": self.constitution.revision if self.constitution else None,
+            "startup_ms": round(self.startup_ms, 2),
+            "warnings": list(self.startup_warnings),
+            "errors": list(self.startup_errors),
+            "modules": mod_health,
+        }
+
+    def diagnose(self, *, include_gpu: bool = False) -> dict[str, Any]:
+        """Run complete read-only self-diagnostics."""
+        started_here = False
+        if not self.running:
+            self.start()
+            started_here = True
+        try:
+            resources: dict[str, Any]
+            try:
+                if self.resource_monitor is None:
+                    raise ResourceMonitorError("Resource monitor unavailable.")
+                resources = self.resource_monitor.snapshot(
+                    include_gpu=include_gpu,
+                    disk_path=str(self.paths.root),
+                ).to_dict()
+            except ResourceMonitorError as exc:
+                resources = {"error": str(exc)}
+                self.startup_warnings.append(str(exc))
+
+            health = self.health()
+            return {
+                "ok": bool(health["ok"]),
+                "health": health,
+                "environment": {
+                    "python_version": platform.python_version(),
+                    "os": f"{platform.system()} {platform.release()} ({platform.version()})",
+                    "machine": platform.machine(),
+                },
+                "personality": (
+                    self.constitution.summary(
+                        active_mode=str(
+                            self.config.get("modes", {}).get("personality_mode", "companion")
+                        )
+                    )
+                    if self.constitution
+                    else {"integrity_verified": False, "error": "Safe mode active"}
+                ),
+                "modules": self.registry.list_modules(),
+                "resources": resources,
+                "log_file_exists": self.paths.log_file.exists(),
+            }
+        finally:
+            if started_here:
+                self.shutdown()
+
+    def set_module_enabled(self, module_id: str, enabled: bool) -> dict[str, Any]:
+        """Safely enable/disable a registered module and persist config atomically."""
+        if not self.running:
+            self.start()
+        try:
+            record = self.registry.set_enabled(module_id, enabled)
+            updated = dict(self.config)
+            modules_map = dict(updated.get("modules", {}))
+            modules_map[module_id] = {"enabled": enabled}
+            updated["modules"] = modules_map
+            backup_path = self.config_manager.save(updated)
+            self.config = updated
+            if self.logger:
+                self.logger.info("Module '%s' set enabled=%s", module_id, enabled)
+            return {
+                "ok": True,
+                "module": record.to_summary(),
+                "backup": str(backup_path) if backup_path else None,
+            }
+        except SamError as exc:
+            if self.logger:
+                self.logger.warning("Failed updating module '%s': %s", module_id, exc)
+            return {"ok": False, "error": str(exc)}
+
+    def shutdown(self) -> dict[str, Any]:
+        """Shut down cleanly and flush/close all log handlers."""
+        if not self.running:
+            return {"ok": True, "status": "already_stopped"}
+
+        if self.logger:
+            self.logger.info("SAM shutting down cleanly.")
+        self._write_runtime_state(status="stopped")
+        self.running = False
+        if self.logger:
+            close_logging(self.logger)
+            self.logger = None
+        return {"ok": True, "status": "stopped"}
