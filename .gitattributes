@@ -1,0 +1,33 @@
+# ==========================================
+# SAM — Personal AI Companion (.gitattributes)
+# Keeps line endings consistent on Windows
+# and avoids noisy CRLF/LF diff churn.
+# ==========================================
+
+# Default text handling: normalize to LF in Git
+* text=auto eol=lf
+
+# Source, config, and documentation files
+*.md text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.txt text eol=lf
+*.gitignore text eol=lf
+*.gitattributes text eol=lf
+
+# Windows scripts use CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files (never alter line endings)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary

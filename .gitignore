@@ -1,7 +1,10 @@
 # ==========================================
 # SAM — Personal AI Companion (.gitignore)
-# Strict privacy-first rules: NEVER commit
-# secrets, personal memories, logs, or media
+# Strict privacy-first rules for a PUBLIC repo:
+# NEVER commit secrets, personal memories,
+# logs, databases, or private media.
+# Narrowed patterns avoid hiding legitimate
+# source/test files (e.g., secret_redactor.py).
 # ==========================================
 
 # --- Private User Data & Runtime State ---
@@ -14,11 +17,14 @@ plugins/*
 config/local.*
 config/*.local.*
 config/secrets.*
+*.log
+*.log.*
 
 # --- Secrets, Credentials & Keys ---
 .env
 .env.*
 !.env.example
+.envrc
 *.key
 *.pem
 *.pfx
@@ -27,13 +33,22 @@ config/secrets.*
 *.cer
 *.jks
 *.keystore
+*.ppk
+id_rsa*
+id_ed25519*
+id_ecdsa*
 credentials.json
+credentials.toml
+credentials.yaml
+credentials.yml
 secrets.json
 secrets.toml
 secrets.yaml
+secrets.yml
+.secrets
 token.json
-*secret*
-*credential*
+tokens.json
+.secrets.baseline
 
 # --- Databases & Encrypted Memory Stores ---
 *.db
@@ -44,7 +59,7 @@ token.json
 *.sqlcipher
 *.enc
 
-# --- Personal Media & Voice / Avatar Assets ---
+# --- Personal Media, Audio & AI Model Weights ---
 *.wav
 *.mp3
 *.flac
@@ -61,12 +76,11 @@ token.json
 *.pt
 *.safetensors
 *.gguf
-*.bin
+models/*.bin
 
 # --- Python Environments & Caches ---
 .venv/
 venv/
-env/
 __pycache__/
 *.py[cod]
 *$py.class

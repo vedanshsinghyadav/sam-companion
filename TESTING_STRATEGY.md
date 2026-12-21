@@ -25,20 +25,18 @@ Every completed version (`V1` through `V100`) must evaluate all 15 gates. If a g
 | 3 | **Functional testing** | Real user flows work end-to-end (startup, mode switch, save/load) | Automated CLI/UI scenarios | **Yes** |
 | 4 | **Regression testing** | New changes did not break older features **or SAM's personality** | Full prior test suite + personality prompts | **Yes** |
 | 5 | **Edge-case testing** | Empty input, weird characters, Hindi/Hinglish/emoji, missing files, huge input | Parameterized `pytest` + Hypothesis (fuzzing) | **Yes** |
-| 6 | **Failure & recovery testing** | Corrupt config, low RAM, missing GPU/model, interrupted write, rollback works | Simulated fault tests | **Yes** |
+| 6 | **Failure & recovery testing** | Corrupt config, low RAM, missing GPU/model, interrupted Windows atomic write, **tested rollback drill** | Simulated fault tests + rollback verification | **Yes** |
 | 7 | **Performance testing** | Startup time, response latency, shutdown time | Timed benchmark script | Yes (if severely regressed) |
 | 8 | **Resource consumption testing** | Idle & active RAM, CPU %, VRAM, battery behavior on target laptop | `psutil` / `nvidia-smi` sampling | Yes (if exceeds agreed caps) |
 | 9 | **Privacy testing** | Zero covert network calls, logs redact secrets/messages, delete really deletes | Mocked network guard + log inspection | **Yes** |
 | 10 | **Dependency vulnerability scanning** | Checks Python packages for known security holes (CVEs) | `pip-audit` | **Yes** (Critical/High) |
-| 11 | **Secret scanning** | Ensures no passwords, tokens, API keys, or private paths leaked in code/Git | `gitleaks` / `detect-secrets` | **Yes** (any real secret) |
+| 11 | **Secret scanning** | Ensures no passwords, tokens, API keys, or private paths leaked in code or Git history | `detect-secrets` (pip-installable in `.venv`) or optional external `gitleaks` Go binary | **Yes** (any real secret) |
 | 12 | **Static code analysis** | Spots bugs, unsafe patterns, bad coding practices without running code | `ruff` + `bandit` (+ optional `mypy`) | **Yes** (Critical/High) |
 | 13 | **Permission & access-control auditing** | Verifies modules stay in their lane and PC Control enforces `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` | Automated policy tests + manual audit | **Yes** |
 | 14 | **Plugin security testing** *(where applicable)* | Manifest check, permission denial, crash isolation, malicious input fuzzing | Sandbox test fixtures | **Yes** (once plugins exist) |
 | 15 | **Manual real-world testing** | You actually run SAM on your ROG Strix G16 and verify feel, tone, and safety | Human checklist in release report | **Yes** |
 
----
-
-## 3. Fuzzing & Risk-Based Testing
+*Tooling honesty note:* `gitleaks` is a separate external Go binary (not installed here yet), whereas `pytest`, `hypothesis`, `ruff`, `bandit`, `pip-audit`, and `detect-secrets` can all be installed cleanly inside Python 3.12's `.venv` during V1. Never claim a scanner ran if it was not installed and executed.
 
 - **Where risk is highest** (config parser, permission gate, PC Control commands, memory encryption, plugin manifest parser, Hinglish/Unicode input handling), use **property-based testing / fuzzing** (e.g., `hypothesis`) to throw unexpected inputs automatically.
 - **Risk-based focus:** Spend the deepest testing effort on features that can touch files, run commands, store private data, spend VRAM/RAM, or alter SAM's personality.
@@ -75,4 +73,5 @@ Each released version `VXXX` gets a real report in `docs/releases/VXXX_RELEASE_R
 ## 6. Open Testing Questions
 
 - **`OQ-10`** Lock exact pass/fail numeric budgets for idle RAM, CPU %, VRAM, and startup time after collecting V1's real baseline measurements.
-- **CI Automation:** Decide later (when GitHub repo is set up) whether to also run safe checks via GitHub Actions (note: never put secrets or private data in CI).
+- **CI Automation:** Once the public `sam-companion` repository is active and pushed, decide whether to add GitHub Actions running safe checks (never place secrets or private data in CI).
+- **Mandatory Rollback Drill:** Every release report (`V1`+) must verify that checking out the previous tag and restoring the saved config/data backup works cleanly on Windows 11.

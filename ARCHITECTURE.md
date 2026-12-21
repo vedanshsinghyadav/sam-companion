@@ -83,7 +83,8 @@ Every single required area gets its own clear home. Core source code (`src/sam/`
 ├── VERSION_ROADMAP.md
 ├── CHANGELOG.md
 ├── pyproject.toml              # (Added in V1) Project metadata, deps, ruff/pytest config
-├── .gitignore                  # (Added in V1) Strictly blocks data/, logs/, backups/, secrets
+├── .gitignore                  # (Exists) Narrowed privacy-first rules for PUBLIC repo
+├── .gitattributes              # (Exists) Consistent LF/CRLF line-ending rules
 ├── src/
 │   └── sam/
 │       ├── core/               # Lifecycle, event bus, module loader, resource monitor
@@ -97,7 +98,7 @@ Every single required area gets its own clear home. Core source code (`src/sam/`
 │       ├── browser/            # Browser integration adapter
 │       ├── plugins/            # Plugin host, manifest & sandbox checks
 │       └── updates/            # Safe updater & rollback manager
-├── config/                     # Default & schema templates (no personal secrets)
+├── config/                     # Non-secret defaults & schemas ONLY (no secrets/API keys)
 ├── plugins/                    # User-installed compatible plugins (gitignored except README)
 ├── data/                       # Private user data & encrypted memory (GITIGNORED)
 ├── logs/                       # Local rotating logs (GITIGNORED)
@@ -122,24 +123,41 @@ Planned core interfaces:
 3. **`VoiceOutputProvider` (TTS)** — Converts text + emotion/expression hint + voice profile (`speed`, `pitch`, `style`) into audio.
 4. **`AvatarProvider`** — Receives mood/speaking state and displays lightweight 2D/3D visuals (or no-op when disabled).
 5. **`MemoryStore`** — Stores, searches, edits, exports, and deletes encrypted memory records with user consent tags.
-6. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await user approval token, `execute()`, and `verify()`.
-7. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
+6. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await single-use hash-bound user approval token, `execute()`, and `verify()`.
+7. **`ResearchProvider`** — Performs consent-gated local document or web research queries, declares destination domains, returns structured summaries with source citations, and respects `network_mode = offline`.
+8. **`BrowserProvider`** — Provides strictly opt-in, permission-gated browser assistance (never silent background scraping or credential access) and respects `network_mode = offline`.
+9. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
 
 > **Honest Scope Caveat:** If you want a totally new kind of feature (for example, controlling a brand-new smart-home device SAM has never supported), someone still has to write a compatible plugin for it. What this architecture guarantees is that once that plugin exists, you can install, enable, configure, update, or remove it without modifying SAM's core code.
 
 ---
 
-## 6. Resource-Aware Operating Modes
+## 6. Three Separated Mode Axes (Resource, Network & Personality)
+
+SAM keeps **three independent mode axes** so changing power/privacy settings never accidentally scrambles who SAM is:
+
+| Axis | Allowed Values | Purpose |
+|---|---|---|
+| **`personality_mode`** | `companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support` | How SAM communicates (defined in [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) Rev `2.0`) |
+| **`resource_mode`** | `normal`, `eco`, `low_resource`, `gaming_focus` | How much RAM/VRAM/CPU SAM may consume |
+| **`network_mode`** | `offline` *(default in V1)*, `online_approved` | Whether network-capable modules are permitted to make outbound calls |
+
+### Resource-Aware Operating Modes (`resource_mode`)
 
 Because the target laptop had only **`2.62 GB` free RAM** during inspection (out of `15.38 GB` visible) and shares an `8 GB` RTX 5060 GPU with Windows/games, SAM uses adaptive operating modes:
 
 | Mode | Trigger | Behavior |
 |---|---|---|
-| **Normal Mode** | AC power, healthy free RAM/VRAM, low CPU load | Active UI, optional voice/avatar, standard local model if enabled |
-| **Eco / Battery Mode** | Running on battery or elevated thermals | Lower polling rate, pause non-essential animations, prefer lightweight models |
-| **Low-Resource Mode** | Free RAM or VRAM drops below configured threshold | Unload heavy optional modules (avatar/local LLM/TTS), keep text core alive |
-| **Gaming / Focus Mode** | User toggle or detected fullscreen game/app (opt-in) | Minimal idle tray footprint, zero GPU/VRAM usage, mute proactive pings |
-| **Offline Mode** | No internet or user lock | Disable research/browser/cloud adapters automatically; local core continues |
+| **`normal`** | AC power, healthy free RAM/VRAM, low CPU load | Active UI, optional voice/avatar, standard local model if enabled |
+| **`eco`** | Running on battery or elevated thermals | Lower polling rate, pause non-essential animations, prefer lightweight models |
+| **`low_resource`** | Free RAM or VRAM drops below configured threshold | Unload heavy optional modules (avatar/local LLM/TTS), keep text core alive |
+| **`gaming_focus`** | User toggle or detected fullscreen game/app (opt-in) | Minimal idle tray footprint, zero GPU/VRAM usage, mute proactive pings, short responses |
+
+**Lazy GPU Polling Rule:** Never invoke `nvidia-smi` or GPU telemetry in a tight background loop (wakes dGPU, burns battery, adds thermal noise). Poll VRAM lazily/on-demand only when a GPU feature requests it or the user opens diagnostics — never continuously in `eco` or `gaming_focus` mode.
+
+**Windows Atomic Configuration Writes:** Every write to `config/` must (1) save a backup copy of the prior file, (2) write to a temporary file in the same directory, (3) flush & `fsync`, (4) swap atomically via `os.replace()` with bounded retries for transient Windows/antivirus file locks.
+
+**Localhost Binding Rule:** If any local web dashboard or IPC HTTP server is ever added (`OQ-05`), it must bind strictly to **`127.0.0.1`** (never `0.0.0.0` or LAN interfaces) and require a per-session secret token.
 
 If a requested feature cannot run because RAM/VRAM is too low, SAM **degrades gracefully**: she tells the user honestly in plain language (e.g., *"I don't have enough free memory for local voice right now, so I switched to text mode"*) instead of crashing Windows or lagging the laptop.
 

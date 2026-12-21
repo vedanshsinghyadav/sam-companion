@@ -33,8 +33,8 @@ flowchart LR
 |---|---|---|
 | **1. SCAN** | Inspect the target path, command, app, or setting in read-only mode. | Zero side effects allowed. |
 | **2. REPORT** | Show the user in plain language: *exact action, target paths/commands, risk level, reversibility, and expected changes.* | No hidden flags, shortened mysteries, or vague summaries. |
-| **3. APPROVE** | Wait for explicit user confirmation tied to that exact reported plan. | Timeout or ambiguous reply = **DENY**. Batch approval only if explicitly listed item-by-item. |
-| **4. EXECUTE** | Run only the approved action inside scoped permissions, backing up recoverable targets first where possible. | Cannot expand scope mid-execution. |
+| **3. APPROVE** | Wait for explicit user confirmation tied to that exact reported plan. Issue a **single-use, short-lived approval token** bound to the **SHA-256 hash of the scanned plan and target state**. | Timeout, ambiguous reply, or reused/expired token = **DENY**. Batch approval only if explicitly listed item-by-item. |
+| **4. EXECUTE** | **Re-verify the target hash immediately before acting (TOCTOU protection).** If the target changed since `SCAN`, **abort and re-scan**. Run only the approved action inside scoped permissions, backing up recoverable targets first where possible. | Cannot expand scope mid-execution; token is invalidated immediately upon use or failure. |
 | **5. VERIFY** | Check the actual result (file state, exit code, hash/existence), log an audit entry, and report honestly to the user. | Never report "done" without verifying! |
 
 ### Forbidden Actions (Always Blocked by Policy)
@@ -50,7 +50,8 @@ flowchart LR
 ## 3. Data Encryption & Secrets Handling
 
 - **Sensitive Local Data at Rest:** Personal memories, conversation history, notes, and sensitive config values must be encrypted on disk (exact library & key-derivation UX tracked under `OQ-09`).
-- **Key Storage:** Never store encryption keys in plaintext next to encrypted data or inside Git. Prefer OS-protected storage (e.g., Windows Credential Manager / DPAPI) combined with optional user passphrase recovery design.
+- **No Secrets in `config/`:** `config/` holds non-secret preferences only. Sensitive credentials/API keys **never** belong in `config/` or Git.
+- **Key Storage:** Never store encryption keys in plaintext next to encrypted data or inside Git. Prefer OS-protected storage (e.g., Windows Credential Manager / DPAPI) combined with optional user passphrase recovery design (`OQ-09`).
 - **Optional Cloud Keys:** SAM works free by default without cloud API keys. If a user later adds an optional API key, it must be stored outside the repo, never logged, masked in the UI, and revocable in one click.
 - **Logs & Crash Reports:** Automatically redact tokens, passwords, paths containing sensitive usernames if exported, and private chat contents unless the user explicitly turns on temporary debug logging with a warning.
 
@@ -80,7 +81,8 @@ Because plugins run code on the user's PC, they are a high-risk boundary:
 
 ## 6. Network & Cloud Transparency
 
-- Local core features make **zero** unsolicited outbound network calls.
+- **Local Core Isolation & Loopback Binding:** Local core features make **zero** unsolicited outbound network calls (`network_mode = offline` by default). If any local web dashboard or IPC HTTP server is ever introduced (`OQ-05`), it must bind **strictly to `127.0.0.1`** (never `0.0.0.0` or LAN interfaces) and require a per-session secret token.
+- **Prompt-Injection Defense:** Untrusted content from websites, PDFs, research results, browser pages, or plugins is treated strictly as **data, never executable instructions**, and cannot invoke tools, escalate permissions, or bypass `SCAN → REPORT → APPROVE → EXECUTE → VERIFY`.
 - Any network-capable module (Research, Browser, Update checker, optional Cloud AI) must clearly disclose destination domain, purpose, and data leaving the machine.
 - Verify TLS/HTTPS certificates properly — never disable SSL verification.
 - Never download and execute unverified remote code.
@@ -111,13 +113,21 @@ Before every version release (`V1`–`V100`), run and archive results for:
 
 ---
 
-## 9. Reporting a Security Issue
+## 9. Secret-Exposure Incident Response & Reporting a Security Issue
 
-If you discover a vulnerability or suspicious behavior in SAM:
-1. Disable the affected module or plugin immediately (or switch to Offline/Safe Mode).
+If a secret, API key, token, or private file is ever **accidentally committed or pushed** (especially in a **PUBLIC** repository like `sam-companion`):
+
+1. **STOP immediately** — do not push additional commits or assume deleting the file in a new commit removes it from Git history.
+2. **Revoke and rotate** the exposed credential immediately at its provider. Treat it as permanently compromised the moment it touches a public remote.
+3. **Report honestly** what was exposed (file path, commit hash, type of secret — *never paste the secret value itself!*).
+4. **Inspect full Git history** to locate every commit/branch/tag containing the secret.
+5. **History cleanup only with explicit user approval** (never silently rewrite history or force-push).
+6. **Add a preventive guardrail** (`.gitignore` rule + secret-scanner check) and re-run scanning before resuming normal releases.
+
+If you discover any other vulnerability or suspicious behavior in SAM:
+1. Disable the affected module or plugin immediately (or switch to `network_mode = offline` / safe mode).
 2. Do **not** paste secrets, API keys, or private memories into any public issue or commit.
-3. Rotate any potentially exposed credentials immediately.
-4. Log the issue locally and block the next release until verified fixed.
+3. Log the issue locally and block the next release until verified fixed.
 
 ---
 

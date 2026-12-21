@@ -1,7 +1,7 @@
 # SAM — Master Blueprint
 
 > **Document Purpose:** The single source of truth for SAM's vision, non-negotiable rules, user requirements, hardware reality, V1 starter plan, and unresolved decisions (`OPEN QUESTIONS`).
-> **Current Phase:** Prompt 01 — Foundation Documentation Only (no application code written yet).
+> **Current Phase:** Prompt 03 — Finalized Documentation Foundation (no application code written yet).
 
 ---
 
@@ -22,8 +22,8 @@ She is built on three promises:
 Every contributor, tool, and future update must obey these rules without exception:
 
 1. Build SAM as a completely **fresh project**.
-2. **Never** modify, delete, overwrite, or reuse files from the user's existing SAM GitHub repository (`https://github.com/vedanshsinghyadav/sam.git`, currently checked out at `C:\Users\vedan\SAM`).
-3. Keep track of the intended project location (`C:\Users\vedan\SAM`) and **never silently change it**. Any change requires explicit user approval (confirmed for Prompt 01: use `C:\Users\vedan\Downloads\SAM` for these foundation docs while leaving `C:\Users\vedan\SAM` untouched).
+2. **Never** modify, delete, overwrite, rename, reset, commit, push, or reuse files from the user's old repository (`https://github.com/vedanshsinghyadav/sam.git`, checked out at `<USER_HOME>\SAM`), and **never** use it (or its case-insensitive alias `SAM.git`) as the new project's remote.
+3. Keep track of workspace location decisions and **never silently change them**. Current workspace is `<USER_HOME>\Downloads\SAM`; proposed permanent destination is `<USER_HOME>\Projects\SAM` (does not exist yet — awaiting explicit approval before copying/moving).
 4. **Never** overwrite existing files without explicit permission.
 5. Keep code, folders, and documentation **easy for a beginner to understand, manage, maintain, and expand**.
 6. **Document before coding.** Never rush into implementation before architecture, security, privacy, and requirements are written down.
@@ -92,15 +92,17 @@ At the time we inspected this PC, only **2.62 GB out of 15.38 GB** of RAM was fr
 
 | Check | Result | Severity | Notes |
 |---|---|---|---|
-| Active workspace | `C:\Users\vedan\Downloads\SAM` (empty before Prompt 01) | OK | Approved for Prompt 01 documentation |
-| Intended location `C:\Users\vedan\SAM` | **Exists (15 items), Git remote = existing `vedanshsinghyadav/sam.git`** | **BLOCKER** | Left completely untouched per Rules 2, 5, 6 |
-| Baseline Python | `3.12.10` (`pip 25.0.1`) | OK | User-approved baseline |
+| Active workspace | `<USER_HOME>\Projects\SAM` (docs + `.gitignore` + `.gitattributes` + `.git`) | OK | Migrated from `<USER_HOME>\Downloads\SAM` (`51/51` files SHA-256 verified); Downloads kept as backup |
+| Old repository `<USER_HOME>\SAM` | **Exists (15 items), remote = `vedanshsinghyadav/sam.git`, HEAD `f979d05`** | **PROTECTED** | Strictly off-limits; verified untouched |
+| Current local `origin` | `https://github.com/vedanshsinghyadav/sam-companion.git` | **OK** | Verified empty **PUBLIC** repo; separated from old `SAM.git` |
+| Baseline Python | `3.12.10` (`pip 25.0.1`) | OK | Official baseline (`py -3.12 -m venv .venv` + `pip`; no `uv`/`poetry` required) |
 | `py` default version | `3.14.8` | RISK | Always run `py -3.12` explicitly when creating `.venv` |
 | `python3` alias | Windows Store stub | RISK | Do not rely on `python3` in scripts or docs |
-| Git | `2.56.1.windows.2` (global user name & email configured) | OK | Ready when fresh repo is approved |
-| GitHub CLI (`gh`) | Not installed | LOW | Optional; releases can be done via GitHub web UI or after installing `gh` |
-| Dev tooling (`pytest`, `ruff`, `uv`, `poetry`) | Not installed globally | INFO | Will install inside project `.venv` during V1 |
-| Local AI runtime (`ollama`) | Not installed | INFO | Not needed for V1; optional choice for later local-LLM versions |
+| Git | `2.56.1.windows.2` (global user name & email configured) | OK | Ready to connect new `sam-companion.git` remote |
+| GitHub CLI (`gh`) | Not installed | LOW | Create `sam-companion` manually via GitHub web UI |
+| Secret scanners | `gitleaks`, `detect-secrets`, `trufflehog` not installed | MEDIUM | Install `detect-secrets` in `.venv` during V1 (or optional external `gitleaks` binary) |
+| Dev tooling (`pytest`, `ruff`, `bandit`, `pip-audit`) | Not installed globally | INFO | Will install inside project `.venv` during V1 (plain `venv` + `pip`) |
+| Local AI runtime (`ollama`) | Not installed | INFO | Not needed for V1; optional choice for later local-LLM era (`V16–V25`) |
 
 ---
 
@@ -124,16 +126,16 @@ See full rules in [SECURITY_POLICY.md](SECURITY_POLICY.md) and [PRIVACY_POLICY.m
 
 **Goal of V1 (`0.1.0`):** Build the smallest clean, runnable, well-tested skeleton of SAM with zero bloat, proving modularity, configuration safety, personality constitution loading, logging, basic resource sensing, and all applicable release gates.
 
-### Proposed V1 Scope (Keep It Small & Solid)
-1. **Fresh Git repo & clean folder layout** (matching [ARCHITECTURE.md](ARCHITECTURE.md)) with `.gitignore` blocking all user data, logs, secrets, `.venv`, and backups.
-2. **Python 3.12 virtual environment (`.venv`)** with pinned core dependencies and dev tools (`pytest`, `ruff`, security/secret scanners).
-3. **Configuration Manager:** Load/validate user config from local JSON/TOML with safe defaults, schema validation, and backup-before-write.
-4. **Core Engine & Lifecycle:** Clean startup, health check, graceful shutdown, and module registry (enable/disable modules via config without editing core code).
-5. **Personality Loader (Read-Only Constitution):** Load SAM's immutable core identity profile + configurable presentation layer + mode switcher (`companion`, `assistant`, `teacher`, `researcher`, `focus`) — validating that core identity invariants cannot be silently erased.
-6. **Hardware/Resource Monitor (Read-Only):** Read real CPU %, RAM used/free, battery status, and optional GPU VRAM (if NVIDIA tooling available) to report current mode readiness (`Normal`, `Low-Resource`, `Gaming/Focus`).
-7. **Structured, Privacy-Safe Logging:** Rotating local logs that never write secrets or private message bodies by default.
-8. **Simple CLI / Diagnostic Shell (Optional GUI placeholder):** A clean local entry point to verify SAM starts, shows identity/mode/resources, checks module status, and runs self-diagnostics. *(Exact UI framework is an Open Question before building a GUI in V2+.)*
-9. **First Automated Tests & Security Checks:** Unit, integration, edge-case, failure/recovery, static analysis, secret scan, and dependency vulnerability scan — with real generated reports.
+### Proposed V1 Scope (`v0.1.0` — Keep It Small & Solid)
+1. **Separated fresh Git repo & clean folder layout** (matching [ARCHITECTURE.md](ARCHITECTURE.md)) with narrowed `.gitignore` + `.gitattributes` pointing strictly to `sam-companion.git`.
+2. **Python 3.12 virtual environment (`.venv`)** created via `py -3.12 -m venv .venv` using plain `pip` with minimal runtime deps (stdlib + `psutil`) and dev tools (`pytest`, `ruff`, `bandit`, `pip-audit`, `detect-secrets`, `hypothesis`).
+3. **Configuration Manager (minimal):** Load/validate non-secret user config from local JSON (no external TOML-writer dep needed) with safe defaults, schema validation, **Windows atomic writes** (temp file + flush + `os.replace()` + transient lock retry), and **minimal backup-before-write**. *(Expanded to full multi-snapshot diff/restore manager in `V4`.)*
+4. **Core Engine & Minimal Module Registry:** Clean startup, health check, graceful shutdown, and basic enable/disable module registry driven by config. *(Expanded with dependency graph & fault isolation in `V2`.)*
+5. **Personality Loader (Read-Only Constitution Rev `2.0`):** Load SAM's immutable core identity manifest with **SHA-256 integrity verification (fail closed on mismatch)**, configurable presentation schema validation, and **all 7 `personality_mode` values** (`companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support`) — kept strictly separate from `resource_mode` and `network_mode`.
+6. **Hardware/Resource Monitor (Read-Only, Lazy GPU Polling):** Read CPU %, RAM used/free, battery status (via `psutil`), and **lazy on-demand** optional GPU VRAM (`nvidia-smi` never polled continuously in a loop) to report `resource_mode` readiness (`normal`, `eco`, `low_resource`, `gaming_focus`) and `network_mode` (`offline` by default in V1).
+7. **Structured, Privacy-Safe Logging:** Rotating local logs that never write secrets, API keys, or private message bodies by default.
+8. **Simple CLI / Diagnostic Shell:** A clean local entry point to verify SAM starts, displays identity/modes/resources, checks module status, records actual idle RSS MB & startup ms (to calibrate `OQ-10`), and runs self-diagnostics.
+9. **First Automated Tests & Security Checks:** Unit, integration, edge-case, failure/recovery, rollback drill, static analysis, secret scan, and dependency vulnerability scan — with real generated reports.
 
 ### Explicitly OUT of Scope for V1
 - No AI model weights downloaded yet (keeps V1 tiny and fast to verify).
@@ -151,30 +153,29 @@ No unapproved decisions have been invented. Every item below stays **open** unti
 
 | ID | Decision Needed | Why It Matters | Simple Options to Consider | Needed By |
 |---|---|---|---|---|
-| **OQ-01** | **Permanent fresh project folder path** | `C:\Users\vedan\SAM` holds your old repo; `C:\Users\vedan\Downloads\SAM` currently holds these docs | (a) Keep `C:\Users\vedan\Downloads\SAM`, (b) Move to `C:\Users\vedan\SAM-Companion` or `C:\Users\vedan\Projects\SAM`, (c) Manually archive/move old `C:\Users\vedan\SAM` yourself later | Before Git init / V1 |
-| **OQ-02** | **GitHub repository visibility & name confirmation** | Remote connected to `https://github.com/vedanshsinghyadav/SAM.git` (verified empty before initial upload); confirm visibility in GitHub UI | Verify **Private** recommended (cannot be changed via `git push`) | Immediate |
-| **OQ-03** | **Local AI model runtime (free-by-default)** | Decides how SAM thinks offline within 2.6–8 GB RAM/VRAM headroom | `ollama`, `llama.cpp` (llama-cpp-python), `ONNX Runtime`, or pluggable adapter supporting multiple | V3–V5 |
-| **OQ-04** | **Optional cloud AI fallback policy** | Defines if/when user-supplied API keys (e.g., Gemini, OpenRouter, etc.) may ever be enabled | (a) Strictly offline-only for now, (b) Optional opt-in per-chat cloud adapter with explicit badge | V6–V10 |
-| **OQ-05** | **Desktop UI framework** | Determines RAM use, Windows look/feel, animation/avatar support | `PySide6` (Qt), `Tauri` (Web UI + Rust/Python), `CustomTkinter`, or Web UI in local window | V2–V4 |
-| **OQ-06** | **Speech-to-Text (STT) engine** | Offline accuracy for Hindi/English/Hinglish vs. RAM/VRAM use | `faster-whisper`, `whisper.cpp`, Vosk, or pluggable interface | V11–V15 |
-| **OQ-07** | **Text-to-Speech (TTS) & voice profile format** | Natural feminine Hindi/English/Hinglish voice + speed/pitch/expression + importable profiles | `Piper`, `Kokoro`, `XTTS`/Coqui fork, `Edge TTS` (cloud caveat!), or pluggable adapter | V12–V18 |
-| **OQ-08** | **Avatar technology** | 2D lightweight vs. Live2D vs. 3D VRM impacts GPU VRAM & thermals heavily | Static/animated 2D sprite, Live2D-style, 3D VRM, or user-selectable tiers | V21–V30 |
-| **OQ-09** | **Local database & encryption key management** | Protects user memories and determines recovery if password/key is forgotten | SQLite + SQLCipher, SQLite + Fernet/AES-GCM field encryption, Windows DPAPI + passphrase | V4–V8 |
-| **OQ-10** | **Exact numeric resource caps** | Concrete pass/fail gates for RAM, idle CPU, VRAM, and startup time | Measure baseline in V1 first, then lock exact budgets (e.g., idle RAM `< 150 MB` core) | V1 |
-| **OQ-11** | **Plugin isolation / sandboxing model** | Untrusted plugins can steal data or crash SAM | In-process trusted + manifest checks vs. separate subprocess with restricted IPC | V31–V40 |
-| **OQ-12** | **Backup destination & retention schedule** | Protects memories/configs from corruption or bad updates | Local folder only, external drive, or user-managed encrypted archive; keep last `N` snapshots | V5–V10 |
-| **OQ-13** | **Software license** | Matters if repo is ever made public | Private/All Rights Reserved, MIT, Apache-2.0, GPL-3.0 | Before GitHub release |
-| **OQ-14** | **GitHub CLI (`gh`) installation** | Enables automated release creation & PR checks from terminal | Install `gh` later, or manage releases manually in browser | Before V1 release |
-| **OQ-15** | **Hinglish & Hindi script preferences** | Determines whether SAM replies in Roman Hinglish, Devanagari Hindi, or mirrors user | Default: mirror user's script automatically (confirm preference) | V1–V3 |
-| **OQ-16** | **Release numbering style** | Prompt specifies `V1`–`V100`; SemVer (`0.1.0`) also helps Python tools | Pair both: e.g., `V1 (0.1.0)` → `V100 (10.0.0)` or `V1 (1.0.0)` | Before V1 tag |
+| **OQ-01** | **Permanent fresh project folder path (DECIDED)** | Migrated to `<USER_HOME>\Projects\SAM` (`51/51` SHA-256 verified); `<USER_HOME>\Downloads\SAM` kept as backup | Done | Decided |
+| **OQ-02** | **GitHub repository setup (DECIDED & CREATED)** | New empty **PUBLIC** repo `https://github.com/vedanshsinghyadav/sam-companion.git`; `origin` separated from old `SAM.git` | Awaiting final push approval | Immediate |
+| **OQ-03** | **Local AI model runtime (free-by-default)** | Decides how SAM thinks offline within 2.6–8 GB RAM/VRAM headroom | `ollama`, `llama.cpp` (llama-cpp-python), `ONNX Runtime`, or pluggable adapter supporting multiple | `V16–V25` |
+| **OQ-04** | **Optional cloud AI fallback policy** | Defines if/when user-supplied API keys may ever be enabled | (a) Strictly offline-only, (b) Optional opt-in per-chat cloud adapter with explicit badge | `V16–V25` |
+| **OQ-05** | **Desktop UI framework** | Determines RAM use, Windows look/feel, animation/avatar support | `PySide6` (Qt), `Tauri` (Web UI + Rust/Python), `CustomTkinter`, or loopback-only (`127.0.0.1`) local Web UI | `V6–V10` |
+| **OQ-06** | **Speech-to-Text (STT) engine** | Offline accuracy for Hindi/English/Hinglish vs. RAM/VRAM use | `faster-whisper`, `whisper.cpp`, Vosk, or pluggable interface | `V26–V35` |
+| **OQ-07** | **Text-to-Speech (TTS) & voice profile format** | Natural feminine Hindi/English/Hinglish voice + speed/pitch/expression + importable profiles | `Piper`, `Kokoro`, `XTTS`/Coqui fork, `Edge TTS` (cloud caveat!), or pluggable adapter | `V26–V35` |
+| **OQ-08** | **Avatar technology** | 2D lightweight vs. Live2D vs. 3D VRM impacts GPU VRAM & thermals heavily | Static/animated 2D sprite, Live2D-style, 3D VRM, or user-selectable tiers | `V36–V45` |
+| **OQ-09** | **Local database & encryption key management** | Protects user memories (plus crypto-shredding on SSD) and determines recovery UX | SQLite + SQLCipher, SQLite + Fernet/AES-GCM field encryption, Windows DPAPI + passphrase | `V11–V15` |
+| **OQ-10** | **Exact numeric resource caps** | Concrete pass/fail gates for RAM, idle CPU, VRAM, and startup time | Measure baseline in `V1`, lock thresholds by `V5` | `V1`–`V5` |
+| **OQ-11** | **Plugin isolation / sandboxing model** | Untrusted plugins can steal data or crash SAM | In-process trusted + manifest checks vs. separate subprocess with restricted IPC | `V66–V75` |
+| **OQ-12** | **Backup destination & retention schedule** | Protects configs (`V4`) and encrypted memories (`V11–V15`) from corruption or bad updates | Local folder only, external drive, or user-managed encrypted archive; keep last `N` snapshots | `V4` / `V11–V15` |
+| **OQ-13** | **Software license (DECIDED for now)** | **No license initially** on public `sam-companion` repo (do not add one without explicit approval) | Revisit only when user explicitly decides | Revisit later |
+| **OQ-14** | **GitHub CLI (`gh`) installation** | Enables automated release creation & PR checks from terminal | Install `gh` later, or manage releases manually in GitHub web UI | Optional |
+| **OQ-15** | **Hinglish & Hindi script preferences** | Determines whether SAM replies in Roman Hinglish, Devanagari Hindi, or mirrors user | Default: mirror user's script automatically (confirm preference) | `V16–V25` |
+| **OQ-16** | **Release numbering style (DECIDED)** | Consistent `V1`–`V100` ↔ SemVer pairing | **`V1 = v0.1.0`, `V2 = v0.2.0`, …, `V10 = v1.0.0`, …, `V100 = v10.0.0`** (`major = V // 10`, `minor = V % 10`, `patch = 0`) | Decided |
 
 ---
 
-## 10. Success Criteria for Prompt 01 (This Deliverable)
+## 10. Foundation Checkpoints (Prompts 01–03)
 
-- [x] Environment and directory conflict inspected and honestly reported.
-- [x] All 10 required foundation documents created without overwriting any existing file.
-- [x] No application code written yet.
-- [x] Git remote configured to user-specified empty repo (`https://github.com/vedanshsinghyadav/SAM.git`).
-- [x] Every unresolved decision marked as an `OPEN QUESTION`.
-- [x] Clear V1 proposal, blockers, and next step presented for user confirmation.
+- [x] **Prompt 01:** Environment inspected and all 10 foundation documents created.
+- [x] **Prompt 02:** Read-only audit completed; contradictions, security gaps, and `.gitignore` issues classified.
+- [x] **Prompt 03:** Audit corrections applied, `.gitattributes` added, `.gitignore` narrowed, `V1`–`V100` SemVer mapping locked, and public `sam-companion` target documented.
+- [x] **Prompt 04:** Empty **PUBLIC** `sam-companion` repo created & verified, project copied to `<USER_HOME>\Projects\SAM` (`51/51` SHA-256 match), local paths replaced with `<USER_HOME>`, and `origin` separated to `sam-companion.git`.
+- [ ] User approves pushing `main` to `sam-companion.git`, then begins **Prompt 05 — V1 (`v0.1.0`)**.

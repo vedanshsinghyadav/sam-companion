@@ -19,9 +19,9 @@
 
 | Data Type | Storage Location | Encrypted? | Leaves Your PC? |
 |---|---|---|---|
-| **Core settings & module toggles** | `config/` (non-secret templates tracked; personal overrides gitignored) | Optional for sensitive fields | Never |
+| **Core settings & module toggles** | `config/` (non-secret defaults tracked; local overrides gitignored) | **No secrets allowed in `config/`** (API keys go in OS Credential Manager / DPAPI) | Never |
 | **Conversations & personal memories** | `data/memory/` *(gitignored)* | **Yes (mandatory)** | Only if you explicitly enable & confirm a cloud AI request |
-| **Voice profiles (imported)** | `data/voice_profiles/` *(gitignored)* | Sensitive metadata protected | Never |
+| **Voice profiles (imported / cloned)** | `data/voice_profiles/` *(gitignored)* | Sensitive metadata protected | Never *(cloned voice requires voice owner's explicit, informed permission)* |
 | **Voice recordings (if you opt in to save)** | Off by default — never recorded covertly | If saved, **Yes** | Never without explicit opt-in |
 | **Avatar assets** | `data/avatars/` *(gitignored)* | No (visual assets) | Never |
 | **Diagnostic & audit logs** | `logs/` *(gitignored)* | Redacted by default | Never |
@@ -32,7 +32,7 @@
 
 ## 3. Your Memory Rights (Full User Control)
 
-Whenever the Memory module is active (planned starting V4–V8), SAM must give you easy controls to:
+Whenever the Memory module is active (planned for **`V11–V15`** in [VERSION_ROADMAP.md](VERSION_ROADMAP.md)), SAM must give you easy controls to:
 
 1. **View** every memory stored about you in plain language (including why it was saved and when).
 2. **Edit** or correct any memory.
@@ -40,6 +40,9 @@ Whenever the Memory module is active (planned starting V4–V8), SAM must give y
 4. **Export** your memories into a readable, user-owned format (e.g., JSON/Markdown) and choose whether the export is encrypted.
 5. **Pause / Incognito Chat** so sensitive conversations are never saved to long-term memory.
 6. **Consent Before Saving Sensitive Facts** (such as health, finances, private relationships, or passwords — passwords must never be saved to memory at all).
+
+### Honest Note on SSD Deletion & Crypto-Shredding
+On modern SSDs/NVMe drives (like the target 1 TB laptop SSD), **wear-leveling** means normal file deletion does not guarantee raw flash blocks are immediately overwritten. Therefore, SAM relies on **encryption at rest** for sensitive memories (`OQ-09`) so that a full memory wipe can perform **crypto-shredding** (destroying the encryption key in addition to deleting the encrypted database), making old residual blocks unreadable.
 
 ---
 
@@ -60,7 +63,7 @@ SAM is free and offline-first by default. If you later *choose* to enable an onl
 - You must **explicitly opt in** for that feature.
 - SAM clearly labels **LOCAL** vs. **CLOUD** responses so you always know where a message went.
 - Before sending personal memory or files to a cloud provider, SAM tells you *what* will be sent and *to whom*.
-- Switching to **Offline Mode** instantly cuts all outbound requests from SAM.
+- Switching to **`network_mode = offline`** instantly cuts all outbound requests from SAM.
 
 *(Whether any optional cloud AI adapter is allowed at all in early versions is tracked as **`OQ-04`** in [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md).)*
 

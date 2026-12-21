@@ -2,17 +2,59 @@
 
 All notable changes to **SAM — Personal AI Companion** will be documented in this file.
 
-Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions pair the sequential roadmap (`V1`–`V100`) with semantic version tags once confirmed (`OQ-16`).
+Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Official version mapping (`OQ-16`): **`V1 = v0.1.0`, `V2 = v0.2.0`, …, `V10 = v1.0.0`, …, `V100 = v10.0.0`**.
 
-> **Honest Status Notice:** No application code, tests, security scans, or GitHub releases exist yet. Only Prompt 01 foundation documentation has been created.
+> **Honest Status Notice:** No application code, `.venv`, automated tests, or dedicated security-scanner runs exist yet. Prompts 01–03 cover environment inspection, audit, and documentation finalization only.
 
 ---
 
-## [Unreleased] — Prompt 01 (Foundation Blueprint)
+## [Unreleased] — Prompt 04 (Workspace Migration & Public Repo Separation)
+
+### Completed
+- Created & verified empty **PUBLIC** GitHub repository `https://github.com/vedanshsinghyadav/sam-companion.git` (no README, no `.gitignore`, no license).
+- Copied fresh project (including `.git/` checkpoint `b25fec8`) from `<USER_HOME>\Downloads\SAM` to `<USER_HOME>\Projects\SAM` (`51/51` files, `0` SHA-256 mismatches; Downloads copy kept intact as backup).
+- Replaced personal local Windows paths (`<USER_HOME>` placeholder) across all working-tree documentation files for public-repository privacy hygiene.
+- Separated `origin` inside `<USER_HOME>\Projects\SAM` from `SAM.git` to `https://github.com/vedanshsinghyadav/sam-companion.git`.
+
+---
+
+## Prompt 03 (Documentation Finalization & Public Repo Prep)
+
+### Added
+- `.gitattributes` — Consistent LF line endings for docs/code/configs, CRLF for Windows scripts (`.ps1`, `.bat`, `.cmd`), binary markers for media.
+
+### Changed
+- Reconciled all stale Git status contradictions across [README.md](README.md), [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING_STRATEGY.md](TESTING_STRATEGY.md), and [CHANGELOG.md](CHANGELOG.md).
+- Locked official `V1`–`V100` ↔ SemVer mapping (`V{N} = v{N // 10}.{N % 10}.0`) and synced all `OQ-01`–`OQ-16` milestones with [VERSION_ROADMAP.md](VERSION_ROADMAP.md).
+- Added missing `support` personality mode to V1 blueprint scope and separated `personality_mode`, `resource_mode`, and `network_mode`.
+- Narrowed `.gitignore` patterns (removed overly broad `*secret*` / `*credential*` wildcards; added `*.log`, `.envrc`, SSH keys, `.secrets.baseline`).
+- Strengthened [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) with manifest path, SHA-256 integrity check + fail-closed behavior, schema separation, and prompt-injection resistance.
+- Strengthened [SECURITY_POLICY.md](SECURITY_POLICY.md) with TOCTOU/hash-bound single-use approval tokens, `127.0.0.1` loopback binding, "no secrets in `config/`", and public-repo secret-exposure incident response.
+- Updated [PRIVACY_POLICY.md](PRIVACY_POLICY.md) with Memory timeline sync (`V11–V15`) and SSD wear-leveling / crypto-shredding limitation.
+- Updated [ARCHITECTURE.md](ARCHITECTURE.md) with `ResearchProvider` / `BrowserProvider` interfaces, Windows atomic config writes, and lazy GPU polling.
+- Updated [TESTING_STRATEGY.md](TESTING_STRATEGY.md) to clarify `detect-secrets` (pip) vs. `gitleaks` (external Go binary) and require tested rollback drills.
+- Updated [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) for the new **PUBLIC** `sam-companion` repository (no license initially), separate from `<USER_HOME>\SAM` / `sam.git`.
+- Added beginner-friendly Python 3.12 `venv` + `pip` setup instructions to [README.md](README.md) and marked Prompt 01 & Prompt 02 complete in [VERSION_ROADMAP.md](VERSION_ROADMAP.md).
+
+### Changed (Master Identity & Personality Rev `2.0`)
+- Upgraded [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) to Revision `2.0`: added 8 roles, 10 permanent personality pillars, independent-thinking contract, 7 configurable presentation modes (`companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support`), 11 emotional expressions, natural Indian feminine voice direction + informed-permission voice-cloning rule, memory context requirements, boundaries, voice/avatar independence, and exact Final Identity Rule.
+- Synced all 7 `personality_mode` values across [ARCHITECTURE.md](ARCHITECTURE.md), [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md), [README.md](README.md), and [VERSION_ROADMAP.md](VERSION_ROADMAP.md), and noted voice-cloning consent in [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
+
+### Security Note
+- `gitleaks`, `detect-secrets`, `trufflehog`, and `gh` CLI are not installed yet. Target public repo `https://github.com/vedanshsinghyadav/sam-companion.git` does not exist yet on GitHub.
+
+---
+
+## Prompt 02 (Read-Only Audit)
+- Completed read-only audit of all 10 documents, `.gitignore`, workspace state, `<USER_HOME>\Projects\SAM` (does not exist), and Python 3.12 stdlib compatibility.
+
+---
+
+## Prompt 01 (Foundation Blueprint)
 
 ### Inspected
-- Verified active workspace path `C:\Users\vedan\Downloads\SAM` (empty prior to documentation).
-- Detected and avoided conflict at original intended location `C:\Users\vedan\SAM` (contains 15 items linked to existing repo `https://github.com/vedanshsinghyadav/sam.git`; left completely untouched).
+- Verified active workspace path `<USER_HOME>\Downloads\SAM` (empty prior to documentation).
+- Detected and avoided conflict at original intended location `<USER_HOME>\SAM` (contains 15 items linked to existing repo `https://github.com/vedanshsinghyadav/sam.git`; left completely untouched).
 - Inspected hardware and toolchain: Windows 11 Home (`10.0.26300`), Intel Core Ultra 9 275HX, NVIDIA RTX 5060 Laptop GPU (`8151 MiB` VRAM, driver `591.91`), `15.38 GB` visible RAM (`2.62 GB` free at inspection), `367.33 GB` free on `C:`, Python `3.12.10` (approved baseline) and `3.14.8`, Git `2.56.1.windows.2`.
 
 ### Added
@@ -24,12 +66,12 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - [SECURITY_POLICY.md](SECURITY_POLICY.md) — Least-privilege policy, mandatory `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` PC Control pipeline, encryption, plugin safety, and release-blocking severities.
 - [PRIVACY_POLICY.md](PRIVACY_POLICY.md) — Local-first data contract, memory user rights, camera/mic rules, cloud transparency, and log/GitHub hygiene.
 - [TESTING_STRATEGY.md](TESTING_STRATEGY.md) — All 15 mandatory testing & security gates, fuzzing/risk-based policy, failure handling, and per-version evidence template.
-- [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) — Proposed fresh repository details (for confirmation), 11 required release artifacts per version, branching/commit rules, and rollback guide.
+- [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) — GitHub workflow, 11 required release artifacts per version, branching/commit rules, and rollback guide (updated for public `sam-companion` in Prompt 03).
 - [VERSION_ROADMAP.md](VERSION_ROADMAP.md) — Living `V1`–`V100` roadmap across 11 eras plus Era 1 breakdown.
 - [CHANGELOG.md](CHANGELOG.md) — Initial release history file.
 
 ### Changed
-- Connected local fresh workspace (`C:\Users\vedan\Downloads\SAM`) to user-specified empty GitHub remote `https://github.com/vedanshsinghyadav/SAM.git` (`main` branch). Older local folder `C:\Users\vedan\SAM` remains untouched.
+- Connected local fresh workspace (`<USER_HOME>\Downloads\SAM`) to user-specified empty GitHub remote `https://github.com/vedanshsinghyadav/SAM.git` (`main` branch). Older local folder `<USER_HOME>\SAM` remains untouched.
 
 ### Not Yet Started (By Design)
 - Application source code (`V1`).
