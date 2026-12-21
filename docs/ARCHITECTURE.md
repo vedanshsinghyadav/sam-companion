@@ -130,6 +130,45 @@ Planned core interfaces:
 
 > **Honest Scope Caveat:** If you want a totally new kind of feature (for example, controlling a brand-new smart-home device SAM has never supported), someone still has to write a compatible plugin for it. What this architecture guarantees is that once that plugin exists, you can install, enable, configure, update, or remove it without modifying SAM's core code.
 
+### Quick Copy-Paste Module Example (Matches V1 `SamModule` Interface)
+
+Below is a minimal trusted local module matching `src/sam/core/modules.py`:
+
+```python
+from sam.core.modules import SAM_MODULE_API_VERSION, BuiltinModule, ModuleRegistry
+
+# 1. Define a minimal module descriptor (required metadata + health_check)
+hello_module = BuiltinModule(
+    module_id="hello_world",           # lowercase letters, digits, underscores (2-32 chars)
+    name="Hello World Module",
+    version="0.1.0",
+    api_version=SAM_MODULE_API_VERSION,  # must match supported API version (1)
+    description="Minimal example module for SAM V1.",
+    health_fn=lambda: {"ok": True, "message": "ready"},
+)
+
+# 2. Register into ModuleRegistry (untrusted modules are blocked in V1)
+registry = ModuleRegistry()
+registry.register(hello_module, trusted_builtin=True, enabled=True)
+
+# 3. Enable / disable safely without rewriting core code
+registry.set_enabled("hello_world", False)
+print(registry.list_modules())
+
+# 4. Run isolated health checks (exceptions never crash SAM)
+registry.set_enabled("hello_world", True)
+print(registry.check_health())
+```
+
+**Compatibility & Test Commands:**
+- `api_version` must equal `SAM_MODULE_API_VERSION` (`1`); mismatched modules are marked `incompatible` and cannot be enabled.
+- Untrusted/third-party modules (`trusted_builtin=False`) raise `ModuleRegistryError` in V1.
+- Run the module test suite:
+  ```powershell
+  $env:PYTHONPATH = "src"
+  .\.venv\Scripts\python.exe -m pytest tests/test_modules.py -v
+  ```
+
 ---
 
 ## 6. Three Separated Mode Axes (Resource, Network & Personality)

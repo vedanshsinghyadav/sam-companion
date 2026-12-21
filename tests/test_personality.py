@@ -67,8 +67,17 @@ def test_constitution_missing_is_ai_disclosure_fails(copied_constitution: Path) 
 
 def test_invalid_personality_mode_rejected() -> None:
     constitution = PersonalityLoader().load()
-    assert "Warm" in constitution.get_mode_description("companion") or (
-        "warm" in constitution.get_mode_description("companion").lower()
+    expected_modes = (
+        "companion",
+        "best_friend",
+        "assistant",
+        "teacher",
+        "researcher",
+        "agent",
+        "support",
     )
+    for mode in expected_modes:
+        desc = constitution.get_mode_description(mode)
+        assert isinstance(desc, str) and len(desc) > 5
     with pytest.raises(ValueError, match="Unknown personality_mode"):
         constitution.get_mode_description("nonexistent_mode")

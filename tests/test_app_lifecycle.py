@@ -98,3 +98,38 @@ def test_module_discovery_returns_trusted_builtins(temp_workspace: Path) -> None
     discovered = app.discover_builtin_modules()
     ids = {m.module_id for m in discovered}
     assert ids == {"personality", "resources", "diagnostics"}
+
+
+def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
+    temp_workspace: Path,
+) -> None:
+    # Missing plugins/ directory must not break discovery or startup.
+    assert not (temp_workspace / "plugins").exists()
+    app = SamApp(root=temp_workspace)
+    status = app.start()
+    try:
+        assert status["ok"] is True
+        assert len(app.discover_builtin_modules()) == 3
+    finally:
+        app.shutdown()
+
+    # Even if an untrusted .py file exists inside plugins/, SAM must never auto-execute it.
+    plugins_dir = temp_workspace / "plugins"
+    plugins_dir.mkdir(exist_ok=True)
+    marker = temp_workspace / "executed.marker"
+    (plugins_dir / "evil_plugin.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('pwned', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    app2 = SamApp(root=temp_workspace)
+    status2 = app2.start()
+    try:
+        assert status2["ok"] is True
+        assert not marker.exists()
+        assert {m["module_id"] for m in app2.registry.list_modules()} == {
+            "personality",
+            "resources",
+            "diagnostics",
+        }
+    finally:
+        app2.shutdown()
