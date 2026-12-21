@@ -6,7 +6,7 @@
 - **Base Commit:** `49179a8` (`main`)
 - **Platform Tested:** Windows 11 (`10.0.26300`), AMD64, Python `3.12.10`
 - **Runtime Dependencies:** `psutil==7.2.2` *(only 1 runtime package)*
-- **GitHub Status:** Not committed or pushed yet (awaiting user approval per Prompt 05 Section 11)
+- **GitHub Status:** Pushed to `main` and `version/v001-foundation` (tag `v0.1.0` pending manual Gate 15 verification)
 
 ---
 

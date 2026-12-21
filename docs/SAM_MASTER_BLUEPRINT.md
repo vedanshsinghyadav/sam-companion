@@ -1,7 +1,7 @@
 # SAM — Master Blueprint
 
 > **Document Purpose:** The single source of truth for SAM's vision, non-negotiable rules, user requirements, hardware reality, V1 starter plan, and unresolved decisions (`OPEN QUESTIONS`).
-> **Current Phase:** Prompt 03 — Finalized Documentation Foundation (no application code written yet).
+> **Current Phase:** V1 (`v0.1.0`) foundation implemented on `main` (see [CHANGELOG.md](../CHANGELOG.md)).
 
 ---
 
@@ -172,10 +172,10 @@ No unapproved decisions have been invented. Every item below stays **open** unti
 
 ---
 
-## 10. Foundation Checkpoints (Prompts 01–03)
+## 10. Foundation Checkpoints
 
-- [x] **Prompt 01:** Environment inspected and all 10 foundation documents created.
-- [x] **Prompt 02:** Read-only audit completed; contradictions, security gaps, and `.gitignore` issues classified.
-- [x] **Prompt 03:** Audit corrections applied, `.gitattributes` added, `.gitignore` narrowed, `V1`–`V100` SemVer mapping locked, and public `sam-companion` target documented.
-- [x] **Prompt 04:** Empty **PUBLIC** `sam-companion` repo created & verified, project copied to `<USER_HOME>\Projects\SAM` (`51/51` SHA-256 match), local paths replaced with `<USER_HOME>`, and `origin` separated to `sam-companion.git`.
-- [ ] User approves pushing `main` to `sam-companion.git`, then begins **Prompt 05 — V1 (`v0.1.0`)**.
+- [x] **Foundation Blueprint:** Environment inspected and all 10 foundation documents created.
+- [x] **Read-Only Audit:** Contradictions, security gaps, and `.gitignore` issues classified.
+- [x] **Documentation Finalization:** Audit corrections applied, `.gitattributes` added, `.gitignore` narrowed, `V1`–`V100` SemVer mapping locked, and public `sam-companion` target documented.
+- [x] **Workspace Migration & Repo Separation:** Empty **PUBLIC** `sam-companion` repo created & verified, project copied to `<USER_HOME>\Projects\SAM` (`51/51` SHA-256 match), local paths replaced with `<USER_HOME>`, and `origin` separated to `sam-companion.git`.
+- [x] **V1 (`v0.1.0`) Foundation:** Implemented, tested (`46/46` passed, `89%` coverage), security-scanned, and pushed to `main` (manual Gate 15 check pending before tagging `v0.1.0`).

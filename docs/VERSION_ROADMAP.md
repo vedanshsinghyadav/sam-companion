@@ -34,9 +34,9 @@
 
 | Version | Focus | Status |
 |---|---|---|
-| **Pre-V1 (Prompt 01)** | Environment inspection + 10 Master Blueprint docs | **Complete** |
-| **Pre-V1 (Prompt 02)** | Read-only documentation audit & pre-development checks | **Complete** |
-| **Pre-V1 (Prompt 03)** | Doc finalization, `.gitignore` narrowing, `.gitattributes`, `V1`–`V100` SemVer lock, public `sam-companion` target | **Complete (local — awaiting push approval)** |
+| **Pre-V1 (Blueprint)** | Environment inspection + 10 Master Blueprint docs | **Complete** |
+| **Pre-V1 (Audit)** | Read-only documentation audit & pre-development checks | **Complete** |
+| **Pre-V1 (Finalization)** | Doc finalization, `.gitignore` narrowing, `.gitattributes`, `V1`–`V100` SemVer lock, public `sam-companion` setup | **Complete** |
 | **V1 (`v0.1.0`)** | Separated repo, Python 3.12 `.venv`, minimal config + Windows atomic write + backup-before-write, core lifecycle + **minimal** module registry, read-only Personality Constitution Rev `2.0` loader (7 modes + SHA-256 check), read-only lazy resource monitor, redacted rotating logger, diagnostic CLI, baseline tests/scans | **Implemented locally (`46/46` tests pass; awaiting review, manual Gate 15 & commit/push approval)** |
 | **V2 (`v0.2.0`)** | **Expanded** module registry (dependency graph, health checks, fault isolation) + deeper fault-injection tests | Planned |
 | **V3 (`v0.3.0`)** | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |

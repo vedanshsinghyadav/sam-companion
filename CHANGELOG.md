@@ -29,7 +29,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## Prompt 04 (Workspace Migration & Public Repo Separation)
+## Pre-V1 — Workspace Migration & Public Repo Separation
 
 ### Completed
 - Created & verified empty **PUBLIC** GitHub repository `https://github.com/vedanshsinghyadav/sam-companion.git` (no README, no `.gitignore`, no license).
@@ -39,7 +39,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## Prompt 03 (Documentation Finalization & Public Repo Prep)
+## Pre-V1 — Documentation Finalization & Public Repo Prep
 
 ### Added
 - `.gitattributes` — Consistent LF line endings for docs/code/configs, CRLF for Windows scripts (`.ps1`, `.bat`, `.cmd`), binary markers for media.
@@ -55,7 +55,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - Updated [ARCHITECTURE.md](docs/ARCHITECTURE.md) with `ResearchProvider` / `BrowserProvider` interfaces, Windows atomic config writes, and lazy GPU polling.
 - Updated [TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) to clarify `detect-secrets` (pip) vs. `gitleaks` (external Go binary) and require tested rollback drills.
 - Updated [GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md) for the new **PUBLIC** `sam-companion` repository (no license initially), separate from `<USER_HOME>\SAM` / `sam.git`.
-- Added beginner-friendly Python 3.12 `venv` + `pip` setup instructions to [README.md](README.md) and marked Prompt 01 & Prompt 02 complete in [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md).
+- Added beginner-friendly Python 3.12 `venv` + `pip` setup instructions to [README.md](README.md) and marked early foundation milestones complete in [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md).
 
 ### Changed (Master Identity & Personality Rev `2.0`)
 - Upgraded [PERSONALITY_CONSTITUTION.md](docs/PERSONALITY_CONSTITUTION.md) to Revision `2.0`: added 8 roles, 10 permanent personality pillars, independent-thinking contract, 7 configurable presentation modes (`companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support`), 11 emotional expressions, natural Indian feminine voice direction + informed-permission voice-cloning rule, memory context requirements, boundaries, voice/avatar independence, and exact Final Identity Rule.
@@ -66,12 +66,12 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## Prompt 02 (Read-Only Audit)
+## Pre-V1 — Read-Only Audit
 - Completed read-only audit of all 10 documents, `.gitignore`, workspace state, `<USER_HOME>\Projects\SAM` (does not exist), and Python 3.12 stdlib compatibility.
 
 ---
 
-## Prompt 01 (Foundation Blueprint)
+## Pre-V1 — Foundation Blueprint
 
 ### Inspected
 - Verified active workspace path `<USER_HOME>\Downloads\SAM` (empty prior to documentation).
@@ -87,7 +87,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - [SECURITY_POLICY.md](docs/SECURITY_POLICY.md) — Least-privilege policy, mandatory `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` PC Control pipeline, encryption, plugin safety, and release-blocking severities.
 - [PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) — Local-first data contract, memory user rights, camera/mic rules, cloud transparency, and log/GitHub hygiene.
 - [TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md) — All 15 mandatory testing & security gates, fuzzing/risk-based policy, failure handling, and per-version evidence template.
-- [GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md) — GitHub workflow, 11 required release artifacts per version, branching/commit rules, and rollback guide (updated for public `sam-companion` in Prompt 03).
+- [GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md) — GitHub workflow, 11 required release artifacts per version, branching/commit rules, and rollback guide (updated for public `sam-companion`).
 - [VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) — Living `V1`–`V100` roadmap across 11 eras plus Era 1 breakdown.
 - [CHANGELOG.md](CHANGELOG.md) — Initial release history file.
 
