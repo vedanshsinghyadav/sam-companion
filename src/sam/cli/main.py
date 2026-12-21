@@ -20,6 +20,11 @@ def build_parser() -> argparse.ArgumentParser:
         description=f"{APP_NAME} — Personal AI Companion ({ROADMAP_VERSION} / v{__version__})",
     )
     parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{APP_NAME} {ROADMAP_VERSION} (v{__version__})",
+    )
+    parser.add_argument(
         "--root",
         type=Path,
         default=None,
@@ -33,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("version", help="Display SAM version information.")
     sub.add_parser("start", help="Start SAM, verify foundation health, and report status.")
     sub.add_parser("health", help="Show application health and active modes.")
 
@@ -89,6 +95,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         cmd = args.command
+
+        if cmd == "version":
+            payload = {
+                "ok": True,
+                "app": APP_NAME,
+                "roadmap_version": ROADMAP_VERSION,
+                "version": __version__,
+                "tag": f"v{__version__}",
+            }
+            _emit(payload, as_json=args.as_json, title="SAM Version")
+            return 0
 
         if cmd == "start":
             status = app.start()

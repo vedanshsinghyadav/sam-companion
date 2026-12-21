@@ -150,3 +150,35 @@ def test_fuzz_validate_config_never_crashes(mode: str, low_ram: int) -> None:
     cfg["resources"]["low_ram_free_mb"] = low_ram
     errors = validate_config(cfg)
     assert isinstance(errors, list)
+
+
+def test_concurrent_config_updates_are_safe(temp_workspace: Path) -> None:
+    import threading
+
+    local = temp_workspace / "config" / "local_config.json"
+    backups = temp_workspace / "backups" / "config"
+    mgr = ConfigManager(local, backups_dir=backups)
+    modes = ("companion", "best_friend", "assistant", "teacher", "researcher", "agent", "support")
+    errors: list[Exception] = []
+
+    def worker(idx: int) -> None:
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["modes"]["personality_mode"] = modes[idx % len(modes)]
+        try:
+            mgr.save(cfg)
+        except Exception as exc:
+            # Transient Windows sharing contention is acceptable if final file stays valid.
+            if not isinstance(exc, ConfigError):
+                errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    assert local.exists()
+    final_cfg = json.loads(local.read_text(encoding="utf-8"))
+    assert validate_config(final_cfg) == []
+    assert list((temp_workspace / "config").glob("*.tmp")) == []

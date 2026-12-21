@@ -90,3 +90,11 @@ def test_diagnose_handles_resource_monitor_failure(
     diag = app.diagnose(include_gpu=False)
     assert "error" in diag["resources"]
     assert diag["personality"]["integrity_verified"] is True
+    assert diag["diagnose_ms"] >= 0.0
+
+
+def test_module_discovery_returns_trusted_builtins(temp_workspace: Path) -> None:
+    app = SamApp(root=temp_workspace)
+    discovered = app.discover_builtin_modules()
+    ids = {m.module_id for m in discovered}
+    assert ids == {"personality", "resources", "diagnostics"}

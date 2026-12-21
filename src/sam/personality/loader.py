@@ -57,6 +57,13 @@ class PersonalityConstitution:
     voice_direction: MappingProxyType[str, Any]
     ai_transparency: MappingProxyType[str, Any]
 
+    def get_mode_description(self, mode: str) -> str:
+        """Return the description for a valid personality_mode or raise ValueError."""
+        if mode not in self.modes:
+            valid = ", ".join(sorted(self.modes.keys()))
+            raise ValueError(f"Unknown personality_mode '{mode}'. Valid modes: {valid}.")
+        return self.modes[mode]
+
     def summary(self, *, active_mode: str = "companion") -> dict[str, object]:
         return {
             "constitution_id": self.constitution_id,

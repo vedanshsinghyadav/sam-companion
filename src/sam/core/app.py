@@ -95,8 +95,16 @@ class SamApp:
             self.startup_errors.append(str(exc))
             self.logger.error("Personality integrity check failed: %s", exc)
 
-        # 5. Register V1 built-in modules safely (no untrusted plugin execution)
-        self._register_builtin_modules()
+        # 5. Discover and register V1 built-in modules safely (no untrusted plugin execution)
+        for builtin_mod in self.discover_builtin_modules():
+            enabled_default = (
+                not self.safe_mode if builtin_mod.module_id == "personality" else True
+            )
+            self.registry.register(
+                builtin_mod,
+                trusted_builtin=True,
+                enabled=enabled_default,
+            )
         mod_warnings = self.registry.apply_config(self.config.get("modules", {}))
         self.startup_warnings.extend(mod_warnings)
 
@@ -114,8 +122,9 @@ class SamApp:
         )
         return self.health()
 
-    def _register_builtin_modules(self) -> None:
-        self.registry.register(
+    def discover_builtin_modules(self) -> list[BuiltinModule]:
+        """Discover trusted V1 built-in modules without executing external plugins."""
+        return [
             BuiltinModule(
                 module_id="personality",
                 name="Personality Constitution Loader",
@@ -127,10 +136,6 @@ class SamApp:
                     "safe_mode": self.safe_mode,
                 },
             ),
-            trusted_builtin=True,
-            enabled=not self.safe_mode,
-        )
-        self.registry.register(
             BuiltinModule(
                 module_id="resources",
                 name="Lazy Resource Monitor",
@@ -138,10 +143,6 @@ class SamApp:
                 description="On-demand read-only CPU, RAM, disk, battery, and optional GPU reader.",
                 health_fn=self._resource_health_check,
             ),
-            trusted_builtin=True,
-            enabled=True,
-        )
-        self.registry.register(
             BuiltinModule(
                 module_id="diagnostics",
                 name="Local Diagnostics",
@@ -151,9 +152,7 @@ class SamApp:
                 ),
                 health_fn=lambda: {"ok": True, "running": self.running},
             ),
-            trusted_builtin=True,
-            enabled=True,
-        )
+        ]
 
     def _resource_health_check(self) -> dict[str, object]:
         if self.resource_monitor is None:
@@ -205,7 +204,8 @@ class SamApp:
         }
 
     def diagnose(self, *, include_gpu: bool = False) -> dict[str, Any]:
-        """Run complete read-only self-diagnostics."""
+        """Run complete read-only self-diagnostics and record elapsed duration."""
+        diag_t0 = time.perf_counter()
         started_here = False
         if not self.running:
             self.start()
@@ -224,8 +224,10 @@ class SamApp:
                 self.startup_warnings.append(str(exc))
 
             health = self.health()
+            diagnose_ms = round((time.perf_counter() - diag_t0) * 1000.0, 2)
             return {
                 "ok": bool(health["ok"]),
+                "diagnose_ms": diagnose_ms,
                 "health": health,
                 "environment": {
                     "python_version": platform.python_version(),

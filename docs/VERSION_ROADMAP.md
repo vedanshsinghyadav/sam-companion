@@ -37,7 +37,7 @@
 | **Pre-V1 (Blueprint)** | Environment inspection + 10 Master Blueprint docs | **Complete** |
 | **Pre-V1 (Audit)** | Read-only documentation audit & pre-development checks | **Complete** |
 | **Pre-V1 (Finalization)** | Doc finalization, `.gitignore` narrowing, `.gitattributes`, `V1`–`V100` SemVer lock, public `sam-companion` setup | **Complete** |
-| **V1 (`v0.1.0`)** | Separated repo, Python 3.12 `.venv`, minimal config + Windows atomic write + backup-before-write, core lifecycle + **minimal** module registry, read-only Personality Constitution Rev `2.0` loader (7 modes + SHA-256 check), read-only lazy resource monitor, redacted rotating logger, diagnostic CLI, baseline tests/scans | **Implemented locally (`46/46` tests pass; awaiting review, manual Gate 15 & commit/push approval)** |
+| **V1 (`v0.1.0`)** | Separated repo, Python 3.12 `.venv`, minimal config + Windows atomic write + backup-before-write, core lifecycle + discovery & **minimal** module registry, read-only Personality Constitution Rev `2.0` loader (7 modes + SHA-256 check), read-only lazy resource monitor, redacted rotating logger, diagnostic CLI (`version`/`--version` + 8 commands), baseline tests/scans | **Released (`v0.1.0`, `51/51` tests pass)** |
 | **V2 (`v0.2.0`)** | **Expanded** module registry (dependency graph, health checks, fault isolation) + deeper fault-injection tests | Planned |
 | **V3 (`v0.3.0`)** | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |
 | **V4 (`v0.4.0`)** | **Full** configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + automated config fuzz tests | Planned |

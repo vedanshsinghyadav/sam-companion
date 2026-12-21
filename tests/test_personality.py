@@ -63,3 +63,12 @@ def test_constitution_missing_is_ai_disclosure_fails(copied_constitution: Path) 
     digest = compute_sha256(copied_constitution)
     with pytest.raises(PersonalityIntegrityError, match="is_ai"):
         PersonalityLoader(manifest_path=copied_constitution, expected_sha256=digest).load()
+
+
+def test_invalid_personality_mode_rejected() -> None:
+    constitution = PersonalityLoader().load()
+    assert "Warm" in constitution.get_mode_description("companion") or (
+        "warm" in constitution.get_mode_description("companion").lower()
+    )
+    with pytest.raises(ValueError, match="Unknown personality_mode"):
+        constitution.get_mode_description("nonexistent_mode")

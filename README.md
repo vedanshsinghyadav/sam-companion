@@ -63,6 +63,7 @@ $env:PYTHONPATH = "src"
 
 ```powershell
 $env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m sam version        # Display SAM version (also --version)
 .\.venv\Scripts\python.exe -m sam start          # Start SAM and report health
 .\.venv\Scripts\python.exe -m sam health         # Check app health & active modes
 .\.venv\Scripts\python.exe -m sam personality    # Verify read-only Constitution Rev 2.0

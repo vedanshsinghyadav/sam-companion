@@ -12,7 +12,17 @@ from sam.cli.main import main
 
 @pytest.mark.parametrize(
     "cmd",
-    ["start", "health", "config", "modules", "resources", "personality", "diagnose", "shutdown"],
+    [
+        "version",
+        "start",
+        "health",
+        "config",
+        "modules",
+        "resources",
+        "personality",
+        "diagnose",
+        "shutdown",
+    ],
 )
 def test_cli_valid_commands_succeed_json(
     temp_workspace: Path, capsys: pytest.CaptureFixture[str], cmd: str
@@ -67,3 +77,10 @@ def test_cli_unexpected_exception_handled_cleanly(
     assert code == 1
     out = json.loads(capsys.readouterr().out)
     assert "unexpected crash" in out["error"]
+
+
+def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert "0.1.0" in capsys.readouterr().out

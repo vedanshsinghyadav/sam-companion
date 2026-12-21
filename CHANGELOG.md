@@ -8,7 +8,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V1 (`v0.1.0` — First Working Foundation)
+## [0.1.0] — V1 (2026-12-22) — First Working Foundation
 
 ### Added
 - Clean GitHub repository layout: moved detailed planning/policy docs into `docs/` (keeping `README.md`, `CHANGELOG.md`, `pyproject.toml` at root) and polished `README.md` with badges, quick start, and clear tables.
@@ -17,15 +17,13 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - `src/sam/core/` — `app.py` (`SamApp` lifecycle, health, diagnostics, safe mode), `config.py` (schema validation, secret-key rejection, Windows atomic writes, backup-before-write, recovery), `modules.py` (`ModuleRegistry`, `SamModule` protocol, API-version checks, untrusted-module denial), `logging_setup.py` (rotating privacy-redacted logger), `paths.py` (safe traversal-proof paths), `errors.py`.
 - `src/sam/personality/` — `constitution.json` (Rev `2.0` immutable core manifest) and `loader.py` (read-only loader with fail-closed SHA-256 verification).
 - `src/sam/monitoring/resources.py` — Lazy, zero-background-thread CPU, RAM, disk, battery (`psutil`) and optional on-demand NVIDIA GPU reader.
-- `src/sam/cli/main.py` & `__main__.py` — Beginner-friendly CLI (`start`, `health`, `config`, `modules`, `resources`, `personality`, `diagnose`, `shutdown`).
-- `tests/` — 46 automated unit, integration, fuzz (`hypothesis`), security, and CLI tests (`89%` coverage).
-- `docs/releases/V001_RELEASE_REPORT.md` — Real V1 test, security (`ruff`, `bandit`, `pip-audit`, `detect-secrets`), and ROG Strix G16 performance report.
+- `src/sam/cli/main.py` & `__main__.py` — Beginner-friendly CLI (`version`, `--version`, `start`, `health`, `config`, `modules`, `resources`, `personality`, `diagnose`, `shutdown`).
+- `tests/` — 51 automated unit, integration, concurrency, fuzz (`hypothesis`), security, and CLI tests (`89%` coverage).
+- `docs/releases/V001_RELEASE_REPORT.md` — Real V1 test, security (`ruff`, `bandit`, `pip-audit`, `detect-secrets`), and ROG Strix G16 performance report (`diagnose_ms = 15.0 ms` no-GPU vs `2438.42 ms` lazy `--gpu`).
 
 ### Changed
-- Updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md), and [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) to reflect implemented V1 modules and docs layout.
-
-### Pending Before Tagging `v0.1.0`
-- User manual test sign-off (Gate 15), rollback drill confirmation, commit, and push approval.
+- Added `discover_builtin_modules()` helper, `diagnose_ms` timing, `get_mode_description()` invalid-mode check, and `version` / `--version` CLI support.
+- Updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md), and [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) to reflect released V1 (`v0.1.0`).
 
 ---
 
