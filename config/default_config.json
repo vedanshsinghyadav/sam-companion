@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.1.0",
-    "roadmap_version": "V1"
+    "version": "0.2.0",
+    "roadmap_version": "V2"
   },
   "modes": {
     "personality_mode": "companion",

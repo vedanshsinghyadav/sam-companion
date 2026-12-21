@@ -8,6 +8,24 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [0.2.0] — V2 (2026-12-22) — Module Intelligence & Reliability *(pending review)*
+
+### Added
+- `DependencySpec` & `parse_semver()` in `src/sam/core/modules.py` — strict validated dependency IDs (traversal-safe) and `MAJOR.MINOR.PATCH` version range checks.
+- Dependency graph validation (`validate_dependencies()`), 3-color DFS circular dependency detection, deterministic topological startup order (Kahn's algorithm), and reverse dependency shutdown order.
+- Fault-isolated `initialize_all()` and `shutdown_all()` lifecycle hooks with `blocked_dependency` propagation, `recovery_hint` diagnostics, and automatic health-check recovery.
+- `get_dependents()` and dependency-aware `set_enabled(..., cascade=False)` protection (blocks disabling required deps unless `cascade=True`; blocks enabling when deps are missing/disabled/incompatible).
+- Optional `module_path` safety validation via `resolve_safe_path()`.
+- CLI `sam modules --graph` and `module_graph` section inside `sam diagnose`.
+- `tests/test_modules_v2.py` — 14 new V2 tests covering chains, missing/circular/incompatible deps, fault isolation, health recovery, cascade toggles, Windows path safety, untrusted rejection, and V1 compatibility.
+- [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md).
+
+### Changed
+- Bumped version to `0.2.0` (`V2`) in `src/sam/__init__.py`, `pyproject.toml`, `config/default_config.json`, and `DEFAULT_CONFIG` (full backward compatibility with V1 `0.1.0` configs and modules).
+- Updated [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md), and [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md).
+
+---
+
 ## [0.1.0] — V1 (2026-12-22) — First Working Foundation
 
 ### Added

@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V1 (`v0.1.0`) foundation implemented** (`core/`, `personality/`, `monitoring/`, `cli/`). Voice, avatar, memory, AI models, PC control, research, browser, plugins, and updater remain planned interfaces for later eras.
+> **Implementation Status:** **V2 (`v0.2.0`) module intelligence & reliability implemented** (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`). Voice, avatar, memory, AI models, PC control, research, browser, plugins, and updater remain planned interfaces for later eras.
 
 ---
 
@@ -163,11 +163,54 @@ print(registry.check_health())
 **Compatibility & Test Commands:**
 - `api_version` must equal `SAM_MODULE_API_VERSION` (`1`); mismatched modules are marked `incompatible` and cannot be enabled.
 - Untrusted/third-party modules (`trusted_builtin=False`) raise `ModuleRegistryError` in V1.
-- Run the module test suite:
-  ```powershell
-  $env:PYTHONPATH = "src"
-  .\.venv\Scripts\python.exe -m pytest tests/test_modules.py -v
-  ```
+### V2 Module Dependency Lifecycle (`src/sam/core/modules.py`)
+
+V2 upgrades `ModuleRegistry` while keeping V1 modules 100% compatible:
+
+1. **Declare dependencies (optional):** Pass `dependencies=(DependencySpec("storage", min_version="1.0.0"),)` or plain module ID strings.
+2. **Validate graph:** Detects missing dependencies, incompatible SemVer / API versions, unsafe `module_path` traversals, self/duplicate dependencies, and circular dependency cycles (DFS 3-color traversal).
+3. **Initialize safely (`initialize_all()`):** Uses deterministic topological sort (Kahn's algorithm) so dependencies start **before** dependents. If one module fails, only its dependents are blocked (`blocked_dependency`) — unrelated healthy modules keep running.
+4. **Health & recovery (`check_health()`):** Exceptions are isolated per module with clear `recovery_hint` text; if a later check returns `ok: True`, the module automatically recovers out of `error`.
+5. **Toggle safely (`set_enabled()`):** Blocks disabling a module required by active dependents unless `cascade=True`, and blocks enabling a module whose dependency is missing, incompatible, or disabled.
+6. **Shutdown safely (`shutdown_all()`):** Shuts down initialized modules in exact **reverse** dependency order, isolating cleanup exceptions so every remaining module still cleans up.
+
+```python
+from sam.core.modules import (
+    SAM_MODULE_API_VERSION,
+    BuiltinModule,
+    DependencySpec,
+    ModuleRegistry,
+)
+
+storage = BuiltinModule(
+    module_id="storage",
+    name="Storage",
+    version="1.0.0",
+    api_version=SAM_MODULE_API_VERSION,
+    description="Example base module.",
+)
+memory = BuiltinModule(
+    module_id="memory",
+    name="Memory",
+    version="0.2.0",
+    api_version=SAM_MODULE_API_VERSION,
+    description="Depends on storage >= 1.0.0.",
+    dependencies=(DependencySpec("storage", min_version="1.0.0"),),
+)
+
+reg = ModuleRegistry()
+reg.register(memory)   # Registered out of order on purpose
+reg.register(storage)
+print(reg.initialize_all())   # Starts: ["storage", "memory"]
+print(reg.diagnose_graph())   # Inspect order, cycles, hints
+print(reg.shutdown_all())     # Stops:  ["memory", "storage"]
+```
+
+Run V1 & V2 module tests:
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m pytest tests/test_modules.py tests/test_modules_v2.py -v
+```
 
 ---
 

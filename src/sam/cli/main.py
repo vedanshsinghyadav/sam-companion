@@ -54,6 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     group = mods.add_mutually_exclusive_group()
     group.add_argument("--enable", metavar="MODULE_ID", help="Enable a registered module.")
     group.add_argument("--disable", metavar="MODULE_ID", help="Disable a registered module.")
+    group.add_argument(
+        "--graph",
+        action="store_true",
+        help="Inspect module dependency graph, start/shutdown order, and recovery hints.",
+    )
 
     res = sub.add_parser("resources", help="Show read-only CPU, RAM, disk, and battery status.")
     res.add_argument(
@@ -156,6 +161,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     outcome = app.set_module_enabled(args.disable, False)
                     _emit(outcome, as_json=args.as_json, title="Disable Module")
                     return 0 if outcome["ok"] else 1
+                if args.graph:
+                    graph = app.registry.diagnose_graph()
+                    _emit(graph, as_json=args.as_json, title="Module Dependency Graph")
+                    return 0 if graph["ok"] else 1
                 payload = {"ok": True, "modules": app.registry.list_modules()}
                 _emit(payload, as_json=args.as_json, title="Registered Modules")
                 return 0

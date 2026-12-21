@@ -33,7 +33,7 @@ def test_rejects_untrusted_module_auto_execution() -> None:
         version="0.1.0",
         description="Should not run",
     )
-    with pytest.raises(ModuleRegistryError, match="disabled in V1"):
+    with pytest.raises(ModuleRegistryError, match="disabled"):
         reg.register(mod, trusted_builtin=False)
 
 

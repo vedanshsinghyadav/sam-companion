@@ -39,7 +39,7 @@ class SamApp:
         self.personality_loader = personality_loader or PersonalityLoader()
         self._custom_resource_monitor = resource_monitor
         self.resource_monitor: ResourceMonitor | None = None
-        self.registry = ModuleRegistry()
+        self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
         self.config: dict[str, Any] = {}
         self.config_source: str = "unloaded"
         self.constitution: PersonalityConstitution | None = None
@@ -60,7 +60,7 @@ class SamApp:
         self.startup_errors = []
         self.safe_mode = False
         self.constitution = None
-        self.registry = ModuleRegistry()
+        self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
 
         # 1. Load & validate configuration (with recovery to safe defaults)
         load_result = self.config_manager.load(recover=True)
@@ -107,6 +107,16 @@ class SamApp:
             )
         mod_warnings = self.registry.apply_config(self.config.get("modules", {}))
         self.startup_warnings.extend(mod_warnings)
+
+        # 5b. Dependency-aware, fault-isolated module initialization
+        init_report = self.registry.initialize_all()
+        for mod_id, info in init_report["blocked"].items():
+            self.startup_warnings.append(
+                f"Module '{mod_id}' blocked: {info['error']} Hint: {info['recovery']}"
+            )
+        for mod_id, err in init_report["failed"].items():
+            self.startup_errors.append(f"Module '{mod_id}' failed to initialize: {err}")
+            self.logger.error("Module '%s' failed initialization: %s", mod_id, err)
 
         # 6. Record non-sensitive runtime state marker (optional, fails softly)
         self._write_runtime_state(status="running")
@@ -244,6 +254,7 @@ class SamApp:
                     else {"integrity_verified": False, "error": "Safe mode active"}
                 ),
                 "modules": self.registry.list_modules(),
+                "module_graph": self.registry.diagnose_graph(),
                 "resources": resources,
                 "log_file_exists": self.paths.log_file.exists(),
             }
@@ -282,6 +293,11 @@ class SamApp:
 
         if self.logger:
             self.logger.info("SAM shutting down cleanly.")
+        shutdown_report = self.registry.shutdown_all()
+        if not shutdown_report["ok"] and self.logger:
+            self.logger.warning(
+                "Module shutdown reported errors: %s", shutdown_report["errors"]
+            )
         self._write_runtime_state(status="stopped")
         self.running = False
         if self.logger:

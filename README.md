@@ -6,11 +6,11 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.1.0%20(V1)-blue)
+![Version](https://img.shields.io/badge/version-v0.2.0%20(V2)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
-![Status](https://img.shields.io/badge/status-V1%20foundation-informational)
+![Status](https://img.shields.io/badge/status-V2%20ready%20for%20review-informational)
 
 </div>
 
@@ -26,19 +26,21 @@
 
 ---
 
-## V1 (`v0.1.0`) — What Works Today
+## V2 (`v0.2.0`) — What Works Today
+
+Extends the released **V1 (`v0.1.0`)** foundation with a dependency-aware, fault-isolated module registry:
 
 | Component | Module | Status |
 |---|---|---|
-| **Application Core & Lifecycle** | `sam.core.app` | Startup, health, diagnostics, safe-mode fallback, clean shutdown |
-| **Configuration Manager** | `sam.core.config` | Schema validation, secret-key rejection, Windows atomic writes, backup-before-write, recovery |
-| **Module Registry** | `sam.core.modules` | Safe local discovery, API-version check, enable/disable, no untrusted auto-execution |
+| **Application Core & Lifecycle** | `sam.core.app` | Dependency-aware startup & reverse shutdown, health, diagnostics, safe-mode fallback |
+| **Configuration Manager** | `sam.core.config` | Schema validation, secret-key rejection, Windows atomic writes, backup-before-write, V1 config compatible |
+| **Module Registry (V2)** | `sam.core.modules` | Dependency graph (`DependencySpec`), SemVer range checks, cycle/missing detection, fault isolation, recovery hints |
 | **Personality Foundation** | `sam.personality.loader` | Read-only Rev `2.0` manifest, 7 modes, fail-closed SHA-256 integrity check |
 | **Resource Monitor** | `sam.monitoring.resources` | On-demand CPU, RAM, disk, battery (`psutil`) + optional lazy GPU check (zero background polling) |
 | **Privacy-Safe Logging** | `sam.core.logging_setup` | Rotating local logs with automatic secret, token, password & private-field redaction |
-| **Diagnostic CLI** | `sam.cli.main` | `start`, `health`, `config`, `modules`, `resources`, `personality`, `diagnose`, `shutdown` |
+| **Diagnostic CLI** | `sam.cli.main` | `version`, `start`, `health`, `config`, `modules` (`--graph`), `resources`, `personality`, `diagnose`, `shutdown` |
 
-> **Out of Scope in V1 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, long-term memory, cloud APIs, browser automation, PC control execution, or third-party plugin execution.
+> **Out of Scope in V2 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, long-term memory, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
 
 ---
 
@@ -68,6 +70,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam health         # Check app health & active modes
 .\.venv\Scripts\python.exe -m sam personality    # Verify read-only Constitution Rev 2.0
 .\.venv\Scripts\python.exe -m sam modules        # List registered local modules
+.\.venv\Scripts\python.exe -m sam modules --graph # Inspect dependency graph & start/shutdown order
 .\.venv\Scripts\python.exe -m sam resources      # Read-only CPU/RAM/disk/battery check
 .\.venv\Scripts\python.exe -m sam resources --gpu  # Single lazy NVIDIA VRAM check
 .\.venv\Scripts\python.exe -m sam config --check # Validate local config strictly
@@ -112,7 +115,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pip-audit.exe --progress-spinner off
 ```
 
-See the full V1 results in [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
+See release reports in [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md) and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
 
 ---
 
