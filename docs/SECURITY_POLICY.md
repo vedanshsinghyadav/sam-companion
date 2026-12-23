@@ -49,9 +49,9 @@ flowchart LR
 
 ## 3. Data Encryption & Secrets Handling
 
-- **Sensitive Local Data at Rest:** Personal memories, conversation history, notes, and sensitive config values must be encrypted on disk (exact library & key-derivation UX tracked under `OQ-09`).
+- **Sensitive Local Data at Rest (`OQ-09` Decided):** Personal memories use **`AES-256-GCM`** via vetted `cryptography>=51.0,<52.0` with domain-separated `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), unique 96-bit nonces, domain-separated AADs, keyed `HMAC-SHA256` integrity tags (no plaintext SHA-256), and crash-safe key rotation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)).
 - **No Secrets in `config/`:** `config/` holds non-secret preferences only. Sensitive credentials/API keys **never** belong in `config/` or Git.
-- **Key Storage:** Never store encryption keys in plaintext next to encrypted data or inside Git. Prefer OS-protected storage (e.g., Windows Credential Manager / DPAPI) combined with optional user passphrase recovery design (`OQ-09`).
+- **Key Storage:** Never store encryption keys in plaintext next to encrypted data or inside Git. Active DEK is wrapped by Windows DPAPI (`CRYPTPROTECT_UI_FORBIDDEN`); portable backups wrap a snapshot DEK copy using `scrypt` + `AES-256-GCM` and authenticate manifests with `HMAC-SHA256` (`BIK`). Missing/corrupt keys always **fail closed**.
 - **Optional Cloud Keys:** SAM works free by default without cloud API keys. If a user later adds an optional API key, it must be stored outside the repo, never logged, masked in the UI, and revocable in one click.
 - **Logs & Crash Reports:** Automatically redact tokens, passwords, paths containing sensitive usernames if exported, and private chat contents unless the user explicitly turns on temporary debug logging with a warning.
 
@@ -133,6 +133,6 @@ If you discover any other vulnerability or suspicious behavior in SAM:
 
 ## 10. Open Security Questions
 
-- **`OQ-09`** Encryption library, key storage, and forgotten-passphrase recovery flow.
+- **`OQ-09`** *(DECIDED for V3)* `AES-256-GCM` + `HKDF-SHA256` subkeys + Windows DPAPI envelope + `scrypt` backup wrap ([V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)).
 - **`OQ-11`** Plugin sandboxing, process isolation, and signing requirements before third-party plugins are allowed.
-- **`OQ-12`** Backup encryption and off-device backup options.
+- **`OQ-12`** *(DECIDED for V3)* Local-only `backups/memory/`, last `5` generation-locked authenticated snapshots, explicit `--include-backups` wipe option.

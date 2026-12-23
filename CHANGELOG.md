@@ -8,7 +8,22 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [0.2.0] — V2 (2026-12-22) — Module Intelligence & Reliability *(pending review)*
+## [Unreleased] — V3 (`v0.3.0`) Milestone 1 (Docs, Branch & Dependency)
+
+### Added
+- [docs/V3_MEMORY_DESIGN.md](docs/V3_MEMORY_DESIGN.md) — Canonical approved design covering SQLite primary store, encrypted rebuildable vector index, `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), DPAPI envelope, crash-safe key rotation, multi-file Windows vector replacement, generation-locked authenticated backups, consent/incognito rules, and 5-level deletion guarantees.
+- Added runtime dependency `cryptography>=51.0,<52.0` (`51.0.1` installed in `.venv` for Python 3.12).
+
+### Changed
+- Reordered **Encrypted Memory Foundation** into **`V3 (v0.3.0)`** across [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) (shifted Resource/network policy engine to `V4` and config backup manager to `V5`, and fixed stale V2 release status).
+- Resolved `OQ-09` and `OQ-12` in [docs/SAM_MASTER_BLUEPRINT.md](docs/SAM_MASTER_BLUEPRINT.md), [docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md), and [docs/SECURITY_POLICY.md](docs/SECURITY_POLICY.md).
+- Hardened `.gitignore` with `*.sqlite-wal`, `*.sqlite-shm`, `*.sqlite3-wal`, `*.sqlite3-shm`, `*.envelope`, `rotation_journal.json`, `.write.lock`, `manifest.hmac`, `*.rotating.*`, `*.prev.*`, `.staging-*/`, `restore_staging/`, and `memory_export*`.
+
+*(No `src/sam/memory/` implementation started in Milestone 1.)*
+
+---
+
+## [0.2.0] — V2 (2026-12-22) — Module Intelligence & Reliability
 
 ### Added
 - `DependencySpec` & `parse_semver()` in `src/sam/core/modules.py` — strict validated dependency IDs (traversal-safe) and `MAJOR.MINOR.PATCH` version range checks.

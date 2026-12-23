@@ -50,14 +50,27 @@ token.json
 tokens.json
 .secrets.baseline
 
-# --- Databases & Encrypted Memory Stores ---
+# --- Databases, Envelopes, Journals & Encrypted Memory Stores ---
 *.db
 *.db-shm
 *.db-wal
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
 *.sqlcipher
 *.enc
+*.envelope
+rotation_journal.json
+.write.lock
+manifest.hmac
+*.rotating.*
+*.prev.*
+.staging-*/
+restore_staging/
+memory_export*
 
 # --- Personal Media, Audio & AI Model Weights ---
 *.wav

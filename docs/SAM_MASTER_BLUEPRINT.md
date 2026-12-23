@@ -161,10 +161,10 @@ No unapproved decisions have been invented. Every item below stays **open** unti
 | **OQ-06** | **Speech-to-Text (STT) engine** | Offline accuracy for Hindi/English/Hinglish vs. RAM/VRAM use | `faster-whisper`, `whisper.cpp`, Vosk, or pluggable interface | `V26–V35` |
 | **OQ-07** | **Text-to-Speech (TTS) & voice profile format** | Natural feminine Hindi/English/Hinglish voice + speed/pitch/expression + importable profiles | `Piper`, `Kokoro`, `XTTS`/Coqui fork, `Edge TTS` (cloud caveat!), or pluggable adapter | `V26–V35` |
 | **OQ-08** | **Avatar technology** | 2D lightweight vs. Live2D vs. 3D VRM impacts GPU VRAM & thermals heavily | Static/animated 2D sprite, Live2D-style, 3D VRM, or user-selectable tiers | `V36–V45` |
-| **OQ-09** | **Local database & encryption key management** | Protects user memories (plus crypto-shredding on SSD) and determines recovery UX | SQLite + SQLCipher, SQLite + Fernet/AES-GCM field encryption, Windows DPAPI + passphrase | `V11–V15` |
+| **OQ-09** | **Local database & encryption key management (DECIDED for V3)** | SQLite primary + separate encrypted vector index, `AES-256-GCM` + `HKDF-SHA256` subkeys (`CEK`/`VEK`/`IK`/`BIK`), Windows DPAPI envelope, `scrypt` portable backup wrap (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)) | Done | Decided (`V3`) |
 | **OQ-10** | **Exact numeric resource caps** | Concrete pass/fail gates for RAM, idle CPU, VRAM, and startup time | Measure baseline in `V1`, lock thresholds by `V5` | `V1`–`V5` |
 | **OQ-11** | **Plugin isolation / sandboxing model** | Untrusted plugins can steal data or crash SAM | In-process trusted + manifest checks vs. separate subprocess with restricted IPC | `V66–V75` |
-| **OQ-12** | **Backup destination & retention schedule** | Protects configs (`V4`) and encrypted memories (`V11–V15`) from corruption or bad updates | Local folder only, external drive, or user-managed encrypted archive; keep last `N` snapshots | `V4` / `V11–V15` |
+| **OQ-12** | **Backup destination & retention schedule (DECIDED for V3)** | Local-only `backups/memory/` (gitignored), retain last `5` generation-locked authenticated snapshots; user-initiated off-device encrypted copy (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)) | Done | Decided (`V3`) |
 | **OQ-13** | **Software license (DECIDED for now)** | **No license initially** on public `sam-companion` repo (do not add one without explicit approval) | Revisit only when user explicitly decides | Revisit later |
 | **OQ-14** | **GitHub CLI (`gh`) installation** | Enables automated release creation & PR checks from terminal | Install `gh` later, or manage releases manually in GitHub web UI | Optional |
 | **OQ-15** | **Hinglish & Hindi script preferences** | Determines whether SAM replies in Roman Hinglish, Devanagari Hindi, or mirrors user | Default: mirror user's script automatically (confirm preference) | `V16–V25` |
@@ -178,4 +178,6 @@ No unapproved decisions have been invented. Every item below stays **open** unti
 - [x] **Read-Only Audit:** Contradictions, security gaps, and `.gitignore` issues classified.
 - [x] **Documentation Finalization:** Audit corrections applied, `.gitattributes` added, `.gitignore` narrowed, `V1`–`V100` SemVer mapping locked, and public `sam-companion` target documented.
 - [x] **Workspace Migration & Repo Separation:** Empty **PUBLIC** `sam-companion` repo created & verified, project copied to `<USER_HOME>\Projects\SAM` (`51/51` SHA-256 match), local paths replaced with `<USER_HOME>`, and `origin` separated to `sam-companion.git`.
-- [x] **V1 (`v0.1.0`) Foundation:** Implemented, tested (`46/46` passed, `89%` coverage), security-scanned, and pushed to `main` (manual Gate 15 check pending before tagging `v0.1.0`).
+- [x] **V1 (`v0.1.0`) Foundation:** Released (`85e5f7f`, `51/51` tests pass, `89%` coverage).
+- [x] **V2 (`v0.2.0`) Module Intelligence & Reliability:** Released (`a13b2ec`, `67/67` tests pass, `89%` coverage).
+- [x] **V3 (`v0.3.0`) Milestone 1:** Branch `version/v003-memory`, approved design ([V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)), `.gitignore` hardening, and `cryptography` dependency verified.
