@@ -31,3 +31,19 @@ class MemoryIntegrityError(MemoryError):
 
 class MemoryDPAPIError(MemoryKeyError):
     """Raised when Windows DPAPI protection/unprotection fails or is unavailable."""
+
+
+class MemoryValidationError(MemoryError):
+    """Raised when memory input or metadata fails validation."""
+
+
+class MemoryConsentError(MemoryError):
+    """Raised when a memory operation lacks required user approval or consent."""
+
+
+class MemoryNotFoundError(MemoryError):
+    """Raised when a requested memory record does not exist."""
+
+
+class MemoryDatabaseError(MemoryError):
+    """Raised when SQLite memory storage fails, is corrupt, or cannot migrate safely."""
