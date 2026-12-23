@@ -47,3 +47,7 @@ class MemoryNotFoundError(MemoryError):
 
 class MemoryDatabaseError(MemoryError):
     """Raised when SQLite memory storage fails, is corrupt, or cannot migrate safely."""
+
+
+class MemoryBusyError(MemoryError):
+    """Raised when the cross-process memory lock cannot be acquired within timeout."""

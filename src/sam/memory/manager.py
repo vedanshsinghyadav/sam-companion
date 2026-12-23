@@ -1,0 +1,787 @@
+"""MemoryManager coordinating SAM V3 primary SQLite store and vector index (M5).
+
+Lock ordering (STRICT — never reverse):
+    1. In-process `self._lock` (`threading.RLock`)
+    2. Cross-process `AdvisoryFileLock` (`<base_dir>/.write.lock`, `msvcrt.locking`)
+    3. Authoritative `MemoryDatabase._lock`
+    4. Rebuildable `VectorIndex._lock`
+
+Design invariants:
+- `incognito=True` guarantees ZERO persistent writes and ZERO filesystem
+  initialization (no directories, lock files, envelopes, or databases created).
+- `allow_short_term_persistence=False` by default (fail closed).
+  - `long_term` always requires `user_approved=True`.
+  - `short_term` requires `allow_short_term_persistence=True` or `user_approved=True`.
+- `MemoryDatabase` is always authoritative. Vector candidates are validated
+  against current active `(memory_id, payload_hmac)` pairs before being returned.
+- Partial indexing failures on `create()` / `update()` never claim success: they
+  return explicit `index_status="degraded"` with recovery instructions.
+- Two-phase deletion (`pending_delete` -> vector delete -> primary hard delete)
+  returns `status="deleted"` ONLY when both storage layers confirm absence.
+- Zero plaintext memory content, vectors, or keys in logs, errors, or audit rows.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import sys
+import threading
+import time
+import unicodedata
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from sam.memory.crypto import KeyManager
+from sam.memory.embeddings import EmbeddingProvider, HashedNgramEmbedder
+from sam.memory.errors import (
+    MemoryBusyError,
+    MemoryConsentError,
+    MemoryDatabaseError,
+    MemoryDecryptionError,
+    MemoryEncryptionError,
+    MemoryIntegrityError,
+    MemoryKeyError,
+    MemoryNotFoundError,
+    MemoryValidationError,
+)
+from sam.memory.models import MemoryPayload, MemoryRecord
+from sam.memory.vector_index import VectorIndex
+
+if sys.platform == "win32":
+    import msvcrt
+else:  # pragma: no cover - Windows is the primary target platform
+    import fcntl
+
+logger = logging.getLogger("sam.memory.manager")
+
+KEY_ENVELOPE_FILENAME = "key.envelope"
+PRIMARY_DB_FILENAME = "memory.sqlite"
+VECTOR_DB_FILENAME = "vector_index.sqlite"
+LOCK_FILENAME = ".write.lock"
+DEFAULT_LOCK_TIMEOUT_S = 5.0
+_LOCK_RETRY_INTERVAL_S = 0.02
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+
+IndexStatus = Literal["indexed", "degraded"]
+DeleteStatus = Literal["deleted", "partial", "not_found"]
+SearchSource = Literal["hybrid", "vector", "lexical_fallback"]
+
+
+@dataclass(frozen=True, slots=True)
+class CreateResult:
+    """Result of `MemoryManager.create()` with explicit indexing status."""
+
+    record: MemoryRecord
+    index_status: IndexStatus
+    recovery_hint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateResult:
+    """Result of `MemoryManager.update()` with explicit indexing status."""
+
+    record: MemoryRecord
+    index_status: IndexStatus
+    recovery_hint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteResult:
+    """Result of two-phase `MemoryManager.delete()` verified across both layers."""
+
+    memory_id: str
+    status: DeleteStatus
+    vector_deleted: bool
+    primary_deleted: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SearchResult:
+    """Authoritative search result combining lexical and/or vector similarity."""
+
+    record: MemoryRecord
+    score: float
+    lexical_score: float
+    vector_score: float
+    source: SearchSource
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileReport:
+    """Summary of reconciliation and recovery actions executed across both stores."""
+
+    pending_deletes_finished: int
+    pending_deletes_failed: int
+    expired_purged: int
+    orphans_removed: int
+    stale_reindexed: int
+    missing_reindexed: int
+    corrupt_vectors_reindexed: int
+    index_rebuilt: bool
+
+
+class AdvisoryFileLock:
+    """Cross-process advisory file lock with bounded timeout (contains zero secrets)."""
+
+    def __init__(self, lock_path: Path, *, timeout_s: float = DEFAULT_LOCK_TIMEOUT_S) -> None:
+        if timeout_s <= 0:
+            raise MemoryValidationError("lock timeout_s must be positive.")
+        self.lock_path = lock_path
+        self.timeout_s = float(timeout_s)
+        self._fd: int | None = None
+
+    def acquire(self) -> None:
+        """Acquire exclusive lock within `timeout_s` or raise `MemoryBusyError`."""
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.timeout_s
+
+        fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR)
+        try:
+            # Ensure at least 1 byte exists for msvcrt byte-range locking (no secrets).
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\x00")
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    else:  # pragma: no cover
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fd = fd
+                    return
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise MemoryBusyError(
+                            f"Could not acquire memory lock within {self.timeout_s:.2f}s."
+                        ) from exc
+                    time.sleep(_LOCK_RETRY_INTERVAL_S)
+        except Exception:
+            os.close(fd)
+            raise
+
+    def release(self) -> None:
+        """Release the advisory lock and close the descriptor safely."""
+        if self._fd is None:
+            return
+        fd = self._fd
+        self._fd = None
+        try:
+            if sys.platform == "win32":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:  # pragma: no cover
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+    def __enter__(self) -> AdvisoryFileLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.release()
+
+
+def _tokenize(text: str) -> set[str]:
+    normalized = unicodedata.normalize("NFKC", text).casefold().strip()
+    return set(_TOKEN_RE.findall(normalized))
+
+
+def _lexical_overlap_score(query: str, query_tokens: set[str], record: MemoryRecord) -> float:
+    """Compute bounded [0.0, 1.0] in-memory lexical overlap score for a record."""
+    if not query_tokens:
+        return 0.0
+    combined = " ".join(
+        part
+        for part in (
+            record.payload.text,
+            record.payload.summary,
+            record.payload.category,
+            " ".join(record.payload.tags),
+        )
+        if part
+    )
+    doc_norm = unicodedata.normalize("NFKC", combined).casefold()
+    doc_tokens = set(_TOKEN_RE.findall(doc_norm))
+    if not doc_tokens:
+        return 0.0
+    overlap = len(query_tokens & doc_tokens) / len(query_tokens)
+    q_norm = unicodedata.normalize("NFKC", query).casefold().strip()
+    phrase_bonus = 0.2 if q_norm and q_norm in doc_norm else 0.0
+    return min(1.0, overlap + phrase_bonus)
+
+
+def _embed_text_for_payload(payload: MemoryPayload) -> str:
+    """Compose text passed to the local embedding provider (in memory only)."""
+    parts = [payload.text]
+    if payload.summary:
+        parts.append(payload.summary)
+    if payload.tags:
+        parts.append(" ".join(payload.tags))
+    return " ".join(parts)
+
+
+class MemoryManager:
+    """Coordinates encrypted SQLite memory store and local encrypted vector index."""
+
+    def __init__(
+        self,
+        base_dir: Path,
+        *,
+        key_manager: KeyManager | None = None,
+        embedder: EmbeddingProvider | None = None,
+        incognito: bool = False,
+        allow_init: bool = False,
+        allow_short_term_persistence: bool = False,
+        lock_timeout_s: float = DEFAULT_LOCK_TIMEOUT_S,
+        vector_dim: int = 256,
+    ) -> None:
+        self.base_dir = Path(base_dir)
+        self.incognito = bool(incognito)
+        self.allow_init = bool(allow_init)
+        self.allow_short_term_persistence = bool(allow_short_term_persistence)
+        self.lock_timeout_s = float(lock_timeout_s)
+
+        self.envelope_path = self.base_dir / KEY_ENVELOPE_FILENAME
+        self.primary_db_path = self.base_dir / PRIMARY_DB_FILENAME
+        self.vector_db_path = self.base_dir / VECTOR_DB_FILENAME
+        self.lock_path = self.base_dir / LOCK_FILENAME
+
+        self._embedder: EmbeddingProvider = embedder or HashedNgramEmbedder(dim=vector_dim)
+        self._key_manager: KeyManager = key_manager or KeyManager(
+            self.envelope_path,
+            existing_db_paths=(self.primary_db_path, self.vector_db_path),
+        )
+        # Lazy imports keep MemoryManager lightweight when unused.
+        from sam.memory.database import MemoryDatabase
+
+        self._db = MemoryDatabase(self.primary_db_path, self._key_manager)
+        self._vectors = VectorIndex(
+            self.vector_db_path,
+            self._key_manager,
+            provider_id=self._embedder.provider_id,
+            model_id=self._embedder.model_id,
+            dim=self._embedder.dim,
+        )
+        self._lock = threading.RLock()
+        self._file_lock = AdvisoryFileLock(self.lock_path, timeout_s=self.lock_timeout_s)
+        self._file_lock_depth = 0
+        self._is_open = False
+
+    @property
+    def is_open(self) -> bool:
+        return self._is_open
+
+    def _reject_incognito(self, operation: str) -> None:
+        if self.incognito:
+            raise MemoryConsentError(
+                f"Persistent memory operation '{operation}' is blocked in incognito mode."
+            )
+
+    @contextmanager
+    def _locked_operation(self):
+        """Enforce strict lock order: RLock -> cross-process AdvisoryFileLock."""
+        with self._lock:
+            if self._file_lock_depth == 0:
+                self._file_lock.acquire()
+            self._file_lock_depth += 1
+            try:
+                yield
+            finally:
+                self._file_lock_depth -= 1
+                if self._file_lock_depth == 0:
+                    self._file_lock.release()
+
+    def _ensure_open(self, operation: str) -> None:
+        self._reject_incognito(operation)
+        if not self._is_open:
+            self.open()
+
+    def _enforce_write_consent(self, *, tier: str, user_approved: bool) -> None:
+        if tier == "long_term" and not user_approved:
+            raise MemoryConsentError("Long-term memory requires explicit user_approved=True.")
+        if tier == "short_term" and not (self.allow_short_term_persistence or user_approved):
+            raise MemoryConsentError(
+                "Short-term persistence is disabled by default; set "
+                "allow_short_term_persistence=True or pass user_approved=True."
+            )
+
+    def open(self) -> None:
+        """Unlock keys and open both SQLite databases (blocked in incognito mode)."""
+        self._reject_incognito("open")
+        with self._locked_operation():
+            if self._is_open:
+                return
+            if not self._key_manager.is_unlocked:
+                if self.envelope_path.exists():
+                    self._key_manager.unlock()
+                elif self.allow_init:
+                    # initialize_new() refuses if any existing DB file is present.
+                    self._key_manager.initialize_new()
+                else:
+                    raise MemoryKeyError(
+                        "Key envelope is missing and allow_init=False; refusing to initialize."
+                    )
+
+            self._db.open()
+            try:
+                self._vectors.open()
+            except Exception:
+                self._db.close()
+                raise
+            self._is_open = True
+
+    def close(self) -> None:
+        """Close both databases cleanly (never creates files in incognito mode)."""
+        with self._lock:
+            if not self._is_open and not self._db.is_open:
+                return
+            try:
+                self._vectors.close()
+            finally:
+                try:
+                    self._db.close()
+                finally:
+                    self._is_open = False
+
+    def __enter__(self) -> MemoryManager:
+        self.open()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
+
+    def _index_record(self, record: MemoryRecord) -> tuple[IndexStatus, str | None]:
+        try:
+            vec = self._embedder.embed(_embed_text_for_payload(record.payload))
+            self._vectors.upsert(
+                record.memory_id,
+                vec,
+                payload_hmac=record.payload_hmac,
+                model_id=self._embedder.model_id,
+                dim=self._embedder.dim,
+            )
+            return "indexed", None
+        except (
+            MemoryDatabaseError,
+            MemoryValidationError,
+            MemoryEncryptionError,
+            MemoryDecryptionError,
+            MemoryIntegrityError,
+            MemoryKeyError,
+        ) as exc:
+            logger.warning(
+                "Vector indexing degraded for a memory record (%s); recovery required.",
+                type(exc).__name__,
+            )
+            return (
+                "degraded",
+                "Primary memory saved, but vector index update failed; run reconcile().",
+            )
+
+    def create(
+        self,
+        payload: MemoryPayload,
+        *,
+        tier: str = "short_term",
+        importance: float = 0.5,
+        retention_policy: str | None = None,
+        expires_at: str | None = None,
+        user_approved: bool = False,
+        privacy_level: str = "private",
+        memory_id: str | None = None,
+    ) -> CreateResult:
+        """Persist a memory record after consent checks; report degraded indexing explicitly."""
+        self._reject_incognito("create")
+        self._enforce_write_consent(tier=tier, user_approved=user_approved)
+        with self._locked_operation():
+            self._ensure_open("create")
+            record = self._db.create(
+                payload,
+                tier=tier,
+                importance=importance,
+                retention_policy=retention_policy,
+                expires_at=expires_at,
+                user_approved=user_approved,
+                privacy_level=privacy_level,
+                memory_id=memory_id,
+            )
+            status, hint = self._index_record(record)
+            return CreateResult(record=record, index_status=status, recovery_hint=hint)
+
+    def get(self, memory_id: str) -> MemoryRecord:
+        """Fetch an active, decrypted, integrity-verified record from authoritative DB."""
+        self._reject_incognito("get")
+        with self._locked_operation():
+            self._ensure_open("get")
+            return self._db.get(memory_id)
+
+    def list_active(self, *, tier: str | None = None, limit: int = 100) -> list[MemoryRecord]:
+        """List active records from the authoritative primary database."""
+        self._reject_incognito("list_active")
+        with self._locked_operation():
+            self._ensure_open("list_active")
+            return self._db.list_active(tier=tier, limit=limit)
+
+    def update(
+        self,
+        memory_id: str,
+        payload: MemoryPayload,
+        *,
+        importance: float | None = None,
+        privacy_level: str | None = None,
+        retention_policy: str | None = None,
+        expires_at: str | None = None,
+        update_expires_at: bool = False,
+    ) -> UpdateResult:
+        """Update authoritative primary record and refresh its vector entry."""
+        self._reject_incognito("update")
+        with self._locked_operation():
+            self._ensure_open("update")
+            record = self._db.update(
+                memory_id,
+                payload,
+                importance=importance,
+                privacy_level=privacy_level,
+                retention_policy=retention_policy,
+                expires_at=expires_at,
+                update_expires_at=update_expires_at,
+            )
+            status, hint = self._index_record(record)
+            return UpdateResult(record=record, index_status=status, recovery_hint=hint)
+
+    def _safe_delete_vector(self, memory_id: str) -> tuple[bool, bool]:
+        """Delete vector entry and verify absence. Returns `(existed_or_deleted, confirmed)`."""
+        try:
+            existed = self._vectors.delete(memory_id)
+            remaining = memory_id in self._vectors.list_id_hmac_pairs()
+            return existed, not remaining
+        except (MemoryDatabaseError, MemoryKeyError, MemoryValidationError) as exc:
+            logger.warning(
+                "Vector deletion failed during two-phase delete (%s).",
+                type(exc).__name__,
+            )
+            return False, False
+
+    def delete(self, memory_id: str) -> DeleteResult:
+        """Two-phase delete: pending_delete -> vector delete -> primary hard delete -> verify."""
+        self._reject_incognito("delete")
+        with self._locked_operation():
+            self._ensure_open("delete")
+            marked = self._db.mark_pending_delete(memory_id)
+            if not marked:
+                # Also clean any orphaned vector entry for this ID if present.
+                vec_existed, vec_absent = self._safe_delete_vector(memory_id)
+                if not vec_absent:
+                    return DeleteResult(
+                        memory_id=memory_id,
+                        status="partial",
+                        vector_deleted=False,
+                        primary_deleted=True,
+                    )
+                if vec_existed:
+                    return DeleteResult(
+                        memory_id=memory_id,
+                        status="deleted",
+                        vector_deleted=True,
+                        primary_deleted=True,
+                    )
+                return DeleteResult(
+                    memory_id=memory_id,
+                    status="not_found",
+                    vector_deleted=False,
+                    primary_deleted=False,
+                )
+
+            _, vec_absent = self._safe_delete_vector(memory_id)
+            if not vec_absent:
+                return DeleteResult(
+                    memory_id=memory_id,
+                    status="partial",
+                    vector_deleted=False,
+                    primary_deleted=False,
+                )
+
+            try:
+                self._db.hard_delete(memory_id)
+            except MemoryDatabaseError as exc:
+                logger.warning(
+                    "Primary hard_delete failed after vector delete (%s).",
+                    type(exc).__name__,
+                )
+                return DeleteResult(
+                    memory_id=memory_id,
+                    status="partial",
+                    vector_deleted=True,
+                    primary_deleted=False,
+                )
+
+            still_primary = memory_id in self._db.pending_delete_ids()
+            if not still_primary:
+                try:
+                    self._db.get(memory_id, include_pending_delete=True)
+                    still_primary = True
+                except MemoryNotFoundError:
+                    still_primary = False
+
+            if not still_primary and vec_absent:
+                return DeleteResult(
+                    memory_id=memory_id,
+                    status="deleted",
+                    vector_deleted=True,
+                    primary_deleted=True,
+                )
+            return DeleteResult(
+                memory_id=memory_id,
+                status="partial",
+                vector_deleted=vec_absent,
+                primary_deleted=not still_primary,
+            )
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        min_score: float = 0.0,
+        tier: str | None = None,
+        allow_lexical_fallback: bool = True,
+    ) -> list[SearchResult]:
+        """Hybrid lexical + vector search validated against authoritative primary DB."""
+        self._reject_incognito("search")
+        if not isinstance(query, str) or not query.strip():
+            raise MemoryValidationError("Search query must be a non-empty string.")
+        if top_k < 1:
+            return []
+
+        with self._locked_operation():
+            self._ensure_open("search")
+            active_hmacs = self._db.list_id_hmac_pairs()
+            if not active_hmacs:
+                return []
+
+            query_tokens = _tokenize(query)
+            vector_scores: dict[str, float] = {}
+            vector_available = True
+
+            try:
+                q_vec = self._embedder.embed(query)
+                matches = self._vectors.search(
+                    q_vec,
+                    top_k=max(top_k * 3, 25),
+                    min_score=-1.0,
+                    active_id_hmacs=active_hmacs,
+                    model_id=self._embedder.model_id,
+                    dim=self._embedder.dim,
+                )
+                vector_scores = {m.memory_id: m.score for m in matches}
+            except (
+                MemoryDatabaseError,
+                MemoryValidationError,
+                MemoryDecryptionError,
+                MemoryIntegrityError,
+                MemoryKeyError,
+            ) as exc:
+                vector_available = False
+                logger.warning(
+                    "Vector search unavailable (%s); checking lexical fallback.",
+                    type(exc).__name__,
+                )
+                if not allow_lexical_fallback:
+                    raise
+
+            results: list[SearchResult] = []
+            if vector_available:
+                candidate_ids = set(vector_scores.keys())
+                # If index is partially degraded/missing entries, also scan active records.
+                if len(vector_scores) < len(active_hmacs) and allow_lexical_fallback:
+                    candidate_ids.update(active_hmacs.keys())
+            else:
+                candidate_ids = set(active_hmacs.keys())
+
+            for mid in candidate_ids:
+                try:
+                    record = self._db.get(mid)
+                except MemoryNotFoundError:
+                    continue
+                if tier is not None and record.tier != tier:
+                    continue
+                lex_score = _lexical_overlap_score(query, query_tokens, record)
+                if vector_available and mid in vector_scores:
+                    vec_score = max(0.0, vector_scores[mid])
+                    combined = min(1.0, 0.7 * vec_score + 0.3 * lex_score)
+                    source: SearchSource = "hybrid" if lex_score > 0.0 else "vector"
+                else:
+                    if not allow_lexical_fallback:
+                        continue
+                    vec_score = 0.0
+                    combined = lex_score
+                    source = "lexical_fallback"
+
+                if combined > 0.0 and combined >= float(min_score):
+                    results.append(
+                        SearchResult(
+                            record=record,
+                            score=combined,
+                            lexical_score=lex_score,
+                            vector_score=vec_score,
+                            source=source,
+                        )
+                    )
+
+            results.sort(key=lambda r: (-r.score, r.record.memory_id))
+            return results[: int(top_k)]
+
+    def reconcile(self) -> ReconcileReport:
+        """Finish pending deletes, purge expired rows, and repair vector index drift."""
+        self._reject_incognito("reconcile")
+        with self._locked_operation():
+            self._ensure_open("reconcile")
+
+            pending_finished = 0
+            pending_failed = 0
+            for mid in self._db.pending_delete_ids():
+                res = self.delete(mid)
+                if res.status == "deleted":
+                    pending_finished += 1
+                else:
+                    pending_failed += 1
+
+            expired_ids = self._db.purge_expired()
+            expired_purged = len(expired_ids)
+            for mid in expired_ids:
+                self._safe_delete_vector(mid)
+
+            primary_pairs = self._db.list_id_hmac_pairs()
+            vector_pairs = self._vectors.list_id_hmac_pairs()
+
+            orphans_removed = 0
+            for mid in list(vector_pairs.keys()):
+                if mid not in primary_pairs:
+                    _, absent = self._safe_delete_vector(mid)
+                    if absent:
+                        orphans_removed += 1
+
+            stale_reindexed = 0
+            missing_reindexed = 0
+            corrupt_reindexed = 0
+
+            for mid, expected_hmac in primary_pairs.items():
+                if mid not in vector_pairs:
+                    rec = self._db.get(mid)
+                    status, _ = self._index_record(rec)
+                    if status == "indexed":
+                        missing_reindexed += 1
+                elif vector_pairs[mid] != expected_hmac:
+                    rec = self._db.get(mid)
+                    status, _ = self._index_record(rec)
+                    if status == "indexed":
+                        stale_reindexed += 1
+                else:
+                    # Verify encrypted vector integrity so corrupt blobs are repaired.
+                    try:
+                        self._vectors.get(mid, expected_payload_hmac=expected_hmac)
+                    except (
+                        MemoryDecryptionError,
+                        MemoryIntegrityError,
+                        MemoryValidationError,
+                    ):
+                        rec = self._db.get(mid)
+                        status, _ = self._index_record(rec)
+                        if status == "indexed":
+                            corrupt_reindexed += 1
+
+            return ReconcileReport(
+                pending_deletes_finished=pending_finished,
+                pending_deletes_failed=pending_failed,
+                expired_purged=expired_purged,
+                orphans_removed=orphans_removed,
+                stale_reindexed=stale_reindexed,
+                missing_reindexed=missing_reindexed,
+                corrupt_vectors_reindexed=corrupt_reindexed,
+                index_rebuilt=False,
+            )
+
+    def rebuild_index(self) -> int:
+        """Rebuild all vector entries from the authoritative primary database."""
+        self._reject_incognito("rebuild_index")
+        with self._locked_operation():
+            self._ensure_open("rebuild_index")
+            primary_pairs = self._db.list_id_hmac_pairs()
+            vector_pairs = self._vectors.list_id_hmac_pairs()
+
+            for mid in list(vector_pairs.keys()):
+                if mid not in primary_pairs:
+                    self._safe_delete_vector(mid)
+
+            rebuilt = 0
+            for mid in sorted(primary_pairs.keys()):
+                rec = self._db.get(mid)
+                vec = self._embedder.embed(_embed_text_for_payload(rec.payload))
+                self._vectors.upsert(
+                    rec.memory_id,
+                    vec,
+                    payload_hmac=rec.payload_hmac,
+                    model_id=self._embedder.model_id,
+                    dim=self._embedder.dim,
+                )
+                rebuilt += 1
+            return rebuilt
+
+    def verify_consistency(self) -> dict[str, Any]:
+        """Read-only consistency audit across primary DB and vector index."""
+        self._reject_incognito("verify_consistency")
+        with self._locked_operation():
+            self._ensure_open("verify_consistency")
+            pending_ids = self._db.pending_delete_ids()
+            primary_pairs = self._db.list_id_hmac_pairs()
+            vector_pairs = self._vectors.list_id_hmac_pairs()
+
+            orphan_count = sum(1 for mid in vector_pairs if mid not in primary_pairs)
+            missing_count = sum(1 for mid in primary_pairs if mid not in vector_pairs)
+            stale_count = sum(
+                1
+                for mid, ph in primary_pairs.items()
+                if mid in vector_pairs and vector_pairs[mid] != ph
+            )
+            corrupt_count = 0
+            for mid, ph in primary_pairs.items():
+                if mid in vector_pairs and vector_pairs[mid] == ph:
+                    try:
+                        self._vectors.get(mid, expected_payload_hmac=ph)
+                    except (
+                        MemoryDecryptionError,
+                        MemoryIntegrityError,
+                        MemoryValidationError,
+                    ):
+                        corrupt_count += 1
+
+            p_chk = self._db.integrity_check()
+            v_chk = self._vectors.integrity_check()
+            ok = (
+                p_chk["ok"]
+                and v_chk["ok"]
+                and not pending_ids
+                and orphan_count == 0
+                and missing_count == 0
+                and stale_count == 0
+                and corrupt_count == 0
+            )
+            return {
+                "ok": ok,
+                "pending_delete_count": len(pending_ids),
+                "orphan_vector_count": orphan_count,
+                "missing_vector_count": missing_count,
+                "stale_vector_count": stale_count,
+                "corrupt_vector_count": corrupt_count,
+                "primary_integrity": p_chk["ok"],
+                "vector_integrity": v_chk["ok"],
+                "primary_generation_id": p_chk["generation_id"],
+                "vector_generation_id": v_chk["generation_id"],
+            }

@@ -226,3 +226,41 @@ def test_concurrent_vector_upserts_and_reopen_persistence(tmp_path: Path) -> Non
         assert idx2.distinct_key_versions() == {1}
         res = idx2.search(emb.embed("memory topic 7"), top_k=3)
         assert res[0].memory_id == "m_7"
+
+
+def test_vector_mid_migration_sql_error_and_checksum_mismatch_rollback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sam.memory.vector_index as vi_mod
+
+    km = _make_km(tmp_path)
+    broken_path = tmp_path / "vec_mig_fail.sqlite"
+    broken_stmts = (
+        "CREATE TABLE vec_partial (id INTEGER PRIMARY KEY)",
+        "INVALID VECTOR SQL STATEMENT",
+    )
+    monkeypatch.setattr(vi_mod, "_VECTOR_MIGRATIONS", ((1, broken_stmts),))
+
+    with pytest.raises(MemoryDatabaseError, match="rolled back"):
+        VectorIndex(broken_path, km).open()
+
+    conn = sqlite3.connect(str(broken_path))
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    conn.close()
+    assert "vec_partial" not in tables
+    assert "vector_schema_migrations" not in tables
+
+    monkeypatch.undo()
+    valid_path = tmp_path / "vec_cs.sqlite"
+    with VectorIndex(valid_path, km):
+        pass
+    conn2 = sqlite3.connect(str(valid_path))
+    conn2.execute("UPDATE vector_schema_migrations SET checksum = 'tampered' WHERE version = 1")
+    conn2.commit()
+    conn2.close()
+    with pytest.raises(MemoryDatabaseError, match="checksum mismatch"):
+        VectorIndex(valid_path, km).open()

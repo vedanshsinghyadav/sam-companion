@@ -235,3 +235,31 @@ def test_purge_expired_and_metadata_and_concurrent_writes(tmp_path: Path) -> Non
         assert len(db.list_active(limit=50)) == 11
         assert len(db.list_id_hmac_pairs()) == 11
         assert db.integrity_check()["ok"] is True
+
+
+def test_mid_migration_sql_error_rolls_back_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sam.memory.database as db_mod
+
+    km = _make_km(tmp_path)
+    db_path = tmp_path / "mig_fail.sqlite"
+    broken_stmts = (
+        "CREATE TABLE partial_ok (id INTEGER PRIMARY KEY)",
+        "THIS IS INVALID SQL SYNTAX",
+    )
+    monkeypatch.setattr(db_mod, "_MIGRATIONS", ((1, broken_stmts),))
+
+    with pytest.raises(MemoryDatabaseError, match="rolled back"):
+        MemoryDatabase(db_path, km).open()
+
+    conn = sqlite3.connect(str(db_path))
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    conn.close()
+    # Transaction rollback ensures neither partial_ok nor schema_migrations persisted.
+    assert "partial_ok" not in tables
+    assert "schema_migrations" not in tables
