@@ -51,3 +51,11 @@ class MemoryDatabaseError(MemoryError):
 
 class MemoryBusyError(MemoryError):
     """Raised when the cross-process memory lock cannot be acquired within timeout."""
+
+
+class MemoryRotationError(MemoryError):
+    """Raised when crash-safe DEK rotation or recovery encounters an unsafe state."""
+
+
+class MemoryBackupError(MemoryError):
+    """Raised when encrypted backup creation, verification, or restore fails."""

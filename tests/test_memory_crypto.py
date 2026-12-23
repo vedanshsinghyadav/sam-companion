@@ -10,6 +10,7 @@ import pytest
 
 from sam.core.logging_setup import close_logging, configure_logging
 from sam.memory.crypto import (
+    INFO_BIK,
     INFO_CEK,
     INFO_IK,
     INFO_VEK,
@@ -19,6 +20,7 @@ from sam.memory.crypto import (
     WindowsDPAPIProtector,
     compute_hmac,
     decrypt_aead,
+    derive_backup_manifest_key,
     derive_memory_keys,
     derive_subkey,
     encrypt_aead,
@@ -290,3 +292,139 @@ def test_no_sensitive_material_in_logs_and_errors(tmp_path: Path) -> None:
     content = log_file.read_text(encoding="utf-8")
     assert "TOP_SECRET_MEMORY_PHRASE_XYZ987" not in content
     assert len(generate_dek()) == KEY_SIZE_BYTES
+
+
+def test_backup_manifest_key_domain_separation() -> None:
+    dek = generate_dek()
+    keys = derive_memory_keys(dek)
+    bik = derive_backup_manifest_key(dek)
+    assert len(bik) == KEY_SIZE_BYTES
+    assert bik == derive_subkey(dek, INFO_BIK)
+    assert bik not in {keys.cek, keys.vek, keys.ik}
+
+
+def test_key_manager_multiversion_stage_promote_finalize_lifecycle(tmp_path: Path) -> None:
+    env_path = tmp_path / "key.envelope"
+    mgr = KeyManager(env_path, protector=_FakeDPAPIProtector())
+    assert mgr.initialize_new() == 1
+    assert mgr.available_key_versions == (1,)
+
+    aad_v1 = b"mem|v1|kv1|m1|long_term|private"
+    enc_v1 = mgr.encrypt_content_with_version(b"payload-v1", aad_v1, 1)
+    vec_v1 = mgr.encrypt_vector_with_version(b"vec-v1", b"vec|v1|kv1|m1|m|64", 1)
+    mac_v1 = mgr.compute_integrity_mac_with_version(b"payload-v1", 1)
+
+    # Stage v2 without activating it.
+    assert mgr.stage_next_dek() == 2
+    assert mgr.active_key_version == 1
+    assert mgr.available_key_versions == (1, 2)
+
+    aad_v2 = b"mem|v1|kv2|m1|long_term|private"
+    enc_v2 = mgr.encrypt_content_with_version(b"payload-v2", aad_v2, 2)
+    vec_v2 = mgr.encrypt_vector_with_version(b"vec-v2", b"vec|v1|kv2|m1|m|64", 2)
+    mac_v2 = mgr.compute_integrity_mac_with_version(b"payload-v2", 2)
+
+    # Simulated restart must reload BOTH v1 and v2 while keeping active=1.
+    mgr.lock()
+    assert mgr.available_key_versions == ()
+    reloaded = KeyManager(env_path, protector=_FakeDPAPIProtector())
+    assert reloaded.unlock() == 1
+    assert reloaded.available_key_versions == (1, 2)
+    assert reloaded.decrypt_content_with_version(enc_v1.nonce, enc_v1.ciphertext, aad_v1, 1) == (
+        b"payload-v1"
+    )
+    assert reloaded.decrypt_content_with_version(enc_v2.nonce, enc_v2.ciphertext, aad_v2, 2) == (
+        b"payload-v2"
+    )
+    assert reloaded.decrypt_vector_with_version(
+        vec_v1.nonce, vec_v1.ciphertext, b"vec|v1|kv1|m1|m|64", 1
+    ) == b"vec-v1"
+    assert reloaded.decrypt_vector_with_version(
+        vec_v2.nonce, vec_v2.ciphertext, b"vec|v1|kv2|m1|m|64", 2
+    ) == b"vec-v2"
+    assert reloaded.verify_integrity_mac_with_version(b"payload-v1", mac_v1, 1) is True
+    assert reloaded.verify_integrity_mac_with_version(b"payload-v2", mac_v2, 2) is True
+    assert reloaded.verify_integrity_mac_with_version(b"payload-v1", mac_v1, 2) is False
+
+    # Promote v2: retiring v1 must STILL remain available until finalized!
+    with pytest.raises(MemoryKeyError):
+        reloaded.promote_key_version(99)
+    reloaded.promote_key_version(2)
+    assert reloaded.active_key_version == 2
+    assert reloaded.available_key_versions == (1, 2)
+    assert reloaded.decrypt_content_with_version(enc_v1.nonce, enc_v1.ciphertext, aad_v1, 1) == (
+        b"payload-v1"
+    )
+
+    # Cannot finalize on non-active key version.
+    with pytest.raises(MemoryKeyError):
+        reloaded.finalize_key_version(1)
+
+    # Finalize on active v2 drops v1 cleanly and idempotently.
+    dropped = reloaded.finalize_key_version(2)
+    assert dropped == (1,)
+    assert reloaded.available_key_versions == (2,)
+    assert reloaded.finalize_key_version(2) == ()
+
+    # After restart, only v2 remains and v1 is gone.
+    reloaded2 = KeyManager(env_path, protector=_FakeDPAPIProtector())
+    assert reloaded2.unlock() == 2
+    assert reloaded2.available_key_versions == (2,)
+    with pytest.raises(MemoryKeyError):
+        reloaded2.decrypt_content_with_version(enc_v1.nonce, enc_v1.ciphertext, aad_v1, 1)
+
+
+def test_multiversion_unlock_fails_closed_on_corrupt_staged_or_noncanonical_dek(
+    tmp_path: Path,
+) -> None:
+    env_path = tmp_path / "mv.envelope"
+    mgr = KeyManager(env_path, protector=_FakeDPAPIProtector())
+    mgr.initialize_new()
+    mgr.stage_next_dek()
+
+    # Corrupt staged (non-active) DEK entry -> unlock must fail closed!
+    data = json.loads(env_path.read_text(encoding="utf-8"))
+    data["deks"]["2"] = "!!!not-base64!!!"
+    env_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(MemoryKeyError, match="encoding"):
+        KeyManager(env_path, protector=_FakeDPAPIProtector()).unlock()
+
+    # Non-canonical version key ("02") must fail closed.
+    data["deks"] = {"1": data["deks"]["1"], "02": data["deks"]["1"]}
+    env_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(MemoryKeyError, match="Non-canonical"):
+        KeyManager(env_path, protector=_FakeDPAPIProtector()).unlock()
+
+
+def test_multiversion_atomic_write_failure_preserves_memory_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env_path = tmp_path / "atomic_mv.envelope"
+    mgr = KeyManager(env_path, protector=_FakeDPAPIProtector())
+    mgr.initialize_new()
+
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr("sam.memory.crypto.atomic_write_json", _boom)
+    with pytest.raises(MemoryKeyError, match="atomically"):
+        mgr.stage_next_dek()
+    assert mgr.available_key_versions == (1,)
+    assert mgr.active_key_version == 1
+
+    monkeypatch.undo()
+    assert mgr.stage_next_dek() == 2
+
+    monkeypatch.setattr("sam.memory.crypto.atomic_write_json", _boom)
+    with pytest.raises(MemoryKeyError, match="atomically"):
+        mgr.promote_key_version(2)
+    assert mgr.active_key_version == 1
+
+    monkeypatch.undo()
+    mgr.promote_key_version(2)
+
+    monkeypatch.setattr("sam.memory.crypto.atomic_write_json", _boom)
+    with pytest.raises(MemoryKeyError, match="atomically"):
+        mgr.finalize_key_version(2)
+    assert mgr.available_key_versions == (1, 2)

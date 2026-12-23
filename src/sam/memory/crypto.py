@@ -9,7 +9,8 @@ Security invariants:
 - Keyed HMAC-SHA256 integrity tags verified in constant time.
 - Raw DEKs are NEVER exposed through public interfaces or logged.
 - Missing, corrupt, or unreadable envelopes ALWAYS fail closed (no silent regeneration).
-- Key rotation is intentionally deferred to a later dedicated milestone.
+- Supports multi-version DEK envelopes for crash-safe key rotation (retiring DEKs
+  are retained until explicitly finalized after verification).
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ ENVELOPE_FORMAT_VERSION = 1
 INFO_CEK = b"sam-content-aead-v1"
 INFO_VEK = b"sam-vector-aead-v1"
 INFO_IK = b"sam-memory-integrity-v1"
+INFO_BIK = b"sam-backup-manifest-hmac-v1"
 
 # Windows DPAPI flag preventing UI prompts in CLI / background contexts
 CRYPTPROTECT_UI_FORBIDDEN = 0x01
@@ -118,6 +120,11 @@ def derive_memory_keys(dek: bytes) -> DerivedKeys:
         vek=derive_subkey(dek, INFO_VEK),
         ik=derive_subkey(dek, INFO_IK),
     )
+
+
+def derive_backup_manifest_key(snapshot_dek: bytes) -> bytes:
+    """Derive domain-separated HMAC key (`BIK`) for authenticating backup manifests."""
+    return derive_subkey(snapshot_dek, INFO_BIK)
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +327,9 @@ class KeyManager:
         self._existing_db_paths = existing_db_paths
         self._active_key_version: int | None = None
         self._keys: DerivedKeys | None = None
+        self._keys_by_version: dict[int, DerivedKeys] = {}
+        self._wrapped_deks_b64: dict[str, str] = {}
+        self._created_at: str | None = None
 
     def _get_protector(self) -> DPAPIProtector:
         if self._protector is None:
@@ -336,10 +346,42 @@ class KeyManager:
             raise MemoryKeyError("KeyManager is locked; call unlock() or initialize_new() first.")
         return self._active_key_version
 
+    @property
+    def available_key_versions(self) -> tuple[int, ...]:
+        """Return sorted key versions currently loaded in memory (empty when locked)."""
+        return tuple(sorted(self._keys_by_version.keys()))
+
     def _require_keys(self) -> DerivedKeys:
         if self._keys is None:
             raise MemoryKeyError("KeyManager is locked; call unlock() or initialize_new() first.")
         return self._keys
+
+    def _require_keys_for_version(self, key_version: int) -> DerivedKeys:
+        if isinstance(key_version, bool) or not isinstance(key_version, int) or key_version < 1:
+            raise MemoryKeyError("key_version must be a positive integer.")
+        keys = self._keys_by_version.get(key_version)
+        if keys is None:
+            raise MemoryKeyError(f"Requested key version {key_version} is not available.")
+        return keys
+
+    def _persist_envelope(
+        self,
+        *,
+        active_kv: int,
+        wrapped_deks_b64: dict[str, str],
+        created_at: str,
+    ) -> None:
+        payload = {
+            "format_version": ENVELOPE_FORMAT_VERSION,
+            "active_key_version": active_kv,
+            "deks": dict(wrapped_deks_b64),
+            "created_at": created_at,
+        }
+        try:
+            atomic_write_json(self.envelope_path, payload)
+        except OSError as exc:
+            raise MemoryKeyError(f"Failed to write key envelope atomically: {exc}") from exc
+        restrict_envelope_permissions(self.envelope_path)
 
     def initialize_new(self) -> int:
         """Create a brand-new DPAPI-protected envelope ONLY if no envelope or DB exists."""
@@ -356,24 +398,24 @@ class KeyManager:
 
         dek = generate_dek()
         wrapped = self._get_protector().protect(dek)
-        payload = {
-            "format_version": ENVELOPE_FORMAT_VERSION,
-            "active_key_version": 1,
-            "deks": {"1": base64.b64encode(wrapped).decode("ascii")},
-            "created_at": datetime.now(tz=UTC).isoformat(),
-        }
-        try:
-            atomic_write_json(self.envelope_path, payload)
-        except OSError as exc:
-            raise MemoryKeyError(f"Failed to write key envelope atomically: {exc}") from exc
+        wrapped_map = {"1": base64.b64encode(wrapped).decode("ascii")}
+        created_at = datetime.now(tz=UTC).isoformat()
+        self._persist_envelope(
+            active_kv=1,
+            wrapped_deks_b64=wrapped_map,
+            created_at=created_at,
+        )
 
-        restrict_envelope_permissions(self.envelope_path)
+        derived = derive_memory_keys(dek)
         self._active_key_version = 1
-        self._keys = derive_memory_keys(dek)
+        self._keys = derived
+        self._keys_by_version = {1: derived}
+        self._wrapped_deks_b64 = wrapped_map
+        self._created_at = created_at
         return 1
 
     def unlock(self) -> int:
-        """Load and unwrap the existing DPAPI-protected envelope (fail closed on any error)."""
+        """Load and unwrap ALL DEKs in the existing DPAPI envelope (fail closed on any error)."""
         if not self.envelope_path.exists():
             raise MemoryKeyError("Key envelope is missing; cannot unlock encrypted memory.")
 
@@ -393,30 +435,106 @@ class KeyManager:
             raise MemoryKeyError("Invalid active_key_version in key envelope.")
 
         deks = envelope.get("deks")
-        if not isinstance(deks, dict):
+        if not isinstance(deks, dict) or not deks:
             raise MemoryKeyError("Key envelope missing 'deks' mapping.")
-
-        wrapped_b64 = deks.get(str(active_kv))
-        if not isinstance(wrapped_b64, str) or not wrapped_b64:
+        if str(active_kv) not in deks:
             raise MemoryKeyError("Active wrapped DEK entry is missing from key envelope.")
 
-        try:
-            wrapped = base64.b64decode(wrapped_b64.encode("ascii"), validate=True)
-        except (ValueError, UnicodeEncodeError) as exc:
-            raise MemoryKeyError("Wrapped DEK encoding is invalid.") from exc
+        protector = self._get_protector()
+        loaded_keys: dict[int, DerivedKeys] = {}
+        validated_wrapped: dict[str, str] = {}
 
-        dek = self._get_protector().unprotect(wrapped)
-        if len(dek) != KEY_SIZE_BYTES:
-            raise MemoryKeyError("Unwrapped DEK has invalid length.")
+        for raw_kv, wrapped_b64 in deks.items():
+            if not isinstance(raw_kv, str) or not raw_kv.isdigit() or int(raw_kv) < 1:
+                raise MemoryKeyError("Invalid key version identifier in key envelope.")
+            kv = int(raw_kv)
+            if str(kv) != raw_kv:
+                raise MemoryKeyError("Non-canonical key version identifier in key envelope.")
+            if not isinstance(wrapped_b64, str) or not wrapped_b64:
+                raise MemoryKeyError(f"Wrapped DEK entry for version {kv} is invalid.")
+            try:
+                wrapped = base64.b64decode(wrapped_b64.encode("ascii"), validate=True)
+            except (ValueError, UnicodeEncodeError) as exc:
+                raise MemoryKeyError(f"Wrapped DEK encoding for version {kv} is invalid.") from exc
+            dek = protector.unprotect(wrapped)
+            if len(dek) != KEY_SIZE_BYTES:
+                raise MemoryKeyError(f"Unwrapped DEK for version {kv} has invalid length.")
+            loaded_keys[kv] = derive_memory_keys(dek)
+            validated_wrapped[raw_kv] = wrapped_b64
 
         self._active_key_version = active_kv
-        self._keys = derive_memory_keys(dek)
+        self._keys_by_version = loaded_keys
+        self._keys = loaded_keys[active_kv]
+        self._wrapped_deks_b64 = validated_wrapped
+        raw_created = envelope.get("created_at")
+        self._created_at = (
+            raw_created if isinstance(raw_created, str) else datetime.now(tz=UTC).isoformat()
+        )
         return active_kv
 
+    def stage_next_dek(self) -> int:
+        """Generate and persist a staged DEK for `max(versions) + 1` without activating it."""
+        self._require_keys()
+        active_kv = self.active_key_version
+        next_kv = max(self._keys_by_version.keys()) + 1
+        dek = generate_dek()
+        wrapped = self._get_protector().protect(dek)
+        updated_wrapped = dict(self._wrapped_deks_b64)
+        updated_wrapped[str(next_kv)] = base64.b64encode(wrapped).decode("ascii")
+        created_at = self._created_at or datetime.now(tz=UTC).isoformat()
+
+        self._persist_envelope(
+            active_kv=active_kv,
+            wrapped_deks_b64=updated_wrapped,
+            created_at=created_at,
+        )
+        self._wrapped_deks_b64 = updated_wrapped
+        self._keys_by_version[next_kv] = derive_memory_keys(dek)
+        return next_kv
+
+    def promote_key_version(self, target_kv: int) -> None:
+        """Promote an already-staged key version to active while retaining retiring DEKs."""
+        self._require_keys()
+        if target_kv not in self._keys_by_version:
+            raise MemoryKeyError(f"Cannot promote unavailable key version {target_kv}.")
+        created_at = self._created_at or datetime.now(tz=UTC).isoformat()
+        self._persist_envelope(
+            active_kv=target_kv,
+            wrapped_deks_b64=self._wrapped_deks_b64,
+            created_at=created_at,
+        )
+        self._active_key_version = target_kv
+        self._keys = self._keys_by_version[target_kv]
+
+    def finalize_key_version(self, keep_kv: int) -> tuple[int, ...]:
+        """Drop all non-active retiring DEKs once both DBs are verified on `keep_kv`."""
+        self._require_keys()
+        if keep_kv != self._active_key_version or keep_kv not in self._keys_by_version:
+            raise MemoryKeyError(
+                f"Can only finalize on the active verified key version (got {keep_kv})."
+            )
+        dropped = tuple(sorted(kv for kv in self._keys_by_version if kv != keep_kv))
+        if not dropped:
+            return ()
+
+        kept_wrapped = {str(keep_kv): self._wrapped_deks_b64[str(keep_kv)]}
+        created_at = self._created_at or datetime.now(tz=UTC).isoformat()
+        self._persist_envelope(
+            active_kv=keep_kv,
+            wrapped_deks_b64=kept_wrapped,
+            created_at=created_at,
+        )
+        self._wrapped_deks_b64 = kept_wrapped
+        self._keys_by_version = {keep_kv: self._keys_by_version[keep_kv]}
+        self._keys = self._keys_by_version[keep_kv]
+        return dropped
+
     def lock(self) -> None:
-        """Drop references to derived in-memory subkeys."""
+        """Drop references to all derived in-memory subkeys."""
         self._keys = None
         self._active_key_version = None
+        self._keys_by_version.clear()
+        self._wrapped_deks_b64.clear()
 
     def encrypt_content(self, plaintext: bytes, aad: bytes) -> EncryptedPayload:
         return encrypt_aead(self._require_keys().cek, plaintext, aad)
@@ -438,3 +556,60 @@ class KeyManager:
 
     def require_integrity_mac(self, data: bytes, expected_mac: bytes) -> None:
         require_hmac(self._require_keys().ik, data, expected_mac)
+
+    def encrypt_content_with_version(
+        self,
+        plaintext: bytes,
+        aad: bytes,
+        key_version: int,
+    ) -> EncryptedPayload:
+        return encrypt_aead(self._require_keys_for_version(key_version).cek, plaintext, aad)
+
+    def decrypt_content_with_version(
+        self,
+        nonce: bytes,
+        ciphertext: bytes,
+        aad: bytes,
+        key_version: int,
+    ) -> bytes:
+        return decrypt_aead(
+            self._require_keys_for_version(key_version).cek, nonce, ciphertext, aad
+        )
+
+    def encrypt_vector_with_version(
+        self,
+        plaintext: bytes,
+        aad: bytes,
+        key_version: int,
+    ) -> EncryptedPayload:
+        return encrypt_aead(self._require_keys_for_version(key_version).vek, plaintext, aad)
+
+    def decrypt_vector_with_version(
+        self,
+        nonce: bytes,
+        ciphertext: bytes,
+        aad: bytes,
+        key_version: int,
+    ) -> bytes:
+        return decrypt_aead(
+            self._require_keys_for_version(key_version).vek, nonce, ciphertext, aad
+        )
+
+    def compute_integrity_mac_with_version(self, data: bytes, key_version: int) -> bytes:
+        return compute_hmac(self._require_keys_for_version(key_version).ik, data)
+
+    def verify_integrity_mac_with_version(
+        self,
+        data: bytes,
+        expected_mac: bytes,
+        key_version: int,
+    ) -> bool:
+        return verify_hmac(self._require_keys_for_version(key_version).ik, data, expected_mac)
+
+    def require_integrity_mac_with_version(
+        self,
+        data: bytes,
+        expected_mac: bytes,
+        key_version: int,
+    ) -> None:
+        require_hmac(self._require_keys_for_version(key_version).ik, data, expected_mac)
