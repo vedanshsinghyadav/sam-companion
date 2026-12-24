@@ -18,6 +18,9 @@ SUPPORTED_LANGUAGES = ("hi", "en")
 _MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
 _RAM_MB = {"base": 350, "small": 750}  # Measured peaks, rounded up.
 _DEFAULT_RAM_MB = 2_500
+_MAX_PART_S = 10.0
+_MAX_JOIN_GAP_S = 1.0
+_SURE = 0.5  # Below this, a short piece does not decide its own language.
 
 
 class FasterWhisperStt:
@@ -72,21 +75,45 @@ class FasterWhisperStt:
         self._model = None
         gc.collect()
 
-    def _speech_parts(self, samples: Any) -> list[Any]:
-        """Cut the recording at pauses and drop silence.
+    def _speech_parts(self, samples: Any, language: str | None = None) -> list[Any]:
+        """Cut the recording at pauses, drop silence, and join what belongs together.
 
         Whisper invents words in silence, cuts off or repeats long Hindi, and uses one
-        language per call. Short parts avoid all three.
+        language per call. Short parts avoid all three. But a sentence cut at every small
+        pause loses its context, so neighbours are joined unless their languages differ.
         """
         from faster_whisper.vad import VadOptions, get_speech_timestamps
 
         options = VadOptions(
             min_speech_duration_ms=250,
-            max_speech_duration_s=10,
+            max_speech_duration_s=_MAX_PART_S,
             min_silence_duration_ms=300,
             speech_pad_ms=150,
         )
-        return [samples[p["start"] : p["end"]] for p in get_speech_timestamps(samples, options)]
+        spans = [(p["start"], p["end"]) for p in get_speech_timestamps(samples, options)]
+        if len(spans) < 2:
+            return [samples[start:end] for start, end in spans]
+        joined: list[tuple[int, int, str | None]] = []
+        for start, end in spans:
+            spoken = language or self._sure_language(samples[start:end])
+            if joined:
+                first, last, before = joined[-1]
+                if (
+                    start - last <= _MAX_JOIN_GAP_S * WHISPER_RATE
+                    and end - first <= _MAX_PART_S * WHISPER_RATE
+                    and (spoken is None or before is None or spoken == before)
+                ):
+                    joined[-1] = (first, end, before or spoken)
+                    continue
+            joined.append((start, end, spoken))
+        return [samples[start:end] for start, end, _ in joined]
+
+    def _sure_language(self, samples: Any) -> str | None:
+        probs = dict(self._model.detect_language(samples)[2])
+        # Whisper often labels spoken Hindi as Urdu.
+        scores = {"en": probs.get("en", 0.0), "hi": probs.get("hi", 0.0) + probs.get("ur", 0.0)}
+        best = max(scores, key=lambda code: scores[code])
+        return best if scores[best] >= _SURE else None
 
     def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
         from faster_whisper.vad import VadOptions, get_speech_timestamps
@@ -135,7 +162,7 @@ class FasterWhisperStt:
         spoken = dict.fromkeys(SUPPORTED_LANGUAGES, 0)
         confidence = dict.fromkeys(SUPPORTED_LANGUAGES, 0.0)
         try:
-            for part in self._speech_parts(samples):
+            for part in self._speech_parts(samples, language):
                 text, chosen, probability = self._recognize(part, language)
                 texts.append(text)
                 spoken[chosen] += len(part)

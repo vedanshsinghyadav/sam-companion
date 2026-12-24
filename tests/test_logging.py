@@ -16,7 +16,8 @@ from sam.core.logging_setup import REDACTED, close_logging, configure_logging, r
 def test_redact_text_masks_secrets_and_private_fields() -> None:
     fake_gh = "ghp_" + "A" * 24
     fake_sk = "sk-" + "b" * 28
-    fake_pem = "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----"
+    # Split so the literal PEM header/footer never appears in source (secret scanners flag it).
+    fake_pem = "-----BEGIN " + "PRIVATE KEY-----\nabc123\n-----END " + "PRIVATE KEY-----"
     sample = (
         f"gh={fake_gh} key={fake_sk} "
         "password=supersecretpass api_key='my_secret_key' "
