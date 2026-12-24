@@ -1,17 +1,23 @@
-"""SAM V4 voice foundation: explicit push-to-talk input and offline speech output."""
+"""Offline voice: push-to-talk input, speech output, and optional wake-word standby."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from sam.voice.activation import ActivationController, ActivationState
 from sam.voice.audio import Microphone, Speaker
-from sam.voice.interfaces import TextToSpeech
+from sam.voice.errors import VoiceInputError
+from sam.voice.interfaces import TextToSpeech, Transcript
 from sam.voice.manager import VoiceManager
+from sam.voice.phrases import phrases_from_config
+from sam.voice.standby import StandbySession, StandbySettings
 from sam.voice.stt import FasterWhisperStt
 from sam.voice.tts import KokoroTts, PiperTts
+from sam.voice.wake import WAKE_RATE, SherpaWakeDetector
 
-__all__ = ["VoiceManager", "create_voice_manager"]
+__all__ = ["VoiceManager", "create_standby", "create_voice_manager"]
 
 
 def create_voice_manager(config: dict[str, Any], models_dir: Path) -> VoiceManager:
@@ -39,4 +45,37 @@ def create_voice_manager(config: dict[str, Any], models_dir: Path) -> VoiceManag
             max_seconds=float(config.get("max_record_seconds", 60)),
         ),
         speaker=Speaker(device=config.get("output_device")),
+    )
+
+
+def create_standby(
+    config: dict[str, Any],
+    models_dir: Path,
+    manager: VoiceManager,
+    *,
+    reply: Callable[[Transcript], str | None],
+    on_change: Callable[[ActivationState], None],
+    on_problem: Callable[[str], None],
+) -> StandbySession:
+    """Build a standby session from the validated `voice` config. Opens and loads nothing."""
+    if int(config.get("sample_rate", WAKE_RATE)) != WAKE_RATE:
+        raise VoiceInputError(f"Wake word needs voice.sample_rate to be {WAKE_RATE}.")
+    wake = config.get("wake", {})
+    language = str(config.get("stt", {}).get("language", "auto"))
+    return StandbySession(
+        manager,
+        SherpaWakeDetector(models_dir / "wake", phrases_from_config(wake.get("phrases", {}))),
+        ActivationController(
+            cooldown_s=float(wake.get("cooldown_seconds", 1.0)), on_change=on_change
+        ),
+        StandbySettings(
+            sample_rate=WAKE_RATE,
+            start_timeout_s=float(wake.get("start_timeout_seconds", 5.0)),
+            end_silence_s=float(wake.get("end_silence_seconds", 1.2)),
+            max_command_s=float(wake.get("max_command_seconds", 20.0)),
+            return_to_standby=bool(wake.get("return_to_standby", True)),
+            language=None if language == "auto" else language,
+        ),
+        reply=reply,
+        on_problem=on_problem,
     )
