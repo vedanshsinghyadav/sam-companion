@@ -40,6 +40,7 @@ from sam.memory.backup import (
     BackupResult,
     BackupVerification,
     RestoreResult,
+    assert_no_interrupted_restore,
 )
 from sam.memory.backup import create_backup as _create_backup
 from sam.memory.backup import restore_backup as _restore_backup
@@ -339,6 +340,8 @@ class MemoryManager:
         with self._locked_operation():
             if self._is_open:
                 return
+            # Fail closed BEFORE unlocking keys or opening DBs if restore was interrupted.
+            assert_no_interrupted_restore(self.base_dir)
             if not self._key_manager.is_unlocked:
                 if self.envelope_path.exists():
                     self._key_manager.unlock()

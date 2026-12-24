@@ -15,12 +15,17 @@ from sam.memory.backup import (
     BACKUP_MANIFEST_FILENAME,
     BACKUP_MANIFEST_HMAC_FILENAME,
     BACKUP_PRIMARY_FILENAME,
+    PREV_RESTORE_PREFIX,
     RESTORE_CONFIRMATION_PHRASE,
+    RESTORE_STAGING_DIRNAME,
+    ROLLBACK_RESTORE_CONFIRMATION_PHRASE,
     STAGING_PREFIX,
     create_backup,
+    detect_interrupted_restore,
     list_valid_backups,
     prune_backups,
     restore_backup,
+    rollback_interrupted_restore,
     verify_backup,
 )
 from sam.memory.crypto import (
@@ -36,6 +41,12 @@ from sam.memory.errors import (
     MemoryBackupError,
     MemoryConsentError,
     MemoryKeyError,
+)
+from sam.memory.fs_safety import (
+    assert_no_reparse_point,
+    ensure_safe_child_path,
+    is_reparse_point_or_symlink,
+    safe_rmtree_validated,
 )
 from sam.memory.manager import (
     KEY_ENVELOPE_FILENAME,
@@ -396,3 +407,154 @@ def test_backup_retention_and_incognito_refusal(tmp_path: Path) -> None:
         conn = sqlite3.connect(str(valid[-1] / BACKUP_PRIMARY_FILENAME))
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         conn.close()
+
+
+def test_interrupted_restore_detection_and_explicit_rollback(tmp_path: Path) -> None:
+    base = tmp_path / "live_int"
+    with _make_manager(base) as mgr:
+        rec = mgr.create(
+            MemoryPayload(text="original durable record"),
+            tier="long_term",
+            user_approved=True,
+        ).record
+        mid = rec.memory_id
+
+    # Simulate abrupt OS kill leaving restore_staging/ alone.
+    staging = base / RESTORE_STAGING_DIRNAME
+    staging.mkdir()
+    (staging / "partial.tmp").write_bytes(b"partial")
+
+    mgr_blocked = _make_manager(base, allow_init=False)
+    with pytest.raises(MemoryBackupError, match="Interrupted restore"):
+        mgr_blocked.open()
+    assert mgr_blocked.is_open is False
+    assert staging.exists()
+
+    # Simulate abrupt OS kill after moving live DBs + key.envelope to .prev.restore.*
+    prev_p = base / f"{PREV_RESTORE_PREFIX}memory.sqlite"
+    prev_v = base / f"{PREV_RESTORE_PREFIX}vector_index.sqlite"
+    prev_e = base / f"{PREV_RESTORE_PREFIX}key.envelope"
+    (base / PRIMARY_DB_FILENAME).rename(prev_p)
+    (base / VECTOR_DB_FILENAME).rename(prev_v)
+    (base / KEY_ENVELOPE_FILENAME).rename(prev_e)
+    (base / PRIMARY_DB_FILENAME).write_bytes(b"half-written")
+
+    artifacts = detect_interrupted_restore(base)
+    assert RESTORE_STAGING_DIRNAME in artifacts
+    assert prev_p.name in artifacts
+
+    # Wrong confirmation phrase must refuse without touching artifacts.
+    with pytest.raises(MemoryConsentError):
+        rollback_interrupted_restore(base, confirmation="NO")
+    assert prev_p.exists()
+
+    # Explicit rollback restores original DBs + envelope and cleans staging.
+    restored = rollback_interrupted_restore(
+        base,
+        confirmation=ROLLBACK_RESTORE_CONFIRMATION_PHRASE,
+        protector=_MockDPAPI(),
+    )
+    assert set(restored) == {PRIMARY_DB_FILENAME, VECTOR_DB_FILENAME, KEY_ENVELOPE_FILENAME}
+    assert detect_interrupted_restore(base) == []
+
+    # Idempotent second call.
+    assert (
+        rollback_interrupted_restore(
+            base,
+            confirmation=ROLLBACK_RESTORE_CONFIRMATION_PHRASE,
+            protector=_MockDPAPI(),
+        )
+        == []
+    )
+
+    with _make_manager(base, allow_init=False) as mgr_ok:
+        assert mgr_ok.get(mid).payload.text == "original durable record"
+
+
+def test_path_traversal_and_windows_junction_rejected(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("do not delete", encoding="utf-8")
+
+    # Traversal & root-equal checks.
+    with pytest.raises(MemoryBackupError):
+        ensure_safe_child_path(root, root)
+    with pytest.raises(MemoryBackupError, match="traversal"):
+        ensure_safe_child_path(root, root / ".." / "outside")
+
+    if sys.platform == "win32":
+        import shutil
+
+        cmd_exe = shutil.which("cmd")
+        if cmd_exe:
+            junction = root / "link_to_outside"
+            proc = subprocess.run(  # noqa: S603
+                [cmd_exe, "/c", "mklink", "/J", str(junction), str(outside)],
+                capture_output=True,
+                text=True,
+                check=False,
+                shell=False,
+            )
+            if proc.returncode == 0:
+                try:
+                    assert is_reparse_point_or_symlink(junction) is True
+                    with pytest.raises(MemoryBackupError, match="reparse point"):
+                        assert_no_reparse_point(junction)
+                    with pytest.raises(MemoryBackupError, match="reparse point"):
+                        safe_rmtree_validated(root, junction)
+                    with pytest.raises(MemoryBackupError, match="reparse point"):
+                        verify_backup(junction, "pw")
+                    # Outside target must remain completely untouched.
+                    assert (outside / "secret.txt").exists()
+                finally:
+                    # Remove junction link only (rmdir on junction never deletes target contents).
+                    subprocess.run(  # noqa: S603
+                        [cmd_exe, "/c", "rmdir", str(junction)],
+                        capture_output=True,
+                        check=False,
+                        shell=False,
+                    )
+
+
+def test_prune_backups_requires_passphrase_and_skips_corrupted(tmp_path: Path) -> None:
+    base = tmp_path / "live_pr"
+    backups = tmp_path / "backups_pr"
+    pw = "VERIFY_BEFORE_PRUNE_PW"
+
+    with _make_manager(base) as mgr:
+        mgr.create(MemoryPayload(text="verified retention record"))
+        ids: list[str] = []
+        for _ in range(6):
+            r = create_backup(
+                backups,
+                mgr._db,
+                mgr._vectors,
+                mgr._embedder,
+                pw,
+                retain=10,
+                scrypt_n=SCRYPT_MIN_N,
+            )
+            ids.append(r.backup_id)
+
+        # Corrupt the 2nd backup's manifest HMAC (still structurally complete!).
+        corrupt_dir = backups / ids[1]
+        (corrupt_dir / BACKUP_MANIFEST_HMAC_FILENAME).write_text("ff" * 32, encoding="utf-8")
+
+        # Missing or wrong passphrase must NOT prune anything!
+        assert prune_backups(backups, retain=1, passphrase=None) == ()
+        assert prune_backups(backups, retain=1, passphrase="wrong-password") == ()
+        assert len(list_valid_backups(backups)) == 6
+
+        # With valid passphrase and retain=3: there are 5 verified backups (ids[0],2,3,4,5).
+        # Must prune oldest 2 verified (ids[0], ids[2]) and NEVER touch corrupted ids[1]!
+        pruned = prune_backups(backups, retain=3, passphrase=pw, expected_dim=64)
+        assert set(pruned) == {ids[0], ids[2]}
+        assert corrupt_dir.exists()
+        assert (backups / ids[3]).exists()
+        assert (backups / ids[4]).exists()
+        assert (backups / ids[5]).exists()

@@ -66,6 +66,12 @@ from sam.memory.errors import (
     MemoryKeyError,
     MemoryValidationError,
 )
+from sam.memory.fs_safety import (
+    assert_no_reparse_point,
+    ensure_safe_child_path,
+    is_reparse_point_or_symlink,
+    safe_rmtree_validated,
+)
 from sam.memory.vector_index import VectorIndex
 
 logger = logging.getLogger("sam.memory.backup")
@@ -82,6 +88,7 @@ PREV_RESTORE_PREFIX = ".prev.restore."
 DEFAULT_BACKUP_RETENTION = 5
 
 RESTORE_CONFIRMATION_PHRASE = "RESTORE SAM MEMORY"
+ROLLBACK_RESTORE_CONFIRMATION_PHRASE = "ROLLBACK SAM RESTORE"
 
 _REQUIRED_BACKUP_FILES: tuple[str, ...] = (
     BACKUP_PRIMARY_FILENAME,
@@ -256,37 +263,186 @@ def _generate_backup_id() -> str:
     return f"{ts}-{suffix}"
 
 
+def detect_interrupted_restore(base_dir: Path) -> list[str]:
+    """Return sorted names of leftover restore recovery artifacts in `base_dir`."""
+    if not base_dir.exists() or not base_dir.is_dir():
+        return []
+    assert_no_reparse_point(base_dir)
+    found: list[str] = []
+    for entry in base_dir.iterdir():
+        if entry.name == RESTORE_STAGING_DIRNAME or entry.name.startswith(PREV_RESTORE_PREFIX):
+            found.append(entry.name)
+    found.sort()
+    return found
+
+
+def assert_no_interrupted_restore(base_dir: Path) -> None:
+    """Fail closed if any `.prev.restore.*` or `restore_staging/` artifact exists."""
+    artifacts = detect_interrupted_restore(base_dir)
+    if artifacts:
+        raise MemoryBackupError(
+            "Interrupted restore artifacts detected; refusing to open memory store until "
+            "explicit validated rollback or recovery is completed."
+        )
+
+
+def rollback_interrupted_restore(
+    base_dir: Path,
+    *,
+    confirmation: str,
+    protector: DPAPIProtector | None = None,
+) -> list[str]:
+    """Explicitly and idempotently roll back leftover `.prev.restore.*` files."""
+    if not isinstance(confirmation, str) or confirmation != ROLLBACK_RESTORE_CONFIRMATION_PHRASE:
+        raise MemoryConsentError(
+            f"Restore rollback requires exact confirmation phrase: "
+            f"'{ROLLBACK_RESTORE_CONFIRMATION_PHRASE}'."
+        )
+    assert_no_reparse_point(base_dir)
+    artifacts = detect_interrupted_restore(base_dir)
+    if not artifacts:
+        return []
+
+    restored: list[str] = []
+    mapping = (
+        (f"{PREV_RESTORE_PREFIX}memory.sqlite", BACKUP_PRIMARY_FILENAME),
+        (f"{PREV_RESTORE_PREFIX}vector_index.sqlite", BACKUP_VECTOR_FILENAME),
+        (f"{PREV_RESTORE_PREFIX}key.envelope", "key.envelope"),
+    )
+    for prev_name, live_name in mapping:
+        prev_path = base_dir / prev_name
+        live_path = base_dir / live_name
+        if not prev_path.exists():
+            continue
+        assert_no_reparse_point(prev_path, check_parents_up_to=base_dir)
+        assert_no_reparse_point(live_path, check_parents_up_to=base_dir)
+        for sc in _sidecar_paths(live_path):
+            _remove_file_if_exists(sc)
+        os.replace(prev_path, live_path)
+        restored.append(live_name)
+
+    # Verify any restored DB pair before cleaning restore_staging/.
+    live_env = base_dir / "key.envelope"
+    live_prim = base_dir / BACKUP_PRIMARY_FILENAME
+    live_vec = base_dir / BACKUP_VECTOR_FILENAME
+    if live_env.exists() and live_prim.exists() and live_vec.exists():
+        km = KeyManager(
+            live_env,
+            protector=protector,
+            existing_db_paths=(live_prim, live_vec),
+        )
+        km.unlock()
+        db = MemoryDatabase(live_prim, km)
+        conn_meta = sqlite3.connect(str(live_vec), timeout=5.0)
+        try:
+            meta_rows = dict(
+                conn_meta.execute("SELECT meta_key, meta_value FROM vector_meta").fetchall()
+            )
+        except sqlite3.Error as exc:
+            raise MemoryBackupError("Rolled-back vector DB metadata is unreadable.") from exc
+        finally:
+            conn_meta.close()
+
+        vec = VectorIndex(
+            live_vec,
+            km,
+            provider_id=str(meta_rows.get("provider_id", "sam_local_hashed_ngram")),
+            model_id=str(meta_rows.get("model_id", "hashed_ngram_v1")),
+            dim=int(meta_rows.get("dim", 256)),
+        )
+        db.open()
+        try:
+            vec.open()
+            try:
+                p_chk = db.integrity_check()
+                v_chk = vec.integrity_check()
+                if not p_chk["ok"] or not v_chk["ok"]:
+                    raise MemoryBackupError("Rolled-back database failed integrity check.")
+            finally:
+                vec.close()
+        finally:
+            db.close()
+
+    staging_dir = base_dir / RESTORE_STAGING_DIRNAME
+    if staging_dir.exists():
+        safe_rmtree_validated(base_dir, staging_dir)
+    return restored
+
+
 def _is_complete_backup_dir(path: Path) -> bool:
+    if is_reparse_point_or_symlink(path):
+        return False
     if not path.is_dir() or path.name.startswith(STAGING_PREFIX):
         return False
-    return all((path / name).is_file() for name in _REQUIRED_BACKUP_FILES)
+    for name in _REQUIRED_BACKUP_FILES:
+        fp = path / name
+        if is_reparse_point_or_symlink(fp) or not fp.is_file():
+            return False
+    return True
 
 
 def list_valid_backups(backups_dir: Path) -> list[Path]:
-    """Return structurally complete backup snapshot folders ordered oldest -> newest."""
+    """Return structurally complete, non-link backup folders ordered oldest -> newest."""
     if not backups_dir.exists() or not backups_dir.is_dir():
         return []
+    assert_no_reparse_point(backups_dir)
     candidates = [p for p in backups_dir.iterdir() if _is_complete_backup_dir(p)]
     candidates.sort(key=lambda p: p.name)
     return candidates
 
 
-def prune_backups(backups_dir: Path, *, retain: int = DEFAULT_BACKUP_RETENTION) -> tuple[str, ...]:
-    """Prune oldest complete backups beyond `retain`. NEVER deletes the last valid backup."""
+def prune_backups(
+    backups_dir: Path,
+    *,
+    retain: int = DEFAULT_BACKUP_RETENTION,
+    passphrase: str | None = None,
+    expected_model_id: str | None = None,
+    expected_dim: int | None = None,
+) -> tuple[str, ...]:
+    """Prune oldest cryptographically VERIFIED backups beyond `retain`.
+
+    Safety rules:
+    - Never prunes anything if `passphrase` is missing or empty.
+    - Invalid, tampered, incomplete, or inaccessible backups are skipped and
+      never treated as valid retention candidates.
+    - Never deletes the last cryptographically verified backup (`retain >= 1`).
+    - Re-validates canonical path and reparse points before removing any folder.
+    """
     if isinstance(retain, bool) or not isinstance(retain, int) or retain < 1:
         raise MemoryBackupError("Backup retention count must be an integer >= 1.")
-    valid = list_valid_backups(backups_dir)
-    if len(valid) <= retain:
+    if not isinstance(passphrase, str) or not passphrase:
+        return ()
+    if not backups_dir.exists() or not backups_dir.is_dir():
+        return ()
+    assert_no_reparse_point(backups_dir)
+
+    candidates = list_valid_backups(backups_dir)
+    verified_valid: list[Path] = []
+    for folder in candidates:
+        try:
+            ver = verify_backup(
+                folder,
+                passphrase,
+                expected_model_id=expected_model_id,
+                expected_dim=expected_dim,
+            )
+            if ver.ok:
+                verified_valid.append(folder)
+        except (MemoryBackupError, OSError):
+            logger.warning("Skipping unverified or inaccessible backup during retention check.")
+            continue
+
+    if len(verified_valid) <= retain:
         return ()
 
-    to_remove = valid[: len(valid) - retain]
+    to_remove = verified_valid[: len(verified_valid) - retain]
     removed: list[str] = []
     for folder in to_remove:
         try:
-            shutil.rmtree(folder)
+            safe_rmtree_validated(backups_dir, folder)
             removed.append(folder.name)
-        except OSError:
-            logger.warning("Failed to prune old backup folder.")
+        except (MemoryBackupError, OSError):
+            logger.warning("Failed to prune old verified backup folder safely.")
     return tuple(removed)
 
 
@@ -300,6 +456,7 @@ def _verify_backup_internal(
     """Run strict ordered verification and return `(verification, snapshot_dek)`."""
     if not backup_dir.exists() or not backup_dir.is_dir():
         raise MemoryBackupError("Backup directory does not exist.")
+    assert_no_reparse_point(backup_dir)
 
     env_path = backup_dir / BACKUP_KEY_ENVELOPE_FILENAME
     man_path = backup_dir / BACKUP_MANIFEST_FILENAME
@@ -308,6 +465,7 @@ def _verify_backup_internal(
     vec_path = backup_dir / BACKUP_VECTOR_FILENAME
 
     for required in (env_path, man_path, mac_path, prim_path, vec_path):
+        assert_no_reparse_point(required, check_parents_up_to=backup_dir)
         if not required.is_file():
             raise MemoryBackupError(f"Backup missing required file: {required.name}")
 
@@ -502,8 +660,11 @@ def create_backup(
 
     backup_id = _generate_backup_id()
     backups_dir.mkdir(parents=True, exist_ok=True)
+    assert_no_reparse_point(backups_dir)
     staging_dir = backups_dir / f"{STAGING_PREFIX}{backup_id}"
     final_dir = backups_dir / backup_id
+    ensure_safe_child_path(backups_dir, staging_dir, label="backup staging")
+    ensure_safe_child_path(backups_dir, final_dir, label="backup destination")
     staging_dir.mkdir(parents=True, exist_ok=False)
 
     snapshot_dek = generate_dek()
@@ -628,13 +789,20 @@ def create_backup(
         # 5. Atomic same-volume publish.
         os.replace(staging_dir, final_dir)
     except Exception:
-        # Clean ONLY our own staging folder; never touch another operation's staging dir.
+        # Clean ONLY our own staging folder using validated non-link traversal.
         if staging_dir.exists():
-            shutil.rmtree(staging_dir, ignore_errors=True)
+            with contextlib.suppress(MemoryBackupError, OSError):
+                safe_rmtree_validated(backups_dir, staging_dir)
         raise
 
     # 6. Prune only AFTER new backup is fully verified and published.
-    pruned = prune_backups(backups_dir, retain=retain)
+    pruned = prune_backups(
+        backups_dir,
+        retain=retain,
+        passphrase=passphrase,
+        expected_model_id=vectors.model_id,
+        expected_dim=vectors.dim,
+    )
     logger.info(
         "Verified encrypted backup published (records=%d, pruned=%d).",
         s_p_count,
@@ -670,6 +838,10 @@ def restore_backup(
             f"'{RESTORE_CONFIRMATION_PHRASE}'."
         )
 
+    # Validate base_dir and backup_dir against symlinks, junctions, and reparse points.
+    assert_no_reparse_point(base_dir)
+    assert_no_reparse_point(backup_dir)
+
     # Full read-only verification BEFORE creating staging or touching live files.
     verification, snapshot_dek = _verify_backup_internal(
         backup_dir,
@@ -679,8 +851,9 @@ def restore_backup(
     )
 
     staging_dir = base_dir / RESTORE_STAGING_DIRNAME
+    ensure_safe_child_path(base_dir, staging_dir, label="restore staging")
     if staging_dir.exists():
-        shutil.rmtree(staging_dir)
+        safe_rmtree_validated(base_dir, staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     active_protector = protector or key_manager._get_protector()
@@ -781,7 +954,8 @@ def restore_backup(
     # Verified cleanly: safe to delete .prev.restore.* and restore_staging/.
     for _, _, prev in moved_live:
         _remove_file_if_exists(prev)
-    shutil.rmtree(staging_dir, ignore_errors=True)
+    if staging_dir.exists():
+        safe_rmtree_validated(base_dir, staging_dir)
 
     logger.info(
         "Encrypted backup restored cleanly (primary=%d, vector=%d, kv=%d).",
