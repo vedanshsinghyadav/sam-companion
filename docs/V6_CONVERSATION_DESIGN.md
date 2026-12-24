@@ -60,7 +60,8 @@ STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING ─► speaking 
 - **Recognition starts early:** After 0.3 s of silence SAM already recognizes what was said, while the microphone still waits. If you go on speaking, that result is thrown away and the whole message is recognized. SAM's voice is loaded while you speak, if there is enough memory.
 - **Unfinished sentences:** After "Explain Python and …" SAM listens for 3 s more and joins both parts. If nothing follows, she answers what she has.
 - **Follow-ups:** After an answer SAM listens for 8 s without a wake phrase, then returns to standby.
-- **Speaking starts early:** The first sentence is spoken while the rest is still being written. Until then the microphone stays closed.
+- **The model is ready early:** It loads when standby begins, which takes about 7 s, and again at a wake phrase if it was released after 5 minutes without use. At the first pause SAM wakes the graphics card, which saves about half a second.
+- **Speaking starts early:** The first sentence is spoken while the rest is still being written, and it may be cut at a comma or before a word like "and". Until then the microphone stays closed.
 - **One answer per message.** A new message ends the previous answer.
 
 ### Interrupting SAM
@@ -171,7 +172,15 @@ Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repea
 | End of a question until SAM speaks, `hinglish` recognition, with a scripted model that starts after 0.3 s | 3.0–3.2 s; the version before early recognition and the shorter window took 9.0–9.4 s in the same test |
 | `hinglish` recognition of one short sentence | 0.9 s instead of 3.7 s on an idle computer; 1.2 s instead of 4.8 s while other programs were busy |
 | Wrong words with the shorter window, computer-made voices | 31 instead of 34 of 166 clean, 37 instead of 35 of 166 with loud noise, 24 and 24 of 101 in long messages |
-| Speed, memory, and quality of a real language model | **Not measured yet** |
+| Gemma 4 E4B: first word | median 0.17 s; about 0.8 s if the graphics card was idle, 0.4 s if it was woken before; 7–8 s if the model must load first |
+| Gemma 4 E4B: a whole short answer | 0.4–1.6 s |
+| Gemma 4 E4B: memory | 2.9 GB graphics memory, all freed at the end; 3.2 GB RAM, mostly the model file, which Windows can take back |
+| End of a question until SAM speaks, `hinglish` recognition and Gemma 4 E4B | about 3 s in most of 9 turns, 2.8–4.7 s in all |
+| Spoken Hindi that the model wrote in English letters, which the voice mispronounces | 0 of 24 answers; 18 of 24 with the first wording of the instruction |
+
+These times come from a simulated conversation: real engines, but a computer-made user and no real room.
+
+**What the real answers were like.** In about 30 answers the model followed the conversation, used the user's language, refused to delete files or to open YouTube, and said that it cannot see the weather. Weak points: some odd sentences and grammar slips in Hindi, simple stories and jokes, and at least one wrong fact (it said that binary search takes less time for longer lists). A person must still judge how natural it sounds.
 
 Notes are matched by similar words, not by meaning: "koi achhi movie batao" did not find "mujhe horror movies pasand nahi hai". Of 8 unrelated messages, 2 found a note that shares common words with them.
 
@@ -186,7 +195,7 @@ Notes are matched by similar words, not by meaning: "koi achhi movie batao" did 
 
 ## Open checks
 
-- [ ] Download the model, measure speed and memory, and compare with the budget.
+- [x] Download the model and measure speed and memory.
 - [ ] Is the Hindi, Hinglish, and English of real answers natural? A person must judge.
 - [ ] A spoken conversation with a real voice, with follow-ups and interruptions, on speakers and on headphones.
 - [ ] One hour of use.
