@@ -1,6 +1,6 @@
 # SAM V4 — Voice Input & Output Foundation
 
-> **Status:** Built on `feature/v4-voice`, not released. Real-voice accuracy and a listening check are still open (see [Open checks](#open-checks)).
+> **Status:** Released in `v0.4.0` ([report](releases/V004_RELEASE_REPORT.md)). Real-voice accuracy is only partly checked (see [Open checks](#open-checks)).
 
 V4 lets you press Enter, speak, check the recognized text, and hear text spoken aloud. Everything runs on your PC. V4 is not a conversation: SAM's AI brain comes later, so recognized text gets no reply yet.
 
@@ -199,7 +199,7 @@ Repeat it with `python tools\voice_benchmark.py --out results.json --wav-dir dat
 
 ## Open checks
 
-These need a person, so V4 is not marked complete:
+These need a person and are still open or only partly done:
 
 1. **Real speech accuracy.** The benchmark used computer-generated speech, which is cleaner than a real voice in a real room.
 2. **Listening check.** Nobody has yet judged whether the voices sound natural, feminine, or right for Hindi.

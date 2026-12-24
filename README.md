@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.3.2%20(V3)-blue)
+![Version](https://img.shields.io/badge/version-v0.4.0%20(V4)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -73,7 +73,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam diagnose
 ```
 
-### V4 — Push-to-Talk Voice (in development, not released)
+### V4 — Push-to-Talk Voice (released in `v0.4.0`)
 
 Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, audio is never saved, and SAM cannot reply yet because her AI brain comes later. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
 
