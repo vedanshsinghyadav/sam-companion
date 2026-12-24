@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -124,6 +124,23 @@ class SpeechToText(SpeechModel, Protocol):
 
     def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
         """Return `(start, end)` seconds of speech in `clip`. Needs no loaded model."""
+        ...
+
+
+@runtime_checkable
+class SpokenAnswer(Protocol):
+    """An answer that may still be growing while its first sentences are spoken."""
+
+    def sentences(self) -> Iterator[str]:
+        """Yield each sentence as soon as it is complete. Ends soon after `cancel()`."""
+        ...
+
+    def cancel(self) -> None:
+        """Stop producing, from any thread."""
+        ...
+
+    def close(self, spoken: Sequence[str], *, complete: bool) -> None:
+        """Always called once at the end, with the sentences whose speech was started."""
         ...
 
 
