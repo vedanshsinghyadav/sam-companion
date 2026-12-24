@@ -38,7 +38,8 @@
     "diagnostics": { "enabled": true },
     "memory": { "enabled": true },
     "voice": { "enabled": true },
-    "conversation": { "enabled": true }
+    "conversation": { "enabled": true },
+    "avatar": { "enabled": true }
   },
   "memory": {
     "required": false,
@@ -98,5 +99,18 @@
     "address": "neutral",
     "custom_mode": null,
     "custom_modes": {}
+  },
+  "avatar": {
+    "enabled": false,
+    "character": "samriddhi",
+    "size": 360,
+    "position": null,
+    "always_on_top": true,
+    "click_through": false,
+    "animation": true,
+    "idle_motion": true,
+    "lip_sync": true,
+    "intensity": "balanced",
+    "performance": "auto"
   }
 }
