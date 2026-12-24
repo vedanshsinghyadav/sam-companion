@@ -218,6 +218,18 @@ class VoiceManager:
         """Load the speech-to-text model while the microphone stays open."""
         self._load(self.stt)
 
+    def prepare_speech(self) -> None:
+        """Load the voice early if there is room for both models. Never drops the other one."""
+        with self._models:
+            if not self.tts.is_loaded and not self.tts.missing() and self._room_for_both(self.tts):
+                self._load(self.tts)
+
+    def transcribe_early(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
+        """Recognize what was said so far while the microphone stays open."""
+        with self._models:  # Nothing may unload the model meanwhile.
+            self._load(self.stt)
+            return self._transcribe(clip, language)
+
     def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
         """Return the start and end, in seconds, of each stretch of speech."""
         return self.stt.find_speech(clip)
@@ -231,7 +243,10 @@ class VoiceManager:
     def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
         with self._operation("transcribing"):
             self._load(self.stt)
-            result = self.stt.transcribe(clip, language=language)
+            return self._transcribe(clip, language)
+
+    def _transcribe(self, clip: AudioClip, language: str | None) -> Transcript:
+        result = self.stt.transcribe(clip, language=language)
         logger.info(
             "Speech recognized: language=%s audio=%.1f s took=%.2f s.",
             result.language,
