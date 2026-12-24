@@ -141,6 +141,44 @@ def test_each_part_gets_its_own_language(
 
 
 @pytest.mark.parametrize(
+    ("heard", "language"),
+    [
+        ("Mera laptop bahut slow chal raha hai.", "hi"),
+        ("Kal subah 7 baje, mujhe jaga dena.", "hi"),
+        ("Meeting ka time batao", "hi"),
+        ("Please remind me to call my mother tomorrow evening.", "en"),
+        ("Open the main door, then go to the bank.", "en"),
+        ("The band is here, a mere two of them, on par with us.", "en"),
+    ],
+)
+def test_the_hinglish_model_runs_as_english_and_reports_what_was_spoken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, heard: str, language: str
+) -> None:
+    pytest.importorskip("numpy")
+    calls: list[dict[str, Any]] = []
+
+    def transcribe(_samples: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return iter([SimpleNamespace(text=f" {heard}")]), None
+
+    stt = FasterWhisperStt(tmp_path, model="hinglish")
+    stt._model = SimpleNamespace(transcribe=transcribe)
+    monkeypatch.setattr(stt, "_speech_parts", lambda samples, _lang: [samples])
+    result = stt.transcribe(clip(1.0))
+    assert (result.text, result.language) == (heard, language)
+    assert calls[0]["language"] == "en"
+    assert calls[0]["without_timestamps"] is True
+    assert stt.transcribe(clip(1.0), language="hi").language == "hi"
+    assert calls[1]["language"] == "en"
+
+
+def test_the_hinglish_model_lists_its_own_files(tmp_path: Path) -> None:
+    gaps = FasterWhisperStt(tmp_path, model="hinglish").missing()
+    assert any("vocabulary.json" in gap for gap in gaps)
+    assert not any("vocabulary.txt" in gap for gap in gaps)
+
+
+@pytest.mark.parametrize(
     ("spans", "heard", "language", "expected"),
     [
         ([(0, 2)], [], None, [(0, 2)]),
@@ -252,6 +290,25 @@ def test_real_voice_is_understood_by_real_recognition(engine: str) -> None:
     assert result.language == "hi"
     assert "आज" in result.text
     assert "अच्छा" in result.text
+
+
+@real
+def test_real_hinglish_is_written_in_english_letters() -> None:
+    models = Path(os.environ["SAM_VOICE_MODELS"])
+    tts, stt = KokoroTts(models / "tts"), FasterWhisperStt(models / "stt", model="hinglish")
+    if tts.missing() or stt.missing():
+        pytest.skip("voice packages or models are not installed")
+    tts.load()
+    clips = list(tts.synthesize("मेरा laptop बहुत slow चल रहा है"))
+    tts.unload()
+    stt.load()
+    result = stt.transcribe(AudioClip(b"".join(c.pcm for c in clips), clips[0].sample_rate))
+    quiet = stt.transcribe(AudioClip(bytes(64_000), 16_000))
+    stt.unload()
+    assert "laptop" in result.text.lower()
+    assert "slow" in result.text.lower()
+    assert result.language == "hi"
+    assert quiet.is_empty
 
 
 @real
