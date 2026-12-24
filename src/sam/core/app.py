@@ -15,6 +15,7 @@ from typing import Any
 import psutil
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.companion.modes import all_modes
 from sam.conversation.engine import ConversationEngine
 from sam.conversation.errors import ConversationError, ModelUnavailableError
 from sam.conversation.intents import is_unfinished
@@ -22,7 +23,12 @@ from sam.conversation.phrases import say
 from sam.conversation.session import Session
 from sam.conversation.setup import create_engine
 from sam.conversation.spoken import SpokenReply
-from sam.core.config import ConfigManager, atomic_write_json
+from sam.core.config import (
+    COMPANION_CHOICES,
+    COMPANION_SWITCHES,
+    ConfigManager,
+    atomic_write_json,
+)
 from sam.core.errors import (
     ConfigError,
     PersonalityIntegrityError,
@@ -391,11 +397,7 @@ class SamApp:
 
     def save_wake_config(self, changes: dict[str, Any]) -> None:
         """Change the `voice.wake` section: checked, backed up, and written atomically."""
-        if self._config_recovered:
-            raise ConfigError(
-                "The settings file is damaged, so SAM did not change it. "
-                "Fix it, or start fresh with: sam config --reset"
-            )
+        self._refuse_if_damaged()
         voice = dict(self.config.get("voice", {}))
         voice["wake"] = dict(voice.get("wake", {})) | changes
         updated = self.config | {"voice": voice}
@@ -408,6 +410,59 @@ class SamApp:
             self._standby = None
         if self._voice_manager is not None:
             self._voice_manager.close()
+
+    # Companion
+
+    def companion_status(self) -> dict[str, Any]:
+        """Describe modes and reactions to feelings. Nothing about the user's mood is kept."""
+        companion = self.config.get("companion", {})
+        modes = all_modes(companion.get("custom_modes", {}))
+        described = self.constitution.modes if self.constitution else {}
+        return {
+            "mode": companion.get("custom_mode") or self.config["modes"]["personality_mode"],
+            "settings": {
+                key: companion.get(key) for key in (*COMPANION_SWITCHES, *COMPANION_CHOICES)
+            },
+            "style": {
+                key: value
+                for key, value in self.config["personality"].items()
+                if key != "quiet_hours"
+            },
+            "modes": {
+                name: mode.manner if mode.custom else described.get(name, "")
+                for name, mode in modes.items()
+            },
+            "own_modes": sorted(name for name, mode in modes.items() if mode.custom),
+            "privacy": "Moods are guesses from your words. They are never saved or logged.",
+        }
+
+    def save_companion_config(
+        self,
+        changes: dict[str, Any],
+        *,
+        mode: str | None = None,
+        style: dict[str, str] | None = None,
+    ) -> None:
+        """Change the `companion` section, the built-in mode, or the style of talking.
+
+        Checked, backed up, and written atomically. The personality itself is not a setting.
+        """
+        self._refuse_if_damaged()
+        updated = self.config | {
+            "companion": dict(self.config.get("companion", {})) | changes,
+            "personality": dict(self.config["personality"]) | (style or {}),
+        }
+        if mode is not None:
+            updated["modes"] = dict(self.config["modes"]) | {"personality_mode": mode}
+        self.config_manager.save(updated)
+        self.config = updated
+
+    def _refuse_if_damaged(self) -> None:
+        if self._config_recovered:
+            raise ConfigError(
+                "The settings file is damaged, so SAM did not change it. "
+                "Fix it, or start fresh with: sam config --reset"
+            )
 
     # Conversation
 
