@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import array
 import hashlib
+import logging
 import math
 import sqlite3
 import sys
@@ -36,6 +37,8 @@ from sam.memory.errors import (
     MemoryValidationError,
 )
 from sam.memory.models import utc_now_iso, validate_memory_id
+
+logger = logging.getLogger("sam.memory.vector_index")
 
 VECTOR_SCHEMA_VERSION = 1
 
@@ -509,19 +512,21 @@ class VectorIndex:
         d = int(row["dim"])
         if m_id != self.model_id or d != self.dim:
             raise MemoryValidationError("Stored vector metadata does not match active provider.")
+        row_kv = int(row["key_version"])
         aad = build_vector_aad(
             schema_version=int(row["schema_version"]),
-            key_version=int(row["key_version"]),
+            key_version=row_kv,
             memory_id=str(row["memory_id"]),
             model_id=m_id,
             dim=d,
         )
-        raw = self.key_manager.decrypt_vector(
+        raw = self.key_manager.decrypt_vector_with_version(
             bytes(row["nonce"]),
             bytes(row["ciphertext_blob"]),
             aad,
+            row_kv,
         )
-        self.key_manager.require_integrity_mac(raw, bytes(row["vector_hmac"]))
+        self.key_manager.require_integrity_mac_with_version(raw, bytes(row["vector_hmac"]), row_kv)
         return unpack_float32(raw, expected_dim=d)
 
     def get(
@@ -632,6 +637,151 @@ class VectorIndex:
             conn = self._require_conn()
             rows = conn.execute("SELECT DISTINCT key_version FROM vectors").fetchall()
             return {int(r["key_version"]) for r in rows}
+
+    def reencrypt_all(
+        self,
+        new_key_version: int,
+        *,
+        payload_hmac_overrides: dict[str, bytes] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically re-encrypt every vector row to `new_key_version`.
+
+        Decrypts and authenticates each entry using its stored `key_version`,
+        re-encrypts with the target VEK and a fresh 12-byte nonce, updates
+        `vector_hmac` with the target IK, and updates `payload_hmac` from
+        `payload_hmac_overrides` when supplied by a caller holding the rotated
+        primary DB HMACs. Preserves `model_id`, `dim`, `memory_id`, and `updated_at`.
+        """
+        if (
+            isinstance(new_key_version, bool)
+            or not isinstance(new_key_version, int)
+            or new_key_version < 1
+        ):
+            raise MemoryKeyError("new_key_version must be a positive integer.")
+
+        validated_overrides: dict[str, bytes] = {}
+        if payload_hmac_overrides is not None:
+            for raw_id, raw_mac in payload_hmac_overrides.items():
+                mid = validate_memory_id(raw_id)
+                validated_overrides[mid] = self._validate_payload_hmac(raw_mac)
+
+        with self._lock:
+            conn = self._require_conn()
+            self._require_unlocked_keys()
+            if new_key_version not in self.key_manager.available_key_versions:
+                raise MemoryKeyError(
+                    f"Target key version {new_key_version} is not available in KeyManager."
+                )
+
+            count = 0
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute(
+                    "SELECT memory_id, model_id, dim, key_version, schema_version, "
+                    "nonce, ciphertext_blob, vector_hmac, payload_hmac FROM vectors"
+                ).fetchall()
+
+                for row in rows:
+                    mid = str(row["memory_id"])
+                    m_id = str(row["model_id"])
+                    d = int(row["dim"])
+                    if m_id != self.model_id or d != self.dim:
+                        raise MemoryValidationError(
+                            "Stored vector metadata does not match active provider."
+                        )
+                    old_kv = int(row["key_version"])
+                    schema_version = int(row["schema_version"])
+
+                    old_aad = build_vector_aad(
+                        schema_version=schema_version,
+                        key_version=old_kv,
+                        memory_id=mid,
+                        model_id=m_id,
+                        dim=d,
+                    )
+                    packed = self.key_manager.decrypt_vector_with_version(
+                        bytes(row["nonce"]),
+                        bytes(row["ciphertext_blob"]),
+                        old_aad,
+                        old_kv,
+                    )
+                    self.key_manager.require_integrity_mac_with_version(
+                        packed,
+                        bytes(row["vector_hmac"]),
+                        old_kv,
+                    )
+                    unpack_float32(packed, expected_dim=d)
+
+                    new_aad = build_vector_aad(
+                        schema_version=schema_version,
+                        key_version=new_key_version,
+                        memory_id=mid,
+                        model_id=m_id,
+                        dim=d,
+                    )
+                    encrypted = self.key_manager.encrypt_vector_with_version(
+                        packed,
+                        new_aad,
+                        new_key_version,
+                    )
+                    new_vec_hmac = self.key_manager.compute_integrity_mac_with_version(
+                        packed,
+                        new_key_version,
+                    )
+                    new_payload_hmac = validated_overrides.get(mid, bytes(row["payload_hmac"]))
+
+                    conn.execute(
+                        "UPDATE vectors SET key_version = ?, nonce = ?, ciphertext_blob = ?, "
+                        "vector_hmac = ?, payload_hmac = ? WHERE memory_id = ?",
+                        (
+                            new_key_version,
+                            encrypted.nonce,
+                            encrypted.ciphertext,
+                            new_vec_hmac,
+                            new_payload_hmac,
+                            mid,
+                        ),
+                    )
+                    count += 1
+
+                new_gen = self._bump_generation(conn)
+                conn.execute("COMMIT")
+            except sqlite3.Error as exc:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise MemoryDatabaseError("Vector re-encryption failed and rolled back.") from exc
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+
+            try:
+                chk_row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                checkpoint = (
+                    (int(chk_row[0]), int(chk_row[1]), int(chk_row[2]))
+                    if chk_row is not None
+                    else (1, 0, 0)
+                )
+            except sqlite3.Error as exc:
+                raise MemoryDatabaseError(
+                    "Vector re-encryption committed, but WAL checkpoint failed."
+                ) from exc
+
+            checkpoint_ok = checkpoint[0] == 0
+            logger.info(
+                "Vector index re-encrypted (count=%d, target_kv=%d, gen=%d, checkpoint_ok=%s).",
+                count,
+                new_key_version,
+                new_gen,
+                checkpoint_ok,
+            )
+            return {
+                "reencrypted_count": count,
+                "target_key_version": new_key_version,
+                "generation_id": new_gen,
+                "checkpoint": checkpoint,
+                "checkpoint_ok": checkpoint_ok,
+            }
 
     def checkpoint(self) -> tuple[int, int, int]:
         with self._lock:

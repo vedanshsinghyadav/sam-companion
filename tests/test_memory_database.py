@@ -341,6 +341,24 @@ def test_reencrypt_all_rolls_back_on_corrupt_row_and_mid_encryption_failure(
         assert db.get(r1.memory_id).payload.text == "row one safe"
 
 
+def test_reencrypt_all_busy_reader_reports_checkpoint_false(tmp_path: Path) -> None:
+    km = _make_km(tmp_path)
+    db_path = tmp_path / "rot_busy.sqlite"
+    with MemoryDatabase(db_path, km) as db:
+        db.create(MemoryPayload(text="row held by reader"))
+        assert km.stage_next_dek() == 2
+        reader = sqlite3.connect(str(db_path))
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM memories").fetchone()
+        try:
+            res = db.reencrypt_all(2)
+            assert res["reencrypted_count"] == 1
+            assert res["checkpoint_ok"] is False
+            assert res["checkpoint"][0] == 1
+        finally:
+            reader.close()
+
+
 def test_sql_injection_and_invalid_id_blocked(tmp_path: Path) -> None:
     km = _make_km(tmp_path)
     with MemoryDatabase(tmp_path / "memory.sqlite", km) as db:

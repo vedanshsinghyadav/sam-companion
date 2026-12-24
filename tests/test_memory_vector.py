@@ -264,3 +264,167 @@ def test_vector_mid_migration_sql_error_and_checksum_mismatch_rollback(
     conn2.close()
     with pytest.raises(MemoryDatabaseError, match="checksum mismatch"):
         VectorIndex(valid_path, km).open()
+
+
+def test_vector_reencrypt_all_empty_and_invalid_target(tmp_path: Path) -> None:
+    km = _make_km(tmp_path)
+    with VectorIndex(tmp_path / "vec_empty.sqlite", km, dim=64) as idx:
+        with pytest.raises(MemoryKeyError):
+            idx.reencrypt_all(0)
+        with pytest.raises(MemoryKeyError):
+            idx.reencrypt_all(True)  # type: ignore[arg-type]
+        with pytest.raises(MemoryKeyError, match="not available"):
+            idx.reencrypt_all(2)
+        with pytest.raises(MemoryValidationError):
+            idx.reencrypt_all(1, payload_hmac_overrides={"v1": b"short"})
+
+        assert km.stage_next_dek() == 2
+        res = idx.reencrypt_all(2)
+        assert res["reencrypted_count"] == 0
+        assert res["target_key_version"] == 2
+        assert res["generation_id"] == 1
+        assert res["checkpoint_ok"] is True
+
+
+def test_vector_reencrypt_all_mixed_versions_overrides_and_reopen(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    km = _make_km(tmp_path)
+    emb = HashedNgramEmbedder(dim=64)
+    db_path = tmp_path / "vec_rot.sqlite"
+    v1_vec = emb.embed("python async programming guide")
+    v2_vec = emb.embed("hinglish dost coffee conversation")
+
+    with caplog.at_level(logging.INFO, logger="sam.memory.vector_index"), VectorIndex(
+        db_path, km, model_id=emb.model_id, dim=64
+    ) as idx:
+        idx.insert("m_alpha", v1_vec, payload_hmac=_hmac("alpha-v1"))
+        # Add a second entry encrypted under v2 to test mixed source versions -> v3.
+        assert km.stage_next_dek() == 2
+        km.promote_key_version(2)
+        idx.insert("m_beta", v2_vec, payload_hmac=_hmac("beta-v2"))
+        assert idx.distinct_key_versions() == {1, 2}
+
+        conn = sqlite3.connect(str(db_path))
+        before = {
+            r[0]: (bytes(r[1]), bytes(r[2]), bytes(r[3]), r[4])
+            for r in conn.execute(
+                "SELECT memory_id, nonce, ciphertext_blob, vector_hmac, updated_at FROM vectors"
+            ).fetchall()
+        }
+        conn.close()
+
+        gen_before = idx.generation_id
+        assert km.stage_next_dek() == 3
+        overrides = {"m_alpha": _hmac("alpha-v3"), "m_beta": _hmac("beta-v3")}
+        res = idx.reencrypt_all(3, payload_hmac_overrides=overrides)
+        assert res["reencrypted_count"] == 2
+        assert res["target_key_version"] == 3
+        assert res["generation_id"] == gen_before + 1
+        assert res["checkpoint_ok"] is True
+        assert idx.distinct_key_versions() == {3}
+
+        conn2 = sqlite3.connect(str(db_path))
+        after = {
+            r[0]: (bytes(r[1]), bytes(r[2]), bytes(r[3]), r[4])
+            for r in conn2.execute(
+                "SELECT memory_id, nonce, ciphertext_blob, vector_hmac, updated_at FROM vectors"
+            ).fetchall()
+        }
+        conn2.close()
+
+        new_nonces = set()
+        for mid in before:
+            assert after[mid][0] != before[mid][0]
+            assert after[mid][1] != before[mid][1]
+            assert after[mid][2] != before[mid][2]
+            assert after[mid][3] == before[mid][3]
+            new_nonces.add(after[mid][0])
+        assert len(new_nonces) == 2
+
+        # Privacy check: logs contain counts only, never IDs or vectors.
+        assert "m_alpha" not in caplog.text
+        assert "m_beta" not in caplog.text
+
+        # Reading before promote works via row key_version and new payload HMAC overrides.
+        assert idx.get("m_alpha", expected_payload_hmac=overrides["m_alpha"]) == pytest.approx(
+            v1_vec, abs=1e-6
+        )
+        assert idx.get("m_beta", expected_payload_hmac=overrides["m_beta"]) == pytest.approx(
+            v2_vec, abs=1e-6
+        )
+
+        km.promote_key_version(3)
+        km.finalize_key_version(3)
+
+    km_reopen = KeyManager(tmp_path / "key.envelope", protector=_MockDPAPI())
+    assert km_reopen.unlock() == 3
+    with VectorIndex(db_path, km_reopen, model_id=emb.model_id, dim=64) as idx2:
+        assert idx2.distinct_key_versions() == {3}
+        hits = idx2.search(v1_vec, active_id_hmacs=overrides, top_k=2)
+        assert hits[0].memory_id == "m_alpha"
+        # Repeated rotation 3 -> 4 works cleanly.
+        assert km_reopen.stage_next_dek() == 4
+        res2 = idx2.reencrypt_all(4)
+        assert res2["reencrypted_count"] == 2
+        assert idx2.distinct_key_versions() == {4}
+
+
+def test_vector_reencrypt_all_rollback_and_busy_reader_checkpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    km = _make_km(tmp_path)
+    emb = HashedNgramEmbedder(dim=64)
+    db_path = tmp_path / "vec_rb.sqlite"
+    with VectorIndex(db_path, km, model_id=emb.model_id, dim=64) as idx:
+        idx.insert("v1", emb.embed("first vector entry"), payload_hmac=_hmac("v1"))
+        idx.insert("v2", emb.embed("second vector entry"), payload_hmac=_hmac("v2"))
+        gen_before = idx.generation_id
+        assert km.stage_next_dek() == 2
+
+        # 1) Mid-loop encryption failure -> complete rollback.
+        orig_enc = km.encrypt_vector_with_version
+        calls = {"n": 0}
+
+        def _fail_second(pt: bytes, aad: bytes, kv: int):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise MemoryDatabaseError("simulated mid-vector failure")
+            return orig_enc(pt, aad, kv)
+
+        monkeypatch.setattr(km, "encrypt_vector_with_version", _fail_second)
+        with pytest.raises(MemoryDatabaseError, match="mid-vector"):
+            idx.reencrypt_all(2)
+        monkeypatch.undo()
+        assert idx.distinct_key_versions() == {1}
+        assert idx.generation_id == gen_before
+
+        # 2) Corrupted ciphertext -> complete rollback.
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            "UPDATE vectors SET ciphertext_blob = ? WHERE memory_id = 'v2'",
+            (b"\x00" * 32,),
+        )
+        conn.commit()
+        conn.close()
+        with pytest.raises(MemoryDecryptionError):
+            idx.reencrypt_all(2)
+        assert idx.distinct_key_versions() == {1}
+        assert idx.generation_id == gen_before
+
+        # 3) Repair v2, then hold open external reader to verify truthful checkpoint_ok=False.
+        idx.upsert("v2", emb.embed("second vector entry"), payload_hmac=_hmac("v2"))
+        reader = sqlite3.connect(str(db_path))
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM vectors").fetchone()
+        try:
+            res = idx.reencrypt_all(2)
+            assert res["reencrypted_count"] == 2
+            assert res["checkpoint_ok"] is False
+            assert res["checkpoint"][0] == 1
+        finally:
+            reader.close()
