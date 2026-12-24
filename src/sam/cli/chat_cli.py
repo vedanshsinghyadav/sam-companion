@@ -53,6 +53,7 @@ def _answer(engine: ConversationEngine, session: Session, text: str, *, show: bo
 
 def _talk(engine: ConversationEngine) -> None:
     session = engine.new_session()
+    engine.prepare()  # The model loads while the user reads and types.
     _notice(_HELP)
     while True:
         try:
