@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from sam.conversation.errors import ConversationError, ModelError, ModelTimeoutError
 from sam.conversation.interfaces import Cancellation
 from sam.conversation.text import sentences
+from sam.core.language import Language
 
 logger = logging.getLogger("sam.conversation")
 
@@ -32,13 +33,13 @@ class Reply:
         on_close: Callable[[Reply], None] = lambda _reply: None,
         first_wait_s: float = 60.0,
         next_wait_s: float = 20.0,
-        language: str = "en",
+        language: Language | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._produce = produce
         self._on_close = on_close
         self._waits = (first_wait_s, next_wait_s)
-        self.language = language  # `hi` or `en`, for the voice.
+        self.answer_language = language or Language("english")
         self._clock = clock
         self._pieces: queue.SimpleQueue[str | BaseException | None] = queue.SimpleQueue()
         self._cancelled = Cancellation()
