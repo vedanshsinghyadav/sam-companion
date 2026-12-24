@@ -653,6 +653,23 @@ class KeyManager:
         )
         return active_kv
 
+    def matches_envelope_on_disk(self) -> bool:
+        """Return True if the unlocked keys are still exactly those in the envelope file.
+
+        Another SAM process may have rotated, restored, or wiped the store meanwhile.
+        """
+        if not self.is_unlocked:
+            return False
+        try:
+            envelope = json.loads(self.envelope_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return (
+            isinstance(envelope, dict)
+            and envelope.get("active_key_version") == self._active_key_version
+            and envelope.get("deks") == self._wrapped_deks_b64
+        )
+
     def stage_next_dek(self) -> int:
         """Generate and persist a staged DEK for `max(versions) + 1` without activating it."""
         self._require_keys()
