@@ -39,6 +39,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "sam.personality" = ["constitution.json"]
+"sam.avatar" = ["characters/*/character.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
