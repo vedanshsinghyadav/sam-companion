@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from enum import Enum
 
@@ -60,17 +61,23 @@ class ActivationController:
         self._lock = threading.RLock()
         self._state = ActivationState.DISABLED
         self._quiet_until = 0.0
+        self._unannounced: deque[ActivationState] = deque()
+        self._announcing = threading.Lock()
         self.last_event: WakeEvent | None = None
 
     @property
     def state(self) -> ActivationState:
         return self._state
 
-    def to(self, target: ActivationState) -> None:
-        """Move to `target`, or raise InvalidTransitionError and change nothing."""
+    def to(self, target: ActivationState, *, announce: bool = True) -> None:
+        """Move to `target`, or raise InvalidTransitionError and change nothing.
+
+        A caller that holds a lock passes `announce=False` and calls `announce()` later.
+        """
         with self._lock:
             self._set(target)
-        self._announce(target)
+        if announce:
+            self.announce()
 
     def _set(self, target: ActivationState) -> None:
         if target not in TRANSITIONS[self._state]:
@@ -78,18 +85,27 @@ class ActivationController:
                 f"Voice cannot go from {self._state.value} to {target.value}."
             )
         self._state = target
+        self._unannounced.append(target)
         if target is ActivationState.STANDBY and self.last_event is not None:
             self._quiet_until = self._clock() + self._cooldown_s
 
-    def _announce(self, target: ActivationState) -> None:
-        # Outside the lock, so a slow or reentrant listener cannot block mute.
-        if self._on_change is not None:
-            self._on_change(target)
+    def announce(self) -> None:
+        """Tell the listener about new states, in order. A slow listener blocks nobody."""
+        while self._unannounced:
+            if not self._announcing.acquire(blocking=False):
+                return  # Another thread is announcing and will take these too.
+            try:
+                while self._unannounced:
+                    state = self._unannounced.popleft()
+                    if self._on_change is not None:
+                        self._on_change(state)
+            finally:
+                self._announcing.release()
 
-    def try_to(self, target: ActivationState) -> bool:
+    def try_to(self, target: ActivationState, *, announce: bool = True) -> bool:
         """Like `to`, but returns False when mute, stop, or an error got there first."""
         try:
-            self.to(target)
+            self.to(target, announce=announce)
         except InvalidTransitionError:
             return False
         return True
@@ -101,5 +117,5 @@ class ActivationController:
                 return False
             self.last_event = event
             self._set(ActivationState.WAKE_DETECTED)
-        self._announce(ActivationState.WAKE_DETECTED)
+        self.announce()
         return True
