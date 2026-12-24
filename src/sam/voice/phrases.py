@@ -59,6 +59,7 @@ BUILTIN_PHRASES = {
             "Hey Samriddhi",
             tuple(f"HH EY1 {sounds}" for sounds in _SAMRIDDHI),
             0.1,
+            boost=2.5,
             enabled=True,
         ),
         WakePhrase("baby", "Baby", ("B EY1 B IY0",), 0.1, language="en", note=_COMMON),
