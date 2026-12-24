@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Iterator, Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
 from sam.conversation.intents import is_unfinished
+from sam.voice import create_standby
 from sam.voice.activation import ActivationState
+from sam.voice.audio import Speaker
 from sam.voice.barge_in import BargeIn
 from sam.voice.errors import AudioDeviceError, VoiceInputError
 from sam.voice.interfaces import AudioClip
@@ -24,7 +28,9 @@ from voice_fakes import (
     WAKE,
     FakeDetector,
     FakeEngine,
+    FakeSoundDevice,
     FakeSpeaker,
+    PortAudioError,
     ScriptedMicrophone,
 )
 
@@ -161,6 +167,93 @@ def test_the_user_can_end_a_growing_answer(how: str) -> None:
     assert time.monotonic() - started < 4
     assert answer.closed[0][1] is False
     assert S.LISTENING not in rig.states[3:], "a cancel ends the whole conversation"
+
+
+def test_an_answer_that_is_only_shown_can_be_ended_too() -> None:
+    answer = Answer("One.", wait=True)
+    rig = Talk([*COMMAND], ["hi"], [answer], speak=False)
+    threading.Timer(0.3, rig.session.stop).start()
+    rig.until = lambda: False
+    started = time.monotonic()
+    rig.run()
+    assert time.monotonic() - started < 3
+    assert rig.speaker.played == []
+    assert answer.closed == [(["One."], False)]
+
+
+def test_the_microphone_stays_closed_until_the_first_word_is_ready() -> None:
+    go_on = threading.Event()
+    seen: list[tuple[bool, ActivationState]] = []
+
+    class Slow(Answer):
+        def sentences(self) -> Iterator[str]:
+            time.sleep(0.2)
+            seen.append((rig.mic.is_recording, rig.controller.state))
+            go_on.set()
+            yield "One."
+
+    rig = Talk([*COMMAND], ["hi"], [Slow()], barge_in="wake_word")
+    rig.run()
+    assert go_on.is_set()
+    assert seen == [(False, S.PROCESSING)]
+    assert S.INTERRUPTIBLE in rig.states
+
+
+def test_the_recording_is_dropped_before_the_answer() -> None:
+    held: list[int] = []
+    rig = Talk([*COMMAND], ["hi"], ["ok"])
+    capture = rig.session._capture
+
+    def watch(listening: Any) -> Any:
+        clip = capture(listening)
+        held.append(len(listening.audio) + len(rig.session._recent))
+        return clip
+
+    rig.session._capture = watch  # type: ignore[method-assign]
+    rig.run()
+    assert held == [0]
+
+
+def test_a_speaker_that_disappears_does_not_end_standby(monkeypatch: pytest.MonkeyPatch) -> None:
+    sd = FakeSoundDevice()
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    rig = Talk([*COMMAND], ["hi"], ["ok"])
+    rig.manager.speaker = Speaker()
+    opened = sd.RawOutputStream
+
+    class Gone:
+        """A stream whose device was unplugged after it had started."""
+
+        def __init__(self, stream: Any) -> None:
+            self._stream = stream
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._stream, name)
+
+        @property
+        def active(self) -> bool:
+            raise PortAudioError("unanticipated host error")
+
+    monkeypatch.setattr(sd, "RawOutputStream", lambda **kw: Gone(opened(**kw)))
+    rig.run()
+    assert rig.problems == ["The speaker stopped responding."]
+    assert rig.states[-2:] == [S.STANDBY, S.DISABLED]
+    assert sd.open_streams == []
+
+
+def test_the_settings_reach_the_session(tmp_path: Path) -> None:
+    session = create_standby(
+        {"wake": {"speak_reply": False}},
+        tmp_path,
+        Rig([]).manager,
+        reply=lambda _heard: None,
+        on_change=lambda _state: None,
+        on_problem=lambda _text: None,
+        follow_up_s=8.0,
+        barge_in="speech",
+    )
+    settings = session.settings
+    assert (settings.speak, settings.follow_up_s, settings.barge_in) == (False, 8.0, "speech")
 
 
 # Interruptions
