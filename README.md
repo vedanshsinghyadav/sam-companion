@@ -6,11 +6,11 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.3.0%20(V3)-blue)
+![Version](https://img.shields.io/badge/version-v0.3.1%20(V3)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
-![Status](https://img.shields.io/badge/status-V3%20local%20release%20prep-informational)
+![Status](https://img.shields.io/badge/status-active%20development-informational)
 
 </div>
 
@@ -26,9 +26,9 @@
 
 ---
 
-## V3 (`v0.3.0`) — What Works Today (Local Release Prep)
+## V3 (`v0.3.1`) — What Works Today
 
-Extends the released **V2 (`v0.2.0`)** module reliability foundation with the encrypted local **Memory Foundation** (GitHub publication pending separate M8b approval):
+Extends the released **V2 (`v0.2.0`)** module reliability foundation with the encrypted local **Memory Foundation**:
 
 | Component | Module | Status |
 |---|---|---|
@@ -42,7 +42,7 @@ Extends the released **V2 (`v0.2.0`)** module reliability foundation with the en
 
 > **Out of Scope in V2/V3 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, automatic conversation capture, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
 
-### V3 (`v0.3.0`) — Encrypted Memory Highlights (`src/sam/memory/` + `sam memory` CLI)
+### V3 — Encrypted Memory Highlights (`src/sam/memory/` + `sam memory` CLI)
 
 Adds an optional, lazy, local-first **Encrypted Memory Foundation** (`src/sam/memory/` + `sam memory` CLI):
 
@@ -148,7 +148,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pip-audit.exe --progress-spinner off
 ```
 
-See release reports in [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003_RELEASE_REPORT.md), [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md), and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
+See release reports in [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V003_1_RELEASE_REPORT.md), [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003_RELEASE_REPORT.md), [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md), and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
 
 ---
 
@@ -170,6 +170,8 @@ See release reports in [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003
 
 ## Troubleshooting & Restore
 
-- **Corrupt `config/local_config.json`:** SAM recovers automatically to safe defaults on `start`. To reset cleanly with a timestamped backup in `backups/config/`, run: `.\.venv\Scripts\python.exe -m sam config --reset`.
+- **Corrupt `config/local_config.json`:** SAM recovers automatically to safe defaults on `start`. If your incognito choice cannot be read, incognito stays on until the file is fixed. To reset cleanly with a timestamped backup in `backups/config/`, run: `.\.venv\Scripts\python.exe -m sam config --reset`.
+- **"Interrupted restore" error:** Run `sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"`.
+- **"Memory database file is missing or empty":** Restore a backup, or put the original `data/memory/memory.sqlite` back. SAM never replaces it with an empty store.
 - **Personality integrity error (`safe_mode`):** Do not edit `src/sam/personality/constitution.json`. Restore the verified file via `git checkout -- src/sam/personality/constitution.json` or roll back to the previous tag.
 - **Rolling back a version:** Back up `config/` and `data/` first, list tags with `git tag --sort=-v:refname`, then inspect/branch from a prior tag (see [docs/GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md)).
