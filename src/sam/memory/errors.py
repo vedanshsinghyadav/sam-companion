@@ -59,3 +59,7 @@ class MemoryRotationError(MemoryError):
 
 class MemoryBackupError(MemoryError):
     """Raised when encrypted backup creation, verification, or restore fails."""
+
+
+class MemoryWipeError(MemoryError):
+    """Raised when memory wipe validation, execution, or recovery fails safely."""

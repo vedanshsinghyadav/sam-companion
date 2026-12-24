@@ -69,6 +69,8 @@ from sam.memory.rotation import (
 from sam.memory.rotation import recover_rotation as _recover_rotation
 from sam.memory.rotation import rotate_keys as _rotate_keys
 from sam.memory.vector_index import VectorIndex
+from sam.memory.wipe import WipeResult, assert_no_interrupted_wipe
+from sam.memory.wipe import wipe_memory as _wipe_memory
 
 if sys.platform == "win32":
     import msvcrt
@@ -340,7 +342,8 @@ class MemoryManager:
         with self._locked_operation():
             if self._is_open:
                 return
-            # Fail closed BEFORE unlocking keys or opening DBs if restore was interrupted.
+            # Fail closed BEFORE unlocking keys or opening DBs if wipe/restore was interrupted.
+            assert_no_interrupted_wipe(self.base_dir)
             assert_no_interrupted_restore(self.base_dir)
             if not self._key_manager.is_unlocked:
                 if self.envelope_path.exists():
@@ -459,6 +462,28 @@ class MemoryManager:
                 db=self._db,
                 vectors=self._vectors,
             )
+
+    def wipe(
+        self,
+        *,
+        confirmation: str,
+        include_backups: bool = False,
+        backups_dir: Path | None = None,
+    ) -> WipeResult:
+        """Execute consent-gated crash-safe wipe (requires exact confirmation phrase)."""
+        self._reject_incognito("wipe")
+        with self._locked_operation():
+            res = _wipe_memory(
+                self.base_dir,
+                confirmation=confirmation,
+                include_backups=include_backups,
+                backups_dir=Path(backups_dir) if backups_dir is not None else None,
+                key_manager=self._key_manager,
+                db=self._db,
+                vectors=self._vectors,
+            )
+            self._is_open = False
+            return res
 
     def close(self) -> None:
         """Close both databases cleanly (never creates files in incognito mode)."""
