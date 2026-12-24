@@ -76,8 +76,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.6.0",
-        "roadmap_version": "V6",
+        "version": "0.7.0",
+        "roadmap_version": "V7",
     },
     "modes": {
         "personality_mode": "companion",
