@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sam.companion.modes import custom_mode_errors
 from sam.core.errors import ConfigError
 
 SCHEMA_VERSION = 1
@@ -55,6 +56,11 @@ _CONVERSATION_RANGES = {
     "session_idle_minutes": (1, 1440),
     "keep_loaded_minutes": (0, 1440),
     "follow_up_seconds": (0, 30),
+}
+COMPANION_SWITCHES = ("notice_feelings", "adapt_answers", "adapt_voice")
+COMPANION_CHOICES = {
+    "intensity": ("subtle", "balanced", "expressive"),
+    "address": ("neutral", "masculine", "feminine"),
 }
 _LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/?\Z")
 # Ollama passes messages for such models on to the internet.
@@ -157,6 +163,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "use_memory": True,
         "follow_up_seconds": 8,
         "barge_in": "wake_word",
+    },
+    "companion": {
+        "notice_feelings": True,
+        "adapt_answers": True,
+        "adapt_voice": True,
+        "intensity": "balanced",
+        "address": "neutral",
+        "custom_mode": None,
+        "custom_modes": {},
     },
 }
 
@@ -328,6 +343,33 @@ def _validate_conversation(cfg: Any) -> list[str]:
     return errors
 
 
+def _validate_companion(cfg: Any) -> list[str]:
+    """Validate the optional `companion` section. It can change SAM's tone, not who she is."""
+    if not isinstance(cfg, dict):
+        return ["companion section must be an object."]
+    errors: list[str] = []
+    known = {*COMPANION_SWITCHES, *COMPANION_CHOICES, "custom_mode", "custom_modes"}
+    if set(cfg) - known:
+        errors.append(
+            f"companion may only contain {sorted(known)}. "
+            "Core identity cannot be overridden via config."
+        )
+    for key in COMPANION_SWITCHES:
+        if not isinstance(cfg.get(key, True), bool):
+            errors.append(f"companion.{key} must be a boolean.")
+    for key, allowed in COMPANION_CHOICES.items():
+        if key in cfg and cfg[key] not in allowed:
+            errors.append(f"companion.{key} must be one of {list(allowed)}.")
+    modes = cfg.get("custom_modes", {})
+    errors += custom_mode_errors(modes)
+    chosen = cfg.get("custom_mode")
+    if chosen is not None and not (
+        isinstance(chosen, str) and isinstance(modes, dict) and chosen in modes
+    ):
+        errors.append("companion.custom_mode must be null or the name of a custom mode.")
+    return errors
+
+
 def validate_config(data: Any) -> list[str]:
     """Validate a SAM configuration mapping and return a list of error messages."""
     errors: list[str] = []
@@ -464,6 +506,8 @@ def validate_config(data: Any) -> list[str]:
         errors.extend(_validate_voice(data["voice"]))
     if "conversation" in data:
         errors.extend(_validate_conversation(data["conversation"]))
+    if "companion" in data:
+        errors.extend(_validate_companion(data["companion"]))
 
     return errors
 
@@ -519,7 +563,8 @@ def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, 
 
     A readable boolean `memory.incognito` is kept even when other values are invalid.
     If the user's choice cannot be determined, incognito is forced on (fail private).
-    Memory use in conversations and modules that were turned off stay off.
+    Memory use in conversations, reactions to feelings, and modules that were turned off
+    stay off.
     """
     recovered = copy.deepcopy(defaults)
     memory = raw.get("memory", {}) if isinstance(raw, dict) else None
@@ -533,6 +578,10 @@ def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, 
         talk = raw.get("conversation", {})
         use = talk.get("use_memory", True) if isinstance(talk, dict) else False
         recovered["conversation"]["use_memory"] = use is True
+        feelings = raw.get("companion", {})
+        for key in COMPANION_SWITCHES:
+            on = feelings.get(key, True) if isinstance(feelings, dict) else False
+            recovered["companion"][key] = on is True
         modules = raw.get("modules", {})
         for name, default in recovered["modules"].items():
             module = modules.get(name, default) if isinstance(modules, dict) else default

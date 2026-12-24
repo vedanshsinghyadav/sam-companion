@@ -89,5 +89,14 @@
     "use_memory": true,
     "follow_up_seconds": 8,
     "barge_in": "wake_word"
+  },
+  "companion": {
+    "notice_feelings": true,
+    "adapt_answers": true,
+    "adapt_voice": true,
+    "intensity": "balanced",
+    "address": "neutral",
+    "custom_mode": null,
+    "custom_modes": {}
   }
 }
