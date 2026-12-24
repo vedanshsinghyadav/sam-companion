@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 import threading
 import time
@@ -17,8 +18,8 @@ from sam.voice import create_standby
 from sam.voice.activation import ActivationState
 from sam.voice.audio import Speaker
 from sam.voice.barge_in import BargeIn
-from sam.voice.errors import AudioDeviceError, VoiceInputError
-from sam.voice.interfaces import AudioClip
+from sam.voice.errors import AudioDeviceError, VoiceBackendError, VoiceInputError
+from sam.voice.interfaces import AudioClip, Transcript
 from sam.voice.manager import VoiceManager
 from sam.voice.standby import StandbySession, StandbySettings
 from test_voice_standby import COMMAND, Rig
@@ -110,6 +111,152 @@ def test_an_unfinished_sentence_is_answered_if_nothing_follows() -> None:
     rig = Talk([*COMMAND], ["Explain Python and"], ["ok"], unfinished_wait_s=0.5).run()
     assert rig.heard == ["Explain Python and"]
     assert len(rig.speaker.played) == 2
+
+
+class Hearing:
+    """Recognition that runs in steps. It "hears" the number of `SPEECH` blocks it was given."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.calls: list[tuple[int, bool]] = []  # Speech blocks, and if the microphone was on.
+        self.running = 0
+        self.hold = threading.Event()
+        self.hold.set()
+        self.entered = threading.Event()
+        self.error: Exception | None = None
+        self._rig = rig
+        rig.stt.transcribe = self  # type: ignore[method-assign, assignment]
+
+    def __call__(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
+        assert self.running == 0, "the model does one thing at a time"
+        assert self._rig.stt.is_loaded
+        self.running += 1
+        blocks = round(clip.pcm.count(SPEECH[:2]) / (len(SPEECH) // 2))
+        self.calls.append((blocks, self._rig.mic.is_recording))
+        self.entered.set()
+        self.hold.wait(5)
+        self.running -= 1
+        if self.error is not None:
+            raise self.error
+        return Transcript(f"{blocks} blocks", "en", 0.9, clip.duration_s, 0.1, "steps")
+
+
+def _pause(seconds: float = 0.05) -> None:
+    time.sleep(seconds)
+
+
+def test_recognition_starts_during_the_pause() -> None:
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4, _pause])
+    hearing = Hearing(rig)
+    rig.run()
+    assert hearing.calls == [(6, True)], "once, and before the pause was over"
+    assert rig.heard == ["6 blocks"]
+
+
+def test_going_on_after_a_short_pause_drops_the_early_result() -> None:
+    first = [*[SPEECH] * 6, *[QUIET] * 5, _pause]
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *first, *[SPEECH] * 4, *[QUIET] * 5, _pause])
+    hearing = Hearing(rig)
+    rig.run()
+    assert hearing.calls == [(6, True), (10, True)]
+    assert rig.heard == ["10 blocks"], "one message, complete"
+
+
+def test_speech_during_a_slow_early_recognition_is_not_lost() -> None:
+    script = [QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4]
+    rig = Rig(script)
+    hearing = Hearing(rig)
+    hearing.hold.clear()
+    rig.mic.script += [lambda: hearing.entered.wait(5), *[SPEECH] * 4, *[QUIET] * 15]
+    threading.Timer(0.5, hearing.hold.set).start()
+    rig.run()
+    assert [blocks for blocks, _ in hearing.calls] == [6, 10]
+    assert rig.heard == ["10 blocks"]
+
+
+@pytest.mark.parametrize("key", ["cancel", "mute", "stop"])
+def test_keys_during_an_early_recognition_drop_it(key: str) -> None:
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4])
+    hearing = Hearing(rig)
+    hearing.hold.clear()
+    closed: list[bool] = []
+
+    def press() -> None:
+        assert hearing.entered.wait(5)
+        getattr(rig.session, key)()
+        if key != "cancel":
+            closed.append(not rig.mic.is_recording)
+        threading.Timer(0.1, hearing.hold.set).start()
+        if key == "mute":
+            threading.Timer(0.3, rig.session.stop).start()
+
+    rig.mic.script.append(press)
+    rig.run()
+    assert rig.heard == []
+    assert rig.problems == []
+    assert closed == ([] if key == "cancel" else [True])
+    assert hearing.running == 0
+
+
+def test_cancelling_an_early_recognition_closes_the_microphone_first() -> None:
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4])
+    hearing = Hearing(rig)
+    hearing.hold.clear()
+    seen: list[bool] = []
+
+    def look() -> None:
+        seen.append(rig.mic.is_recording)
+        hearing.hold.set()
+
+    def press() -> None:
+        assert hearing.entered.wait(5)
+        rig.session.cancel()
+        threading.Timer(0.3, look).start()
+
+    rig.mic.script.append(press)
+    rig.run()
+    assert seen == [False]
+
+
+def test_nothing_of_a_recording_outlives_its_recognition() -> None:
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4, _pause])
+    hearing = Hearing(rig)
+    alive: list[str] = []
+
+    def look() -> None:
+        for thing in gc.get_objects():
+            if isinstance(thing, AudioClip) and SPEECH[:2] in thing.pcm:
+                alive.append("recording")
+            if type(thing).__name__ == "_EarlyResult":
+                alive.append("early result")
+
+    rig.on_reply = look
+    gc.collect()
+    gc.disable()  # Otherwise it would sometimes tidy up in time by chance.
+    try:
+        rig.run()
+    finally:
+        gc.enable()
+    assert hearing.calls == [(6, True)]
+    assert rig.heard == ["6 blocks"]
+    assert alive == []
+
+
+def test_a_failed_early_recognition_is_explained_once() -> None:
+    rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *[SPEECH] * 6, *[QUIET] * 4, _pause])
+    hearing = Hearing(rig)
+    hearing.error = VoiceBackendError("Speech recognition failed.")
+    rig.run()
+    assert rig.heard == []
+    assert rig.problems == ["Speech recognition failed."]
+    assert rig.states[-2:] == [S.STANDBY, S.DISABLED]
+
+
+def test_the_voice_is_ready_before_the_answer() -> None:
+    rig = Rig([*COMMAND], free_mb=8_000)
+    loaded: list[bool] = []
+    rig.on_reply = lambda: loaded.append(rig.tts.is_loaded)
+    rig.run()
+    assert loaded == [True]
 
 
 def test_silence_after_the_phrase_is_explained() -> None:
