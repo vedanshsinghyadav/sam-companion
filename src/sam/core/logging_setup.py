@@ -19,25 +19,43 @@ _REDACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"),
     re.compile(r"Bearer\s+[A-Za-z0-9\-_.=]{16,}", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
-    # Key/value sensitive fields (passwords, secrets, tokens, private messages, memory)
-    re.compile(
-        r"(?i)\b(password|passwd|pwd|api[_-]?key|secret|token|authorization|cookie|"
-        r"private[_-]?message|conversation|transcript|voice[_-]?recording|memory[_-]?content)"
-        r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
-    ),
 )
 
-_KEY_VALUE_INDEX = len(_REDACTION_PATTERNS) - 1
+# Matches `key=value`, `key: value`, and quoted JSON / Python dict keys. `\s*+` never gives
+# back a space, so an already redacted value is always recognised and left alone.
+_KEY_END = r"""(\\?["']?\s*[:=]\s*+)(?!\[REDACTED\])"""
+# A complete quoted value. The lookahead rejects quotes that end mid-word ('it's mine').
+_QUOTED = r"""[bru]{0,2}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?=[\s,;:)\]}]|$)"""
+
+
+def _key_value_pattern(names: str, unquoted: str) -> re.Pattern[str]:
+    return re.compile(rf"({names}){_KEY_END}(?:{_QUOTED}|{unquoted})", re.IGNORECASE)
+
+
+# Unquoted values have no reliable end, so each kind errs towards hiding too much.
+_KEY_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Private text can span lines: hide everything that follows.
+    _key_value_pattern(
+        r"private[_-]?message|conversation|transcript|voice[_-]?recording|memory[_-]?content",
+        r"[\s\S]+",
+    ),
+    # Passphrases and headers such as "Basic <token>" contain spaces: hide the rest of the line.
+    _key_value_pattern(
+        r"password|passwd|passphrase|pwd|authorization|cookie",
+        r"[^\r\n]+",
+    ),
+    # Tokens are a single word, unless an opening quote is never closed.
+    _key_value_pattern(r"api[_-]?key|secret|token", r"[\"'][^\r\n]*|[^\s,;]+"),
+)
 
 
 def redact_text(text: str) -> str:
     """Mask secrets, tokens, credentials, and private data fields in log text."""
     result = text
-    for idx, pattern in enumerate(_REDACTION_PATTERNS):
-        if idx == _KEY_VALUE_INDEX:
-            result = pattern.sub(rf"\1\2{REDACTED}", result)
-        else:
-            result = pattern.sub(REDACTED, result)
+    for pattern in _REDACTION_PATTERNS:
+        result = pattern.sub(REDACTED, result)
+    for pattern in _KEY_VALUE_PATTERNS:
+        result = pattern.sub(rf"\1\2{REDACTED}", result)
     return result
 
 
