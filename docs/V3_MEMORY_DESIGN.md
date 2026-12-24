@@ -47,7 +47,7 @@
 - Snapshot acquires in-process `threading.RLock` + cross-process Windows `msvcrt.locking` (`data/memory/.write.lock`), runs `reconcile()`, verifies `pending_delete_count == 0` and matching `generation_id == G`.
 - Snapshots both DBs via SQLite `Connection.backup()` into `backups/memory/.staging-<backup_id>/`.
 - Verifies `PRAGMA integrity_check`, `generation_id == G`, `key_version`, and exact `(memory_id, payload_hmac)` set equality across **both staged DBs**.
-- Writes `backup_key.envelope` (`scrypt(N=2**15, r=8, p=1)` + `AES-256-GCM` wrapped snapshot DEK), canonical `manifest.json`, and `manifest.hmac` (`HMAC-SHA256` via `BIK`), then atomically renames `.staging-<backup_id>/` → `<backup_id>/`.
+- Writes `backup_key.envelope` (`scrypt(N=2**17, r=8, p=1)`; v0.3.0 used `N=2**15`, and each envelope stores its own parameters + `AES-256-GCM` wrapped snapshot DEK), canonical `manifest.json`, and `manifest.hmac` (`HMAC-SHA256` via `BIK`), then atomically renames `.staging-<backup_id>/` → `<backup_id>/`.
 - On any failure: never publish partial backup; clean staging; always release locks in `finally`. On restore: unwrap DEK → verify `manifest.hmac` with `hmac.compare_digest()` **before trusting manifest fields** → verify file SHA-256 hashes → stage & integrity-check → swap.
 
 ## 5. Consent, Incognito & Honest Deletion Guarantees
