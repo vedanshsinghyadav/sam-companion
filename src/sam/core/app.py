@@ -322,9 +322,16 @@ class SamApp:
         talk = self.config.get("conversation", {}) if self.conversation is not None else {}
 
         def changed(state: ActivationState) -> None:
-            if state is ActivationState.WAKE_DETECTED and self.conversation is not None:
-                self.conversation.prepare()  # The model loads while the user speaks.
+            # Loading takes seconds, so it starts with standby, and again at a wake phrase if
+            # the model was released meanwhile.
+            soon = state in (ActivationState.STANDBY, ActivationState.WAKE_DETECTED)
+            if soon and self.conversation is not None:
+                self.conversation.prepare()
             on_change(state)
+
+        def paused() -> None:
+            if self.conversation is not None:
+                self.conversation.warm_up(self._spoken_session(self.conversation))
 
         self._standby = create_standby(
             config,
@@ -337,6 +344,7 @@ class SamApp:
             follow_up_s=float(talk.get("follow_up_seconds", 0)),
             barge_in=str(talk.get("barge_in", "off")),
             is_unfinished=is_unfinished if talk else lambda _text: False,
+            on_pause=paused,
         )
         return self._standby
 

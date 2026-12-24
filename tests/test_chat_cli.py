@@ -22,6 +22,7 @@ from sam.conversation.errors import (
 )
 from sam.core.app import SamApp
 from sam.core.config import DEFAULT_CONFIG, ConfigManager, validate_config
+from sam.voice.activation import ActivationState
 from sam.voice.interfaces import Transcript
 
 
@@ -339,3 +340,28 @@ def test_ctrl_c_stops_the_answer_but_not_the_chat(
     monkeypatch.setattr(Reply, "__iter__", interrupted)
     assert _run(tmp_path, "chat") == 0
     assert len(model.seen) == 2
+
+
+def test_the_model_is_loaded_when_standby_begins_and_woken_at_a_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hooks: dict[str, Any] = {}
+    monkeypatch.setattr(app_module, "create_voice_manager", lambda *_: object())
+    monkeypatch.setattr(app_module, "create_standby", lambda *_args, **kw: hooks.update(kw))
+    app = SamApp(root=tmp_path)
+    app.start()
+    calls: list[Any] = []
+    engine = app.conversation
+    assert engine is not None
+    monkeypatch.setattr(engine, "prepare", lambda: calls.append("prepare"))
+    monkeypatch.setattr(engine, "warm_up", calls.append)
+    app.config["voice"]["wake"]["enabled"] = True
+    app.create_standby(
+        reply=lambda _heard: None, on_change=lambda _state: None, on_problem=lambda _text: None
+    )
+    hooks["on_change"](ActivationState.STANDBY)
+    hooks["on_change"](ActivationState.LISTENING)
+    assert calls == ["prepare"]
+    hooks["on_pause"]()
+    assert calls[1:] == [app._voice_session], "the same conversation as the answers"
+    app.shutdown()
