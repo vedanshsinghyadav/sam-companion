@@ -413,6 +413,34 @@ def test_the_phrase_in_her_own_words_is_ignored() -> None:
     assert room.barge.hear(WAKE)
 
 
+@pytest.mark.parametrize("split", [1, 3])
+def test_a_phrase_across_two_of_her_sentences_is_heard(split: int) -> None:
+    """The check of her next sentence must not make the detector forget the user's words."""
+
+    class Exact(FakeDetector):
+        def __init__(self) -> None:
+            super().__init__()
+            self.memory = b""
+
+        def process(self, pcm: bytes) -> str | None:
+            self.memory += pcm
+            found = WAKE in self.memory
+            if found:
+                self.memory = b""
+            return "sam" if found else None
+
+        def reset(self) -> None:
+            self.memory = b""
+
+    detector = Exact()
+    barge = BargeIn("wake_word", sample_rate=RATE, detector=detector, find_speech=lambda _c: [])
+    cut = len(WAKE) * split // 4 // 2 * 2
+    barge.playing(AudioClip(_tone(0.5, 0.1), RATE))
+    assert not barge.hear(QUIET + WAKE[:cut])
+    barge.playing(AudioClip(_tone(0.5, 0.1), RATE))
+    assert barge.hear(WAKE[cut:])
+
+
 def test_the_phrase_interrupts_when_she_does_not_say_it() -> None:
     room = Room("wake_word")
     room.play(1.0)
