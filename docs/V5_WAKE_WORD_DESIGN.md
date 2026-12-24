@@ -1,7 +1,7 @@
 # SAM V5 — Wake Word & Voice Activation
 
-> **Status:** Built and tested with simulated audio on 2026-12-24. Not released.
-> **Not verified yet:** a real microphone, a real room, and real voices (see [Open checks](#open-checks)).
+> **Status:** Built on 2026-12-24. Not released.
+> **Tested by:** automated tests with simulated audio, and one person with a real microphone (see [Real microphone checks](#real-microphone-checks)). All accuracy numbers below come from synthetic voices.
 
 Say "Hey Samriddhi" or "SAM", then speak. SAM shows what she heard and answers aloud. Everything runs on this computer. She has no AI brain yet, so for now the answer is an honest "I heard you, but I can't answer yet."
 
@@ -99,6 +99,8 @@ A stricter threshold was tried and rejected: for "SAM", going from 0.05 to 0.3 l
 | openWakeWord | Code Apache-2.0, ready-made models CC BY-NC-SA 4.0 | Yes | Training needed; English only | Not chosen |
 | Porcupine | Proprietary, needs an access key | No plan for personal use | Through their website | Excluded |
 | Whisper on every sound | MIT | Yes | Any word | Too heavy, and it would transcribe all speech |
+
+An older English-only sherpa-onnx model (`gigaspeech`) was downloaded but not compared, so nothing here shows that the chosen model is the more accurate of the two.
 
 The model file has no licence inside. The maintainers confirmed in [k2-fsa/sherpa-onnx issue 3802](https://github.com/k2-fsa/sherpa-onnx/issues/3802) (2026-10-26 and 2026-12-13) that Apache-2.0 covers the whole model folder. They have not said what data it was trained on, so check again before selling or bundling it.
 
@@ -227,11 +229,15 @@ The GPU is not used: one CPU core is already mostly idle.
 
 The first command takes about 25 minutes. `data/` is never committed.
 
-## Open checks
+## Real microphone checks
 
-These need you, because SAM never records unless you start it:
+The project owner ran these on the target laptop and reported the results on 2026-12-24:
 
-- [ ] `sam voice standby` with your microphone: is "Hey Samriddhi" heard, and "SAM"?
-- [ ] An hour of normal use: how often does she wake by mistake?
-- [ ] Mute with `M`: does the Windows microphone icon disappear?
-- [ ] Unplug and block the microphone while standby runs.
+| Check | Reported result |
+|---|---|
+| `sam voice standby` wakes up and answers | Worked |
+| Mute with `M` | Fine |
+| Microphone unplugged or blocked while standby runs | Fine |
+| An hour of normal use | Fine |
+
+These are one person's impressions in one place. No recordings or counts were kept, so they do not give an accuracy or a false wake-ups rate, and the results for each phrase were not noted separately.
