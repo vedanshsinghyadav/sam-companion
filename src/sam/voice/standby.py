@@ -55,6 +55,7 @@ class StandbySettings:
     follow_up_s: float = 0.0  # Listen this long for a follow-up; 0 returns to standby.
     unfinished_wait_s: float = 3.0  # Wait this long after a sentence that stops midway.
     barge_in: str = "off"  # `off`, `wake_word`, or `speech`; see `barge_in.py`.
+    speak: bool = True  # False: the answer is only shown, by whoever made it.
 
 
 class StandbySession:
@@ -89,6 +90,7 @@ class StandbySession:
         self._warned_silent = False
         self._recent = bytearray()
         self._failures = 0
+        self._answering: SpokenAnswer | None = None  # The answer that is being produced now.
 
     # Controls, safe from any thread
 
@@ -106,7 +108,7 @@ class StandbySession:
             self.manager.cancel_recording()
             self.controller.try_to(ActivationState.MUTED, announce=False)
         self.controller.announce()  # Outside the gate: a slow listener must not hold it.
-        self.manager.stop_speaking()
+        self._stop_answer()
         self._notify()
 
     def unmute(self) -> None:
@@ -118,14 +120,20 @@ class StandbySession:
         """Drop the current command or reply and return to standby."""
         if self.controller.state is not ActivationState.STANDBY:
             self._cancelled.set()
+            self._stop_answer()
 
     def stop(self) -> None:
         """End the session for good. The microphone is closed when this returns."""
         with self._gate:
             self._stopped = True
             self.manager.cancel_recording()
-        self.manager.stop_speaking()
+        self._stop_answer()
         self._notify()
+
+    def _stop_answer(self) -> None:
+        self.manager.stop_speaking()
+        if (answer := self._answering) is not None:
+            answer.cancel()  # Also ends the wait for a slow model.
 
     def _notify(self) -> None:
         with self._wake_up:
@@ -183,11 +191,13 @@ class StandbySession:
         with self._gate:
             if self._blocked():
                 return False
+            # Before opening, so that a failure is not taken for a cancel and retried at once.
+            self._cancelled.clear()
             self.manager.start_recording(rolling=True)
             if not self.controller.try_to(ActivationState.STANDBY, announce=False):
                 self.manager.cancel_recording()
                 return False
-            # Only now: a late cancel of the last command must not drop the next one.
+            # And after: a late cancel of the last command must not drop the next one.
             self._cancelled.clear()
         self.controller.announce()
         self._forget()
@@ -315,6 +325,9 @@ class StandbySession:
         if not answer:
             return None
         spoken = _FixedAnswer(answer) if isinstance(answer, str) else answer
+        self._answering = spoken
+        if self._interrupted():  # In case that came before the line above.
+            spoken.cancel()
         started: list[str] = []
         complete = False
         barge_in: BargeIn | None = None
@@ -338,7 +351,9 @@ class StandbySession:
             if barge_in is not None:
                 barge_in.playing(clip)
 
-        try:
+        def on_start() -> bool:
+            """The first words are ready: only now is the microphone opened again."""
+            nonlocal barge_in
             if self.settings.barge_in != "off":
                 try:
                     if self._open(ActivationState.INTERRUPTIBLE):
@@ -350,17 +365,24 @@ class StandbySession:
                         )
                 except AudioDeviceError as exc:
                     self._on_problem(str(exc))
-            if barge_in is None and not self.controller.try_to(ActivationState.SPEAKING):
+            return barge_in is not None or self.controller.try_to(ActivationState.SPEAKING)
+
+        try:
+            if not self.settings.speak:
+                started.extend(spoken.sentences())
+                complete = not self._interrupted()
                 return None
             complete = self.manager.speak_pieces(
                 spoken.sentences(),
                 should_stop=should_stop,
+                on_start=on_start,
                 on_clip=on_clip,
                 on_stop=spoken.cancel,
             )
         except AudioDeviceError as exc:  # The speaker, so the microphone is fine.
             self._on_problem(str(exc))
         finally:
+            self._answering = None
             spoken.close(started, complete=complete)
         return barge_in if interrupted else None
 
@@ -405,6 +427,7 @@ class StandbySession:
                     return AudioClip(bytes(audio[:limit]), self.settings.sample_rate)
             return None
         finally:
+            audio.clear()  # The voice is not kept while SAM thinks and speaks.
             loader.wait()
 
     def _cut(self, clip: AudioClip, start_s: float) -> AudioClip:
