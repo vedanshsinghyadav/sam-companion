@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 
 import pytest
 
@@ -49,6 +51,41 @@ def test_recording_returns_exactly_what_was_captured(sd: FakeSoundDevice) -> Non
     assert captured.pcm == b"\x01\x00" * 100 + b"\x02\x00" * 50
     assert not mic.is_recording
     assert sd.open_streams == []
+
+
+def test_standby_keeps_only_the_newest_audio(sd: FakeSoundDevice) -> None:
+    mic = Microphone(max_seconds=1)
+    mic.start(rolling=True)
+    assert sd.streams[0].kwargs["blocksize"] == 1_600
+    for number in range(50):
+        sd.streams[0].deliver(bytes([number, 0]) * 1_600)
+    assert len(mic._buffer) == int(audio.ROLLING_S * 32_000)
+    newest = mic.read(1)
+    assert newest[-2:] == bytes([49, 0])
+    assert newest[:2] == bytes([30, 0])
+    assert mic.read(0.01) == b""
+    mic.cancel()
+    assert mic._buffer == b""
+
+
+def test_waiting_for_audio_ends_when_the_microphone_closes(sd: FakeSoundDevice) -> None:
+    mic = Microphone()
+    mic.start(rolling=True)
+    threading.Timer(0.05, mic.cancel).start()
+    started = time.monotonic()
+    assert mic.read(10) == b""
+    assert time.monotonic() - started < 5
+    assert mic.read(10) == b"", "a closed microphone answers at once"
+
+
+def test_a_normal_recording_after_standby_is_not_shortened(sd: FakeSoundDevice) -> None:
+    mic = Microphone()
+    mic.start(rolling=True)
+    mic.cancel()
+    mic.start()
+    assert sd.streams[1].kwargs["blocksize"] == 0
+    sd.streams[1].deliver(b"\x01\x00" * 16_000 * 5)
+    assert mic.stop().duration_s == 5
 
 
 def test_nothing_is_kept_between_recordings(sd: FakeSoundDevice) -> None:
