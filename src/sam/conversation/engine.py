@@ -27,7 +27,7 @@ from sam.conversation.intents import Intent, Understood, understand
 from sam.conversation.interfaces import Cancellation, ChatModel, GenerationLimits, Message
 from sam.conversation.phrases import say
 from sam.conversation.prompt import build_system_prompt, reply_language
-from sam.conversation.recall import MAX_NOTE_CHARS, MemoryLink
+from sam.conversation.recall import MAX_NOTE_CHARS, MemoryLink, is_secret
 from sam.conversation.reply import Reply
 from sam.conversation.session import Session, estimate_tokens
 from sam.conversation.text import without_thinking
@@ -91,6 +91,13 @@ class ConversationEngine:
         """Say for each model why it cannot answer now, or None. Loads nothing."""
         return {model.name: model.problem() for model in self.models}
 
+    def prepare(self) -> None:
+        """Begin loading the first usable model, because a message is likely soon."""
+        for model in self.models:
+            if model.problem() is None:
+                model.prepare()
+                return
+
     # Answering
 
     def ask(self, session: Session, text: str, *, spoken: bool = False) -> Reply:
@@ -136,6 +143,8 @@ class ConversationEngine:
             state = self.memory.available()
             if state != "ready":
                 return say(state, language)
+            if is_secret(understood.detail):
+                return say("secret", language)
             if len(understood.detail) > MAX_NOTE_CHARS:
                 return say("too_long", language)
             session.to_remember = understood.detail
@@ -219,7 +228,7 @@ class ConversationEngine:
             on_close=finish,
             first_wait_s=self.settings.first_wait_s,
             next_wait_s=self.settings.next_wait_s,
-            language=language.code,
+            language=language,
         )
         box.append(reply)
         ready.set()
