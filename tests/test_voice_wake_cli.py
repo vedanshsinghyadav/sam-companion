@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -18,7 +19,7 @@ from sam.core.app import SamApp
 from sam.core.config import DEFAULT_CONFIG, validate_config
 from sam.core.errors import ConfigError
 from sam.voice.activation import ActivationController
-from sam.voice.errors import AudioDeviceError, VoiceError, VoiceInputError
+from sam.voice.errors import AudioDeviceError, VoiceBusyError, VoiceError, VoiceInputError
 from sam.voice.manager import VoiceManager
 from sam.voice.phrases import LEXICON, MODEL_ID
 from sam.voice.standby import StandbySession, StandbySettings
@@ -65,6 +66,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             StandbySettings(return_to_standby=False),
             reply=hooks["reply"],
             on_problem=hooks["on_problem"],
+            guard=hooks["guard"],
         )
         parts["sessions"].append(session)
         return session
@@ -283,6 +285,63 @@ def test_the_time_limit_closes_the_microphone(rig: dict[str, Any], tmp_path: Pat
     rig["mic"].script = []
     assert _run(tmp_path, "standby", "--seconds", "1") == 0
     assert not rig["mic"].is_recording
+
+
+def test_a_second_standby_is_refused_until_the_first_ends(
+    rig: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two sessions would answer together and could wake each other."""
+    _on(tmp_path)
+    with SamApp(tmp_path)._only_standby():
+        capsys.readouterr()
+        assert _run(tmp_path, "standby", "--seconds", "20") == 1
+        assert "already running in another window" in capsys.readouterr().out
+        assert rig["mic"].opened == 0
+    assert _run(tmp_path, "standby", "--seconds", "20") == 0
+
+
+def test_a_failed_standby_does_not_block_the_next_one(
+    rig: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _on(tmp_path)
+
+    def broken(_detector: Any) -> None:
+        raise VoiceError("broken")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig["manager"], "load_wake_detector", broken)
+        assert _run(tmp_path, "standby", "--seconds", "20") == 1
+    assert _run(tmp_path, "standby", "--seconds", "20") == 0
+
+
+def test_a_killed_standby_process_frees_the_lock(tmp_path: Path) -> None:
+    code = (
+        "import sys, time; from pathlib import Path; from sam.memory.manager import "
+        "AdvisoryFileLock; AdvisoryFileLock(Path(sys.argv[1])).acquire(); "
+        "print('held', flush=True); time.sleep(60)"
+    )
+    lock = tmp_path / "data" / "standby.lock"
+    app = SamApp(tmp_path)
+    other = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert other.stdout is not None
+        assert other.stdout.readline().strip() == "held"
+        with pytest.raises(VoiceBusyError), app._only_standby():
+            pass
+    finally:
+        other.kill()
+        other.communicate()
+    with app._only_standby():
+        pass
+
+
+def test_an_unusable_lock_file_is_explained(tmp_path: Path) -> None:
+    (tmp_path / "data" / "standby.lock").mkdir(parents=True)
+    app = SamApp(tmp_path)
+    with pytest.raises(VoiceError, match="lock file"), app._only_standby():
+        pass
 
 
 def test_keys_mute_unmute_and_quit(
