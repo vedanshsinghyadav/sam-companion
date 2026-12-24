@@ -17,6 +17,9 @@ class Intent(Enum):
     RESET = "reset"
     REMEMBER = "remember"
     RECALL = "recall"  # "What do you remember about me?"
+    FORGET = "forget"  # "Forget that I like tea."
+    IDENTITY = "identity"  # "Are you human?"
+    MODEL = "model"  # "Which AI model are you?", "Who made you?"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +89,51 @@ _RECALL = _exact(
     rf"(?:{_YOU}(?: {_ABOUT_ME})?|{_ABOUT_ME}(?: {_YOU})?) kya(?: kya)? (?:yaad|pata) hai",
     rf"(?:{_YOU_DEVANAGARI}(?: {_ABOUT_ME_DEVANAGARI})?|"
     rf"{_ABOUT_ME_DEVANAGARI}(?: {_YOU_DEVANAGARI})?) क्या(?: क्या)? (?:याद|पता) है",
+)
+_FORGET = (
+    re.compile(r"(?:please )?forget (?:that |about )(?P<what>.+)", re.I | re.S),
+    re.compile(r"(?:please )?forget (?P<what>(?:my|i|everything|all)\b.*)", re.I | re.S),
+    re.compile(r"(?P<what>.+?)[,.]? (?:yeh |ye |isko |ise )?(?:bhool ja(?:o|na)|yaad mat rakh\w*)",
+               re.I | re.S),
+    re.compile(r"(?P<what>.+?)[,।]? (?:यह |ये |इसको |इसे )?(?:भूल जा(?:ओ|ना)|याद मत रख\S*)", re.S),
+)
+# "Forget about it", "sab bhool jao yaar", and "main … bhool jana chahta hoon" are only talk.
+_NOT_A_NOTE_RE = re.compile(
+    r"(?:.*\s)?(?:it|this|that|him|her|them|you|me|how|what|when|yeh|ye|isko|ise|usko|usse|use|"
+    r"us|tum|"
+    r"mujhe|यह|ये|इसे|इसको|उसे|उसको|तुम|मुझे)$|(?:him|her|them)\b",
+    re.I,
+)
+EVERYTHING_RE = re.compile(
+    r"(?:everything|all|sab ?kuch|sab|सब ?कुछ|सब)(?: (?:about me|you know.*|my notes|mere ba+re "
+    r"(?:mein|me)|मेरे बारे में))?",
+    re.I,
+)
+_IDENTITY = _exact(
+    r"(?:who|what) are you(?: really| exactly)?",
+    r"what(?:'?s| is) your name",
+    r"are you (?:really |actually )?(?:an? )?(?:human|real|real person|person|ai|robot|bot|"
+    r"machine)(?: or (?:an? )?(?:human|real|person|ai|robot|bot|machine))?",
+    r"(?:kya )?(?:tum|aap) (?:sach mein |ek |asli |real )*(?:insaan|human|ai|robot|real|asli|"
+    r"machine|ladki)(?: ya (?:ek )?(?:insaan|human|ai|robot|machine))? (?:ho|hain)",
+    r"(?:tum|aap) (?:kaun|kya) (?:ho|hain)",
+    r"(?:tumhara|aapka) naam(?: kya)?(?: hai)?",
+    r"(?:क्या )?(?:तुम|आप) (?:सच में |एक |असली )*(?:इंसान|इन्सान|एआई|रोबोट|असली|मशीन|लड़की)"
+    r"(?: या (?:एक )?(?:इंसान|इन्सान|एआई|रोबोट|मशीन))? (?:हो|हैं)",
+    r"(?:तुम|आप) (?:कौन|क्या) (?:हो|हैं)",
+    r"(?:तुम्हारा|आपका) नाम(?: क्या)?(?: है)?",
+)
+_MODEL_NAMES = r"(?:gemma|gemini|chat ?gpt|gpt|claude|llama|qwen|siri|alexa|google)"
+_MODEL = _exact(
+    r"(?:which|what) (?:ai |language |llm )?(?:model|llm|ai) (?:are you|do you (?:use|run on)|"
+    r"is (?:this|running you))(?: using| running on)?",
+    rf"are you (?:really |actually )?{_MODEL_NAMES}",
+    r"who (?:made|created|built|developed|trained) you",
+    rf"(?:kya )?(?:tum|aap) {_MODEL_NAMES} (?:ho|hain)",
+    r"(?:tum|aap) (?:kaun ?s[aei]|konsa) (?:ai )?model (?:ho|hain|use karti (?:ho|hain))",
+    r"(?:tumhe|aapko|tumko) (?:kisne|kis ne) banaya(?: hai)?",
+    r"(?:तुम्हें|तुमको|आपको) किसने बनाया(?: है)?",
+    r"(?:तुम|आप) (?:कौन ?सा|कौन ?सी) (?:एआई )?(?:मॉडल|मोडल) (?:हो|हैं)",
 )
 # Answers to "Should I remember this?". Words that may stand next to a yes or no are listed
 # too; any other word makes the answer unclear, and unclear is never a yes.
@@ -161,6 +209,10 @@ def understand(text: str) -> Understood:
         return Understood(Intent.RESET)
     if _RECALL.fullmatch(bare):
         return Understood(Intent.RECALL)
+    if _IDENTITY.fullmatch(bare):
+        return Understood(Intent.IDENTITY)
+    if _MODEL.fullmatch(bare):
+        return Understood(Intent.MODEL)
     if polite := _REMEMBER_POLITELY.fullmatch(bare):
         return Understood(Intent.REMEMBER, polite["what"].strip(" ,:"))
     if not core.rstrip().endswith("?"):
@@ -170,6 +222,10 @@ def understand(text: str) -> Understood:
             found = pattern.fullmatch(bare)
             if found and not _NOT_A_FACT_RE.match(found["what"]):
                 return Understood(Intent.REMEMBER, found["what"].strip(" ,:"))
+        for pattern in _FORGET:
+            found = pattern.fullmatch(bare)
+            if found and not _NOT_A_NOTE_RE.match(found["what"].strip()):
+                return Understood(Intent.FORGET, found["what"].strip(" ,:"))
     if _LEANING.fullmatch(bare):
         return Understood(Intent.FOLLOW_UP, needs_context=True)
     if _POINTER_RE.search(bare) and len(bare.split()) <= 12:
