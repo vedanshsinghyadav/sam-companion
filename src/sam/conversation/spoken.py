@@ -24,6 +24,8 @@ class SpokenReply:
         self._on_sentence = on_sentence
         self._on_problem = on_problem
         self._failed = False
+        self.pace = reply.delivery.pace
+        self.pause_s = reply.delivery.pause_s
 
     def sentences(self) -> Iterator[str]:
         said_something = False
