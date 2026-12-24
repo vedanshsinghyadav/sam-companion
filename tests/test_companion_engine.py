@@ -396,7 +396,8 @@ def test_a_sad_message_is_answered_a_little_slower() -> None:
 def test_pace_and_pause_reach_the_voice() -> None:
     engine, speaker = PacedEngine("fake"), FakeSpeaker()
     manager = VoiceManager(
-        stt=engine, tts=engine, microphone=ScriptedMicrophone([]), speaker=speaker
+        stt=engine, tts=engine, microphone=ScriptedMicrophone([]), speaker=speaker,
+        available_ram_mb=lambda: 4_000.0,
     )
     assert manager.speak_pieces(["One.", "Two."], pace=0.92, pause_s=0.2)
     slow = sum(clip.duration_s for clip in speaker.played)
