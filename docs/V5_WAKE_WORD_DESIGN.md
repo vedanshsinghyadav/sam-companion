@@ -1,7 +1,8 @@
 # SAM V5 — Wake Word & Voice Activation
 
 > **Status:** Built on 2026-12-24. Not released.
-> **Tested by:** automated tests with simulated audio, and one person with a real microphone (see [Real microphone checks](#real-microphone-checks)). All accuracy numbers below come from synthetic voices.
+> **Tested by:** automated tests with simulated audio. All accuracy numbers below come from synthetic voices.
+> **Not verified yet:** a real microphone, a real room, and real voices (see [Open checks](#open-checks)).
 
 Say "Hey Samriddhi" or "SAM", then speak. SAM shows what she heard and answers aloud. Everything runs on this computer. She has no AI brain yet, so for now the answer is an honest "I heard you, but I can't answer yet."
 
@@ -229,15 +230,11 @@ The GPU is not used: one CPU core is already mostly idle.
 
 The first command takes about 25 minutes. `data/` is never committed.
 
-## Real microphone checks
+## Open checks
 
-The project owner ran these on the target laptop and reported the results on 2026-12-24:
+Not confirmed yet. On 2026-12-24 the project owner reported these as fine, but SAM's log on that computer shows no standby session, so they need to be repeated:
 
-| Check | Reported result |
-|---|---|
-| `sam voice standby` wakes up and answers | Worked |
-| Mute with `M` | Fine |
-| Microphone unplugged or blocked while standby runs | Fine |
-| An hour of normal use | Fine |
-
-These are one person's impressions in one place. No recordings or counts were kept, so they do not give an accuracy or a false wake-ups rate, and the results for each phrase were not noted separately.
+- [ ] `sam voice standby` with a real microphone: is "Hey Samriddhi" heard, and "SAM"?
+- [ ] An hour of normal use: how often does she wake by mistake?
+- [ ] Mute with `M`: does the Windows microphone icon disappear?
+- [ ] Unplug and block the microphone while standby runs.
