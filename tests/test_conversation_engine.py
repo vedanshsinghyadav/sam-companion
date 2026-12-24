@@ -1,0 +1,367 @@
+"""V6.1, V6.3, V6.4, and V6.8: the engine, its context, follow-ups, limits, and failures."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any
+
+import pytest
+
+from conversation_fakes import SECRET, FakeModel
+from sam.conversation import ConversationEngine, EngineSettings
+from sam.conversation.errors import (
+    ConversationError,
+    ConversationInputError,
+    ModelError,
+    ModelTimeoutError,
+    ModelUnavailableError,
+)
+from sam.conversation.interfaces import Cancellation, ChatModel, Message
+from sam.conversation.session import MAX_STORED, Session, estimate_tokens
+from sam.personality.loader import PersonalityLoader
+
+CONSTITUTION = PersonalityLoader().load()
+
+
+def _engine(*models: FakeModel, **settings: Any) -> ConversationEngine:
+    return ConversationEngine(models, CONSTITUTION, settings=EngineSettings(**settings))
+
+
+def _say(engine: ConversationEngine, session: Session, text: str, **options: Any) -> str:
+    with engine.ask(session, text, **options) as reply:
+        return "".join(reply)
+
+
+# Messages and answers
+
+
+def test_an_answer_uses_what_was_said_before() -> None:
+    model = FakeModel("Binary search halves a sorted list.", "Take 1, 3, 5.")
+    engine = _engine(model)
+    session = engine.new_session()
+    assert _say(engine, session, "Explain binary search.") == "Binary search halves a sorted list."
+    assert _say(engine, session, "Give an example.") == "Take 1, 3, 5."
+    assert model.turns == [
+        ("user", "Explain binary search."),
+        ("assistant", "Binary search halves a sorted list."),
+        ("user", "Give an example."),
+    ]
+    assert "The conversation is about: Explain binary search." in model.system
+
+
+def test_the_fake_model_follows_the_interface() -> None:
+    assert isinstance(FakeModel(), ChatModel)
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t", "?!…", "\x00\x01", None, 5])
+def test_messages_without_words_are_refused(text: Any) -> None:
+    engine = _engine(FakeModel())
+    session = engine.new_session()
+    with pytest.raises(ConversationInputError):
+        engine.ask(session, text)
+    assert session.messages == []
+
+
+def test_length_limit() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    with pytest.raises(ConversationInputError, match="too long"):
+        engine.ask(session, "a" * 8_001)
+    _say(engine, session, "b" * 8_000)
+    assert model.turns == [("user", "b" * 8_000)]
+
+
+def test_a_message_that_does_not_fit_the_model_is_refused() -> None:
+    model = FakeModel()
+    engine = _engine(model, context_tokens=4096)
+    session = engine.new_session()
+    with pytest.raises(ConversationInputError, match="too long for"), engine.ask(
+        session, "क" * 7_000
+    ) as reply:
+        list(reply)
+    assert model.seen == []
+    assert session.messages == []
+
+
+def test_control_characters_do_not_reach_the_model() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    _say(engine, engine.new_session(), "tell\x1b[31m me\x00 a joke")
+    assert model.turns == [("user", "tell[31m me a joke")]
+
+
+def test_hidden_reasoning_is_never_shown_or_kept() -> None:
+    engine = _engine(FakeModel(["<thi", "nk>secret plan</th", "ink>Hel", "lo"]))
+    session = engine.new_session()
+    assert _say(engine, session, "Tell me a story") == "Hello"
+    assert session.messages[-1].text == "Hello"
+
+
+# Context
+
+
+def test_sessions_never_share_anything() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    first, second = engine.new_session(), engine.new_session()
+    _say(engine, first, f"My secret is {SECRET}")
+    _say(engine, second, "What is the weather like?")
+    assert SECRET not in str(model.turns) + model.system
+    assert second.topic == "What is the weather like?"
+
+
+def test_an_idle_conversation_expires() -> None:
+    now = [0.0]
+    model = FakeModel()
+    engine = ConversationEngine(
+        [model], CONSTITUTION, settings=EngineSettings(idle_s=60), clock=lambda: now[0]
+    )
+    session = engine.new_session()
+    _say(engine, session, "Explain binary search.")
+    now[0] = 60.0
+    _say(engine, session, "Explain sorting too.")
+    assert len(model.turns) == 3
+    now[0] = 121.0
+    assert "About what?" in _say(engine, session, "Give an example.")
+
+
+def test_a_long_conversation_stays_inside_the_limit_and_keeps_the_newest() -> None:
+    model = FakeModel("word " * 100)
+    engine = _engine(model, context_tokens=2048, max_reply_tokens=200)
+    session = engine.new_session()
+    for number in range(60):
+        _say(engine, session, f"Question number {number} " + "about things " * 20)
+    sent = sum(estimate_tokens(m.text) for m in model.seen[-1])
+    assert sent <= 2048 - 200
+    assert model.turns[0][0] == "user"
+    assert model.turns[-1][1].startswith("Question number 59")
+    assert len(session.messages) <= MAX_STORED
+
+
+def test_the_window_joins_turns_and_marks_interrupted_answers() -> None:
+    session = Session()
+    for message in (
+        Message("assistant", "lost start"),
+        Message("user", "one"),
+        Message("user", "two"),
+        Message("assistant", "partly", interrupted=True),
+        Message("user", "three"),
+    ):
+        session.add(message)
+    assert [(m.role, m.text) for m in session.window(1000)] == [
+        ("user", "one\ntwo"),
+        ("assistant", "partly …"),
+        ("user", "three"),
+    ]
+    assert [m.text for m in session.window(0)] == ["three"]
+
+
+@pytest.mark.parametrize(
+    "text", ["new conversation", "Let's start over.", "नई बातचीत", "nayi baat karo"]
+)
+def test_reset_forgets_the_conversation(text: str) -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    _say(engine, session, f"Remembering {SECRET} is easy")
+    _say(engine, session, text)
+    assert SECRET not in str([m.text for m in session.messages]) + session.topic
+    assert len(model.seen) == 1
+    _say(engine, session, "Give an example.")
+    assert len(model.seen) == 1  # There is nothing to give an example of any more.
+
+
+# Follow-ups
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        ("Give an example.", "About what?"),
+        ("ek example do", "Kis baare mein?"),
+        ("इसका उदाहरण दो", "किस बारे में?"),
+        ("why?", "About what?"),
+    ],
+)
+def test_a_follow_up_to_nothing_asks_back_without_a_model(text: str, answer: str) -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    assert _say(engine, session, text).startswith(answer)
+    assert model.seen == []
+
+
+def test_the_topic_survives_follow_ups_and_changes_with_a_new_one() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    for text in ("Compare Python and Java.", "Which is faster?", "why?", "Iska ek example do"):
+        _say(engine, session, text)
+    assert "about: Compare Python and Java." in model.system
+    _say(engine, session, "Tell me a joke about cats")
+    assert "The conversation is about" not in model.system
+    _say(engine, session, "another example")
+    assert "about: Tell me a joke about cats" in model.system
+
+
+# Stopping and limits
+
+
+def test_a_new_message_stops_the_previous_answer() -> None:
+    model = FakeModel(["First ", "never sent"], "Second")
+    model.hold = threading.Event()
+    engine = _engine(model)
+    session = engine.new_session()
+    old = engine.ask(session, "Tell me a long story")
+    pieces = iter(old)
+    assert next(pieces) == "First "
+    assert model.waiting.wait(5)
+    model.hold = None
+    assert _say(engine, session, "Tell me a joke instead") == "Second"
+    assert old.cancelled
+    assert list(pieces) == []
+    assert [(m.text, m.interrupted) for m in session.messages] == [
+        ("Tell me a long story", False),
+        ("First ".strip(), True),
+        ("Tell me a joke instead", False),
+        ("Second", False),
+    ]
+
+
+def test_only_what_was_heard_is_kept() -> None:
+    engine = _engine(FakeModel("One. Two. Three."))
+    session = engine.new_session()
+    reply = engine.ask(session, "Count for me please")
+    assert list(reply.sentences()) == ["One.", "Two.", "Three."]
+    reply.close(heard="One.")
+    reply.close(heard="ignored")
+    assert session.messages[-1] == Message("assistant", "One.", interrupted=True)
+
+
+def test_an_answer_that_nobody_heard_leaves_no_trace() -> None:
+    model = FakeModel("Hello there")
+    engine = _engine(model)
+    session = engine.new_session()
+    engine.ask(session, "Tell me a story").close(heard="")
+    assert [m.role for m in session.messages] == ["user"]
+    _say(engine, session, "Or a joke")
+    assert model.turns == [("user", "Tell me a story\nOr a joke")]
+
+
+def test_stop_answer_works_from_another_thread() -> None:
+    model = FakeModel(["a", "b"])
+    model.hold = threading.Event()
+    engine = _engine(model)
+    session = engine.new_session()
+    stopper = threading.Thread(target=lambda: (model.waiting.wait(5), engine.stop_answer()))
+    stopper.start()
+    started = time.monotonic()
+    assert _say(engine, session, "Tell me a story") == "a"
+    stopper.join()
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("pieces", [[], ["Hello"]])
+def test_a_silent_model_times_out(pieces: list[str]) -> None:
+    model = FakeModel([*pieces, "x"])
+    model.hold = threading.Event()
+    if not pieces:
+        model.answers = [["", "x"]]
+    engine = _engine(model, first_wait_s=0.2, next_wait_s=0.2)
+    session = engine.new_session()
+    reply = engine.ask(session, "Tell me a story")
+    with pytest.raises(ModelTimeoutError), reply:
+        list(reply)
+    assert [m.text for m in session.messages] == (["Tell me a story", "Hello"] if pieces else [])
+    assert model.ended == 1  # The model was told to stop working.
+
+
+# Failures and fallback
+
+
+def test_the_next_model_answers_if_the_first_is_not_available() -> None:
+    broken = FakeModel(ModelUnavailableError("Not running."), name="a")
+    good = FakeModel("Hi!", name="b")
+    engine = _engine(broken, good)
+    with engine.ask(engine.new_session(), "Tell me a joke") as reply:
+        assert "".join(reply) == "Hi!"
+    assert reply.model == "b"
+
+
+def test_no_model_takes_over_in_the_middle_of_an_answer() -> None:
+    broken = FakeModel(["Hel", ModelUnavailableError("gone")], name="a")
+    good = FakeModel(name="b")
+    engine = _engine(broken, good)
+    with pytest.raises(ModelUnavailableError), engine.ask(
+        engine.new_session(), "Tell me a joke"
+    ) as reply:
+        list(reply)
+    assert good.seen == []
+
+
+@pytest.mark.parametrize(
+    ("models", "message"),
+    [
+        ([], "No language model is set up"),
+        ([FakeModel(ModelUnavailableError("Not running."))] * 2, r"^Not running\.$"),
+        ([FakeModel(ModelError("broke"))], "broke"),
+        ([FakeModel("")], "empty answer"),
+        ([FakeModel(ValueError(SECRET))], r"failed \(ValueError\)"),
+    ],
+)
+def test_failures_are_explained_and_the_question_can_be_asked_again(
+    models: list[FakeModel], message: str
+) -> None:
+    engine = _engine(*models)
+    session = engine.new_session()
+    with pytest.raises(ModelError, match=message), engine.ask(session, "Tell me a joke") as reply:
+        list(reply)
+    assert session.messages == []
+    engine.models = [FakeModel("Ha!")]
+    assert _say(engine, session, "Tell me a joke") == "Ha!"
+
+
+def test_nothing_private_is_logged_or_shown_by_repr(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    engine = _engine(FakeModel(ValueError(SECRET)), FakeModel(SECRET))
+    session = engine.new_session()
+    with pytest.raises(ModelError), engine.ask(session, SECRET) as reply:
+        list(reply)
+    engine.models.pop(0)
+    _say(engine, session, SECRET)
+    assert SECRET not in caplog.text + repr(session.messages) + repr(reply)
+
+
+def test_close_stops_everything_and_frees_the_models() -> None:
+    model = FakeModel(["a", "b"])
+    model.hold = threading.Event()
+    engine = _engine(model)
+    reply = engine.ask(engine.new_session(), "Tell me a story")
+    assert model.waiting.wait(5)
+    engine.close()
+    assert reply.cancelled
+    assert model.unloads == 1
+    assert not [t for t in threading.enumerate() if t.name == "sam-reply"]
+    with pytest.raises(ConversationError, match="shut down"):
+        engine.ask(engine.new_session(), "Tell me a joke")
+
+
+def test_cancellation_runs_a_late_action_once() -> None:
+    calls: list[int] = []
+    cancelled = Cancellation()
+    assert not cancelled
+    cancelled.on_cancel(lambda: calls.append(1))
+    cancelled.cancel()
+    cancelled.cancel()
+    cancelled.on_cancel(lambda: calls.append(2))
+    assert calls == [1, 2]
+    assert cancelled
+
+
+def test_problems_lists_every_model() -> None:
+    first, second = FakeModel(name="a"), FakeModel(name="b")
+    first.trouble = "Not running."
+    assert _engine(first, second).problems() == {"a": "Not running.", "b": None}
