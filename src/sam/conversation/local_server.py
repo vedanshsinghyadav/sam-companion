@@ -132,6 +132,9 @@ class LocalServerModel:
             cancelled.on_cancel(None)
             connection.close()
 
+    def prepare(self) -> None:
+        """The server loads its model by itself."""
+
     def unload(self) -> None:
         """The server belongs to the user, so SAM does not stop it."""
 
