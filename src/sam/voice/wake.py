@@ -50,11 +50,27 @@ _ONSET_GAP_S = 0.3
 _MAX_LISTENERS = 4
 _FRAME = WAKE_RATE // 10
 
+# Many laptop microphones deliver a voice far quieter than the speech the model learned from.
+# Only the model's copy of the sound is amplified, so that its loudest recent frame gets near
+# the target level. Loud voices stay unchanged, because clipping them hides the phrase, and
+# so does a noisy room, because amplified noise hides it too.
+_TARGET_LEVEL = 0.1
+_MAX_BACKGROUND = 0.003
+_MAX_GAIN = 10.0
+
 
 def _level(samples: Any) -> float:
     import numpy as np
 
     return float(np.sqrt(np.mean(samples * samples))) if len(samples) else 0.0
+
+
+def _amplify(samples: Any, first: float, last: float) -> Any:
+    """Amplify with a gain that moves smoothly from `first` to `last`, without overflow."""
+    import numpy as np
+
+    gain = np.linspace(first, last, len(samples), dtype=np.float32)
+    return np.clip(samples * gain, -1.0, 1.0)
 
 
 def _before(history: Any, start: int) -> float:
@@ -159,6 +175,7 @@ class SherpaWakeDetector:
         self._history: Any = None
         self._listeners: list[_Listener] = []
         self._since_onset = 0
+        self._gain = _MAX_GAIN
 
     def process(self, pcm: bytes) -> str | None:
         if self._spotter is None:
@@ -183,13 +200,16 @@ class SherpaWakeDetector:
         earlier = frame[:0] if self._history is None else self._history
         self._history = np.concatenate([earlier, frame])[-int(_HISTORY_S * WAKE_RATE) :]
         self._since_onset += len(frame)
+        previous, self._gain = self._gain, self._choose_gain()
         if self._is_onset(frame):
             self._since_onset = 0
             fresh = _Listener(self._spotter.create_stream())
-            fresh.stream.accept_waveform(WAKE_RATE, earlier[-int(_REPLAY_S * WAKE_RATE) :])
+            replay = earlier[-int(_REPLAY_S * WAKE_RATE) :]
+            fresh.stream.accept_waveform(WAKE_RATE, _amplify(replay, previous, previous))
             self._listeners = [*self._listeners, fresh][-_MAX_LISTENERS:]
+        louder = _amplify(frame, previous, self._gain)
         for listener in list(self._listeners):
-            listener.stream.accept_waveform(WAKE_RATE, frame)
+            listener.stream.accept_waveform(WAKE_RATE, louder)
             listener.age += len(frame)
             result = self._decode(listener.stream)
             if result is not None:
@@ -201,6 +221,13 @@ class SherpaWakeDetector:
             elif listener.age >= _LISTENER_S * WAKE_RATE:
                 self._listeners.remove(listener)
         return None
+
+    def _choose_gain(self) -> float:
+        """Amplify quiet sound, measured by the frames of the last few seconds."""
+        starts = range(0, len(self._history), _FRAME)
+        levels = [max(_level(self._history[i : i + _FRAME]), 1e-9) for i in starts]
+        wanted = min(_TARGET_LEVEL / max(levels), _MAX_BACKGROUND / min(levels))
+        return min(_MAX_GAIN, max(1.0, wanted))
 
     def _is_onset(self, frame: Any) -> bool:
         start = len(self._history) - len(frame)
