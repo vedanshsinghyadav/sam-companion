@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
 from sam.voice.activation import ActivationController, ActivationState
@@ -52,6 +53,7 @@ class StandbySession:
         *,
         reply: Callable[[Transcript], str | None],
         on_problem: Callable[[str], None] = lambda _message: None,
+        guard: Callable[[], AbstractContextManager[object]] = nullcontext,
     ) -> None:
         self.manager = manager
         self.detector = detector
@@ -59,6 +61,7 @@ class StandbySession:
         self.settings = settings
         self._reply = reply
         self._on_problem = on_problem
+        self._guard = guard  # Held while running; raises if another session is active.
         self._gate = threading.RLock()
         self._muted = False
         self._stopped = False
@@ -119,6 +122,10 @@ class StandbySession:
 
     def run(self) -> None:
         """Listen for wake phrases until stopped. Always leaves the microphone closed."""
+        with self._guard():
+            self._run()
+
+    def _run(self) -> None:
         # Outside `try`: if voice is busy, the cleanup below would end someone else's recording.
         self.manager.load_wake_detector(self.detector)
         try:
