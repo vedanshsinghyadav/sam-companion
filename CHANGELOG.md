@@ -8,7 +8,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ## [Unreleased] — V6 Conversation Engine
 
-Measured with a real model in simulated conversations. Conversations with a real voice have not been evaluated yet. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).
+Measured with a real model in simulated conversations. One short conversation with a real voice worked; interruptions by a real voice have not been tested. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).
 
 ### Added
 - **`sam chat`:** A typed conversation in Hindi, English, or Hinglish. `Ctrl+C` stops an answer, and `sam chat status` shows whether a model is ready.
