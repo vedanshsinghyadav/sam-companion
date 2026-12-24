@@ -19,6 +19,7 @@ class ActivationState(Enum):
     LISTENING = "listening"
     PROCESSING = "processing"
     SPEAKING = "speaking"
+    INTERRUPTIBLE = "speaking_interruptible"  # Speaking with the microphone open.
     RETURNING = "returning_to_standby"
     MUTED = "muted"
     ERROR = "error"
@@ -31,14 +32,19 @@ TRANSITIONS: dict[ActivationState, frozenset[ActivationState]] = {
     _S.STANDBY: frozenset(_ALWAYS | {_S.WAKE_DETECTED}),
     _S.WAKE_DETECTED: frozenset(_ALWAYS | {_S.LISTENING, _S.RETURNING}),
     _S.LISTENING: frozenset(_ALWAYS | {_S.PROCESSING, _S.RETURNING}),
-    _S.PROCESSING: frozenset(_ALWAYS | {_S.SPEAKING, _S.RETURNING}),
-    _S.SPEAKING: frozenset(_ALWAYS | {_S.RETURNING}),
+    _S.PROCESSING: frozenset(
+        _ALWAYS | {_S.SPEAKING, _S.INTERRUPTIBLE, _S.LISTENING, _S.RETURNING}
+    ),
+    _S.SPEAKING: frozenset(_ALWAYS | {_S.LISTENING, _S.RETURNING}),
+    _S.INTERRUPTIBLE: frozenset(_ALWAYS | {_S.LISTENING, _S.RETURNING}),
     _S.RETURNING: frozenset(_ALWAYS | {_S.STANDBY}),
     _S.MUTED: frozenset({_S.STANDBY, _S.DISABLED}),
     _S.ERROR: frozenset({_S.STANDBY, _S.MUTED, _S.DISABLED}),
 }
 # The microphone may be open only in these states.
-MICROPHONE_STATES = frozenset({_S.STANDBY, _S.WAKE_DETECTED, _S.LISTENING})
+MICROPHONE_STATES = frozenset(
+    {_S.STANDBY, _S.WAKE_DETECTED, _S.LISTENING, _S.INTERRUPTIBLE}
+)
 
 
 class InvalidTransitionError(VoiceError):

@@ -58,12 +58,14 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
     parts: dict[str, Any] = {"mic": mic, "manager": manager, "sessions": []}
 
-    def standby(_config: Any, _dir: Path, mgr: VoiceManager, **hooks: Any) -> StandbySession:
+    def standby(config: Any, _dir: Path, mgr: VoiceManager, **hooks: Any) -> StandbySession:
         session = StandbySession(
             mgr,
             FakeDetector(),
             ActivationController(cooldown_s=0, on_change=hooks["on_change"]),
-            StandbySettings(return_to_standby=False),
+            StandbySettings(
+                return_to_standby=False, speak=config["wake"].get("speak_reply", True)
+            ),
             reply=hooks["reply"],
             on_problem=hooks["on_problem"],
             guard=hooks["guard"],
@@ -257,7 +259,13 @@ def test_an_answer_from_the_conversation_engine_is_used(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _on(tmp_path)
-    monkeypatch.setattr(SamApp, "submit_text", lambda _s, text, *, source: f"{source}:{len(text)}")
+    start = SamApp.start
+
+    def start_with_handler(app: SamApp) -> Any:
+        app.text_handler = lambda text, source: f"{source}:{len(text)}"
+        return start(app)
+
+    monkeypatch.setattr(SamApp, "start", start_with_handler)
     assert _run(tmp_path, "standby", "--seconds", "20") == 0
     assert f"SAM: wake_word:{len(SPOKEN)}" in capsys.readouterr().err
 

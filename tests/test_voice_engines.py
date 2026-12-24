@@ -12,7 +12,7 @@ import pytest
 
 from sam.voice.errors import VoiceBackendError, VoiceInputError
 from sam.voice.interfaces import AudioClip, SpeechToText, TextToSpeech
-from sam.voice.stt import FasterWhisperStt
+from sam.voice.stt import FasterWhisperStt, _repeats
 from sam.voice.tts import KokoroTts, PiperTts, split_text
 from voice_fakes import SPOKEN, clip
 
@@ -110,6 +110,58 @@ def test_whisper_never_downloads(whisper: FasterWhisperStt) -> None:
     assert len(whisper.fake.created) == 1
     assert whisper.fake.created[0]["local_files_only"] is True
     assert "faster-whisper-base" in whisper.fake.created[0]["path"]
+
+
+def test_whisper_looks_at_little_more_than_the_speech(whisper: FasterWhisperStt) -> None:
+    np = pytest.importorskip("numpy")
+    seen: list[int] = []
+    whisper.fake.encode = lambda _self, features: seen.append(features.shape[-1])
+    transcribe = whisper.fake.transcribe
+
+    def encoding(self: Any, samples: Any, **kwargs: Any) -> Any:
+        self.encode(np.zeros((80, 3_000), dtype=np.float32))
+        return transcribe(self, samples, **kwargs)
+
+    whisper.fake.transcribe = encoding
+    for seconds in (1.0, 5.0, 9.0, 60.0):
+        whisper.transcribe(clip(seconds), language="en")
+    assert seen == [1_000, 1_000, 1_400, 3_000]
+    whisper._model.encode(np.zeros((80, 3_000)))
+    assert seen[-1] == 3_000, "anything else sees everything"
+    assert 1 <= whisper.fake.created[0]["cpu_threads"] <= 8
+
+
+def test_a_repeated_text_is_recognized_again_with_the_full_window(
+    whisper: FasterWhisperStt,
+) -> None:
+    windows: list[int] = []
+
+    def transcribe(_self: Any, _samples: Any, **_kwargs: Any) -> Any:
+        windows.append(whisper._window)
+        text = "Tell me a joke. Tell me a joke." if len(windows) == 1 else "Tell me a joke."
+        return iter([SimpleNamespace(text=text)]), SimpleNamespace(
+            language="en", language_probability=1.0, all_language_probs=None
+        )
+
+    whisper.fake.transcribe = transcribe
+    assert whisper.transcribe(clip(1.0)).text == "Tell me a joke."
+    assert windows == [1_000, 3_000]
+
+
+@pytest.mark.parametrize(
+    ("text", "repeats"),
+    [
+        ("Tell me a joke. Tell me a joke.", True),
+        ("एक कहानी सुनाओ, एक कहानी सुनाओ, एक कहानी", True),
+        ("bye bye", False),
+        ("no no no", False),
+        ("Tell me a joke, tell me a story", False),
+        ("Hello.", False),
+        ("", False),
+    ],
+)
+def test_repeated_texts_are_noticed(text: str, repeats: bool) -> None:
+    assert _repeats(text) is repeats
 
 
 def test_spoken_hindi_labelled_urdu_is_treated_as_hindi(whisper: FasterWhisperStt) -> None:

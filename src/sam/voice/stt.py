@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import os
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from sam.core.language import has_roman_hindi
 from sam.voice.errors import VoiceBackendError, VoiceInputError
 from sam.voice.interfaces import AudioClip, Transcript
 
@@ -22,18 +26,17 @@ _RAM_MB = {"base": 350, "small": 750, "hinglish": 1_650}  # Measured peaks, roun
 # with the language always set to English, so it cannot tell which one was spoken.
 ROMAN_MODEL = "hinglish"
 _ROMAN_MODEL_FILES = (*_MODEL_FILES[:3], "vocabulary.json", "preprocessor_config.json")
-# Common Hindi words that are not also English words.
-_HINDI_WORD_LIST = (
-    "aaj aap aapka aapki aapko abhi accha achha agar aur bahut baje bata batao chahiye chal "
-    "dena diya gaya hai hain hoga hoon hu hun jaldi ka kab kahan kaisa kaise kaisi kal kar "
-    "karna karo kaun ke ki kitna kitne ko kya kyon kyu kyun laana mein mera meri mujhe mujhko "
-    "nahi nahin namaste raha rahe rahi sakta sakte sakti shaam shukriya subah suno tha thi "
-    "toh tum tumhara tumhari wala wali yaar yeh "
-)
-_HINDI_WORDS = frozenset(_HINDI_WORD_LIST.split())
 _DEFAULT_RAM_MB = 2_500
 _MAX_PART_S = 10.0
 _MAX_JOIN_GAP_S = 1.0
+# Whisper always works through 30 s, mostly silence, and that is nearly all of its time. The
+# rest may be cut off, but below about 10 s it begins to repeat sentences.
+_FRAMES_PER_S = 100
+_FULL_WINDOW = 30 * _FRAMES_PER_S
+_MIN_WINDOW = 10 * _FRAMES_PER_S
+_WINDOW_MARGIN = 5 * _FRAMES_PER_S
+_MAX_THREADS = 8  # More were not faster on a processor with 24 cores.
+_WORD_RE = re.compile(r"\w+")
 _SURE = 0.5  # Below this, a short piece does not decide its own language.
 
 
@@ -55,6 +58,7 @@ class FasterWhisperStt:
         self._device = device
         self._compute_type = compute_type
         self._model: Any = None
+        self._window = _FULL_WINDOW
 
     @property
     def is_loaded(self) -> bool:
@@ -75,10 +79,17 @@ class FasterWhisperStt:
         try:
             from faster_whisper import WhisperModel
 
-            self._model = WhisperModel(
+            stt = self
+
+            class ShortWindowModel(WhisperModel):  # type: ignore[misc]
+                def encode(self, features: Any) -> Any:
+                    return super().encode(features[..., : stt._window].copy(order="C"))
+
+            self._model = ShortWindowModel(
                 str(self._dir),
                 device=self._device,
                 compute_type=self._compute_type,
+                cpu_threads=min(_MAX_THREADS, os.cpu_count() or 1),
                 local_files_only=True,
             )
         except Exception as exc:
@@ -125,7 +136,8 @@ class FasterWhisperStt:
         return [samples[start:end] for start, end, _ in joined]
 
     def _sure_language(self, samples: Any) -> str | None:
-        probs = dict(self._model.detect_language(samples)[2])
+        with self._short_window(samples):
+            probs = dict(self._model.detect_language(samples)[2])
         # Whisper often labels spoken Hindi as Urdu.
         scores = {"en": probs.get("en", 0.0), "hi": probs.get("hi", 0.0) + probs.get("ur", 0.0)}
         best = max(scores, key=lambda code: scores[code])
@@ -152,7 +164,22 @@ class FasterWhisperStt:
             without_timestamps=self._roman,
         )
 
+    @contextmanager
+    def _short_window(self, samples: Any) -> Iterator[None]:
+        frames = len(samples) * _FRAMES_PER_S // WHISPER_RATE + _WINDOW_MARGIN
+        self._window = min(_FULL_WINDOW, max(_MIN_WINDOW, frames))
+        try:
+            yield
+        finally:
+            self._window = _FULL_WINDOW
+
     def _recognize(self, samples: Any, language: str | None) -> tuple[str, str, float]:
+        """Recognize one part, looking at little more than the part itself."""
+        with self._short_window(samples):
+            result = self._recognize_window(samples, language)
+        return self._recognize_window(samples, language) if _repeats(result[0]) else result
+
+    def _recognize_window(self, samples: Any, language: str | None) -> tuple[str, str, float]:
         if self._roman:
             segments, _ = self._run(samples, "en")
             text = " ".join(s.text.strip() for s in segments).strip()
@@ -203,10 +230,18 @@ class FasterWhisperStt:
         )
 
 
+def _repeats(text: str) -> bool:
+    """True if the whole text is one phrase of two or more words, said again and again."""
+    words = _WORD_RE.findall(text.lower())
+    return any(
+        all(word == words[i % size] for i, word in enumerate(words))
+        for size in range(2, len(words) // 2 + 1)
+    )
+
+
 def _roman_language(text: str) -> str:
     """Guess whether text in English letters is Hindi, so that SAM can answer in kind."""
-    words = re.findall(r"[a-z]+", text.lower())
-    return "hi" if any(word in _HINDI_WORDS for word in words) else "en"
+    return "hi" if has_roman_hindi(text) else "en"
 
 
 def _samples(clip: AudioClip) -> Any:

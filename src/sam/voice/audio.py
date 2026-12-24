@@ -193,7 +193,14 @@ class Speaker:
     @property
     def is_playing(self) -> bool:
         stream = self._stream
-        return stream is not None and bool(stream.active)
+        if stream is None:
+            return False
+        try:
+            return bool(stream.active)
+        except _sounddevice().PortAudioError as exc:
+            if self._stream is not stream:  # Stopped by another thread just now.
+                return False
+            raise AudioDeviceError("The speaker stopped responding.") from exc
 
     def play(self, clip: AudioClip) -> None:
         sd = _sounddevice()

@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V5 (`v0.5.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). Avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V6 (`v0.6.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). Avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
 
 ---
 
@@ -111,7 +111,7 @@ An **Extension Interface** is simply a clear "plug shape" (a Python protocol/abs
 
 Planned core interfaces:
 
-1. **`ModelProvider`** — Takes conversation context + personality instructions, returns text (or stream), reports local vs. cloud status and resource cost.
+1. **`ChatModel`** *(built in V6)* — Takes conversation context + personality instructions, streams text, and reports whether it is local and why it cannot answer. See [V6_CONVERSATION_DESIGN.md](V6_CONVERSATION_DESIGN.md).
 2. **`SpeechToText`** *(built in V4)* — Converts recorded audio (only when user activates listening!) into text + language.
 3. **`TextToSpeech`** *(built in V4)* — Converts text into audio with a chosen voice and speed. Emotion, pitch, and style are planned.
 4. **`WakeDetector`** *(built in V5)* — Reports that a wake phrase was heard, without turning other speech into text. See [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md).
@@ -252,7 +252,7 @@ If a requested feature cannot run because RAM/VRAM is too low, SAM **degrades gr
 ## 8. Architecture Open Questions
 
 See full list in [SAM_MASTER_BLUEPRINT.md](SAM_MASTER_BLUEPRINT.md#9-open-questions-require-user-decision-beforeduring-early-versions). Key architecture decisions still open:
-- `OQ-03` Local AI model runtime (`ollama` vs `llama.cpp` vs multi-adapter)
+- `OQ-03` Local AI model runtime: V6 runs `llama.cpp` itself or uses any OpenAI-compatible server on this computer. The default model is still to be confirmed by measurements.
 - `OQ-05` Desktop UI framework (`PySide6`, `Tauri`, `CustomTkinter`, local web UI)
 - `OQ-06` / `OQ-07` Voice profile packaging format (V4 uses faster-whisper and Kokoro behind replaceable interfaces)
 - `OQ-08` Avatar rendering technology

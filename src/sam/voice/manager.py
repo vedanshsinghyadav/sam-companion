@@ -2,8 +2,8 @@
 
 Rules enforced here:
 - Creating the manager opens no device and loads no model.
-- One operation at a time, and only one speech model in memory at a time. The small
-  wake-word model is the exception: standby keeps it loaded.
+- One operation at a time, and only one speech model in memory at a time. Exceptions: the
+  small wake-word model, and both speech models during a conversation if RAM is plentiful.
 - A model is loaded only if enough RAM is free.
 - Audio and text are never logged or written to disk.
 """
@@ -14,7 +14,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -44,6 +44,7 @@ logger = logging.getLogger("sam.voice")
 MAX_SPEECH_CHARS = 5_000
 _POLL_S = 0.02
 _SPEAKER_GRACE_S = 3.0
+_SPARE_RAM_MB = 1_000  # Stays free for other programs when both speech models are kept.
 
 
 def _available_ram_mb() -> float:
@@ -52,6 +53,10 @@ def _available_ram_mb() -> float:
 
 def _never() -> bool:
     return False
+
+
+def _ignore(*_args: object) -> None:
+    return None
 
 
 class VoiceManager:
@@ -77,6 +82,7 @@ class VoiceManager:
         self._state = "idle"
         self._stop_speaking = threading.Event()
         self._recording: object | None = None  # Identifies the recording in progress.
+        self.keep_both_loaded = False  # Saves about a second per turn in a conversation.
 
     @property
     def state(self) -> str:
@@ -108,9 +114,13 @@ class VoiceManager:
             self._check_files(engine)
             if engine in (self.stt, self.tts):
                 other = self.tts if engine is self.stt else self.stt
-                if other.is_loaded:
+                if other.is_loaded and not self._room_for_both(engine):
                     other.unload()
             self._load_if_ram_allows(engine)
+
+    def _room_for_both(self, engine: SpeechModel) -> bool:
+        needed = engine.required_ram_mb + _SPARE_RAM_MB
+        return self.keep_both_loaded and self._available_ram_mb() >= needed
 
     def _check_files(self, engine: SpeechModel) -> None:
         missing = engine.missing()
@@ -208,6 +218,18 @@ class VoiceManager:
         """Load the speech-to-text model while the microphone stays open."""
         self._load(self.stt)
 
+    def prepare_speech(self) -> None:
+        """Load the voice early if there is room for both models. Never drops the other one."""
+        with self._models:
+            if not self.tts.is_loaded and not self.tts.missing() and self._room_for_both(self.tts):
+                self._load(self.tts)
+
+    def transcribe_early(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
+        """Recognize what was said so far while the microphone stays open."""
+        with self._models:  # Nothing may unload the model meanwhile.
+            self._load(self.stt)
+            return self._transcribe(clip, language)
+
     def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
         """Return the start and end, in seconds, of each stretch of speech."""
         return self.stt.find_speech(clip)
@@ -221,7 +243,10 @@ class VoiceManager:
     def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
         with self._operation("transcribing"):
             self._load(self.stt)
-            result = self.stt.transcribe(clip, language=language)
+            return self._transcribe(clip, language)
+
+    def _transcribe(self, clip: AudioClip, language: str | None) -> Transcript:
+        result = self.stt.transcribe(clip, language=language)
         logger.info(
             "Speech recognized: language=%s audio=%.1f s took=%.2f s.",
             result.language,
@@ -230,29 +255,84 @@ class VoiceManager:
         )
         return result
 
+    # Interruptions: the microphone may be open while SAM speaks
+
+    def open_for_interruption(self) -> None:
+        """Open the microphone during speech. `cancel_recording()` closes it as always."""
+        self.microphone.start(rolling=True)
+        logger.info("Microphone on for interruptions.")
+
+    def hear_interruption(self) -> bytes:
+        """Take the newest audio without waiting; empty once the microphone is closed."""
+        if not self.microphone.is_recording:
+            return b""
+        self.microphone.check()
+        return self.microphone.read(0)
+
+    def continue_recording(self) -> None:
+        """Go on listening with the microphone that was open during speech."""
+        self._begin("recording")
+        self._recording = object()
+        if not self.microphone.is_recording:
+            self.cancel_recording()
+            raise AudioDeviceError("The microphone is closed.")
+
     # Speaking
 
     def speak(self, text: str, *, should_stop: Callable[[], bool] = _never) -> bool:
         """Speak `text`; return False if it was stopped early.
 
-        The next piece is generated while the current one plays, so `should_stop` and
-        `stop_speaking()` take effect at once even while the model is working.
+        `should_stop` and `stop_speaking()` take effect at once, even while the model works.
         """
         cleaned = " ".join(text.split())
         if not cleaned:
             raise VoiceInputError("There is no text to speak.")
         if len(cleaned) > MAX_SPEECH_CHARS:
             raise VoiceInputError(f"Text is too long to speak (limit {MAX_SPEECH_CHARS}).")
+        return self.speak_pieces([cleaned], should_stop=should_stop, strict=True)
+
+    def speak_pieces(
+        self,
+        texts: Iterable[str],
+        *,
+        should_stop: Callable[[], bool] = _never,
+        on_start: Callable[[], bool] = lambda: True,
+        on_clip: Callable[[str, AudioClip], None] = _ignore,
+        on_stop: Callable[[], None] = _ignore,
+        strict: bool = False,
+    ) -> bool:
+        """Speak texts as they arrive; return False if stopped early.
+
+        The next piece is generated while the current one plays. `on_start` runs once before
+        the first clip and may refuse. `on_clip` runs right after a clip started, with the
+        text it belongs to. `on_stop` must make `texts` end soon.
+        A text that cannot be pronounced is skipped unless `strict`.
+        """
         with self._operation("speaking"):
             self._stop_speaking.clear()
-            self._load(self.tts)
-            return self._play_all(cleaned, should_stop)
+            complete = False
+            try:
+                self._load(self.tts)
+                complete = self._play_all(texts, should_stop, on_start, on_clip, on_stop, strict)
+            finally:
+                if not complete:
+                    on_stop()
+            return complete
 
-    def _play_all(self, text: str, should_stop: Callable[[], bool]) -> bool:
-        pieces: queue.Queue[AudioClip | BaseException | None] = queue.Queue(maxsize=2)
+    def _play_all(
+        self,
+        texts: Iterable[str],
+        should_stop: Callable[[], bool],
+        on_start: Callable[[], bool],
+        on_clip: Callable[[str, AudioClip], None],
+        on_stop: Callable[[], None],
+        strict: bool,
+    ) -> bool:
+        pieces: queue.Queue[tuple[str, AudioClip] | BaseException | None] = queue.Queue(maxsize=2)
         quit_worker = threading.Event()
+        complete = started = False
 
-        def put(item: AudioClip | BaseException | None) -> bool:
+        def put(item: tuple[str, AudioClip] | BaseException | None) -> bool:
             while not quit_worker.is_set():
                 try:
                     pieces.put(item, timeout=_POLL_S)
@@ -263,8 +343,16 @@ class VoiceManager:
 
         def generate() -> None:
             try:
-                for piece in self.tts.synthesize(text):
-                    if not put(piece):
+                for text in texts:
+                    try:
+                        for clip in self.tts.synthesize(text):
+                            if not put((text, clip)):
+                                return
+                    except VoiceInputError:
+                        if strict:
+                            raise
+                        logger.warning("One sentence could not be pronounced and was skipped.")
+                    if quit_worker.is_set():
                         return
                 put(None)
             except BaseException as exc:  # Handed to the caller's thread below.
@@ -282,11 +370,18 @@ class VoiceManager:
                 except queue.Empty:
                     continue
                 if piece is None:
+                    complete = True
                     return True
                 if isinstance(piece, BaseException):
                     raise piece
-                self.speaker.play(piece)
-                deadline = time.monotonic() + piece.duration_s + _SPEAKER_GRACE_S
+                text, clip = piece
+                if not started:
+                    started = True
+                    if not on_start():
+                        return False
+                self.speaker.play(clip)
+                on_clip(text, clip)
+                deadline = time.monotonic() + clip.duration_s + _SPEAKER_GRACE_S
                 while self.speaker.is_playing:
                     if stopped():
                         return False
@@ -297,6 +392,8 @@ class VoiceManager:
         finally:
             quit_worker.set()
             self.speaker.stop()
+            if not complete:
+                on_stop()  # Before waiting: the worker may be waiting for the next text.
             worker.join()  # The model must be idle before anything may unload it.
 
     def stop_speaking(self) -> None:

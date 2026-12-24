@@ -10,7 +10,7 @@ from typing import Any
 from sam.voice.activation import ActivationController, ActivationState
 from sam.voice.audio import Microphone, Speaker
 from sam.voice.errors import VoiceInputError
-from sam.voice.interfaces import TextToSpeech, Transcript
+from sam.voice.interfaces import SpokenAnswer, TextToSpeech, Transcript
 from sam.voice.manager import VoiceManager
 from sam.voice.phrases import phrases_from_config
 from sam.voice.standby import StandbySession, StandbySettings
@@ -54,10 +54,14 @@ def create_standby(
     models_dir: Path,
     manager: VoiceManager,
     *,
-    reply: Callable[[Transcript], str | None],
+    reply: Callable[[Transcript], str | SpokenAnswer | None],
     on_change: Callable[[ActivationState], None],
     on_problem: Callable[[str], None],
     guard: Callable[[], AbstractContextManager[object]] = nullcontext,
+    follow_up_s: float = 0.0,
+    barge_in: str = "off",
+    is_unfinished: Callable[[str], bool] = lambda _text: False,
+    on_pause: Callable[[], None] = lambda: None,
 ) -> StandbySession:
     """Build a standby session from the validated `voice` config. Opens and loads nothing."""
     if int(config.get("sample_rate", WAKE_RATE)) != WAKE_RATE:
@@ -77,8 +81,13 @@ def create_standby(
             max_command_s=float(wake.get("max_command_seconds", 20.0)),
             return_to_standby=bool(wake.get("return_to_standby", True)),
             language=None if language == "auto" else language,
+            follow_up_s=follow_up_s,
+            barge_in=barge_in,
+            speak=bool(wake.get("speak_reply", True)),
         ),
         reply=reply,
         on_problem=on_problem,
         guard=guard,
+        is_unfinished=is_unfinished,
+        on_pause=on_pause,
     )

@@ -35,6 +35,7 @@ ALLOWED_STT_LANGUAGES = frozenset({"auto", "hi", "en"})
 ALLOWED_STT_DEVICES = frozenset({"cpu", "cuda"})
 ALLOWED_STT_COMPUTE_TYPES = frozenset({"int8", "int8_float16", "float16", "float32"})
 ALLOWED_TTS_BACKENDS = frozenset({"kokoro", "piper"})
+ALLOWED_BARGE_IN = frozenset({"off", "wake_word", "speech"})
 # Model and voice names become file names, so they must not contain path separators.
 _VOICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _WAKE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}\Z")
@@ -45,6 +46,19 @@ _WAKE_RANGES = {
     "end_silence_seconds": (0.5, 5),
     "max_command_seconds": (3, 60),
 }
+_CONVERSATION_RANGES = {
+    "context_tokens": (2048, 32_768),
+    "max_reply_tokens": (32, 2048),
+    "temperature": (0, 2),
+    "first_wait_seconds": (5, 300),
+    "next_wait_seconds": (2, 120),
+    "session_idle_minutes": (1, 1440),
+    "keep_loaded_minutes": (0, 1440),
+    "follow_up_seconds": (0, 30),
+}
+_LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/?\Z")
+# Ollama passes messages for such models on to the internet.
+_CLOUD_MODEL_RE = re.compile(r"[:-]cloud\Z", re.IGNORECASE)
 
 # Security rule: never allow secrets/credentials to be stored in config/.
 _FORBIDDEN_KEY_NAMES = frozenset(
@@ -56,8 +70,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.5.0",
-        "roadmap_version": "V5",
+        "version": "0.6.0",
+        "roadmap_version": "V6",
     },
     "modes": {
         "personality_mode": "companion",
@@ -92,6 +106,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "diagnostics": {"enabled": True},
         "memory": {"enabled": True},
         "voice": {"enabled": True},
+        "conversation": {"enabled": True},
     },
     "memory": {
         "required": False,
@@ -128,6 +143,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "speak_reply": True,
             "phrases": {},
         },
+    },
+    "conversation": {
+        "models": ["gemma-4-e4b"],
+        "own_server": None,
+        "context_tokens": 4096,
+        "max_reply_tokens": 320,
+        "temperature": 0.7,
+        "first_wait_seconds": 60,
+        "next_wait_seconds": 20,
+        "session_idle_minutes": 30,
+        "keep_loaded_minutes": 5,
+        "use_memory": True,
+        "follow_up_seconds": 8,
+        "barge_in": "wake_word",
     },
 }
 
@@ -254,6 +283,49 @@ def _validate_voice(voice: Any) -> list[str]:
         if section == "tts" and not _is_number(cfg.get("speed", 1.0), 0.5, 2.0):
             errors.append("voice.tts.speed must be between 0.5 and 2.0.")
     return errors + _validate_wake(voice.get("wake", {}))
+
+
+def _validate_conversation(cfg: Any) -> list[str]:
+    """Validate the optional `conversation` section; every key may be left out."""
+    if not isinstance(cfg, dict):
+        return ["conversation section must be an object."]
+    errors: list[str] = []
+    for key, (low, high) in _CONVERSATION_RANGES.items():
+        if key in cfg and not _is_number(cfg[key], low, high):
+            errors.append(f"conversation.{key} must be between {low} and {high}.")
+    for key in ("context_tokens", "max_reply_tokens"):
+        if key in cfg and not isinstance(cfg[key], int):
+            errors.append(f"conversation.{key} must be a whole number.")
+    if not errors and cfg.get("max_reply_tokens", 320) * 2 > cfg.get("context_tokens", 4096):
+        errors.append("conversation.max_reply_tokens may use at most half of context_tokens.")
+    names = cfg.get("models", [])
+    if not isinstance(names, list) or not all(
+        isinstance(n, str) and _VOICE_NAME_RE.match(n) for n in names
+    ):
+        errors.append("conversation.models must be a list of plain names without a path.")
+    server = cfg.get("own_server")
+    if server is not None:
+        address = (
+            _LOOPBACK_URL_RE.match(server["url"])
+            if isinstance(server, dict)
+            and set(server) == {"url", "model"}
+            and isinstance(server["url"], str)
+            and _is_plain_text(server["model"])
+            else None
+        )
+        if address is None or not 1 <= int(address[1]) <= 65_535:
+            errors.append(
+                "conversation.own_server must be null or have a 'model' and a 'url' on this "
+                "computer, such as http://127.0.0.1:11434."
+            )
+        elif _CLOUD_MODEL_RE.search(server["model"]):
+            errors.append("conversation.own_server must not use a cloud model.")
+    if not isinstance(cfg.get("use_memory", True), bool):
+        errors.append("conversation.use_memory must be a boolean.")
+    barge_in = cfg.get("barge_in", "off")
+    if not isinstance(barge_in, str) or barge_in not in ALLOWED_BARGE_IN:
+        errors.append(f"conversation.barge_in must be one of {sorted(ALLOWED_BARGE_IN)}.")
+    return errors
 
 
 def validate_config(data: Any) -> list[str]:
@@ -390,6 +462,8 @@ def validate_config(data: Any) -> list[str]:
     # Optional, so V1-V3 configs stay valid.
     if "voice" in data:
         errors.extend(_validate_voice(data["voice"]))
+    if "conversation" in data:
+        errors.extend(_validate_conversation(data["conversation"]))
 
     return errors
 
@@ -441,10 +515,11 @@ def _read_config_json(path: Path) -> Any:
 
 
 def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, Any]:
-    """Return safe defaults that never silently switch incognito off.
+    """Return safe defaults that never silently undo a private choice.
 
     A readable boolean `memory.incognito` is kept even when other values are invalid.
     If the user's choice cannot be determined, incognito is forced on (fail private).
+    Memory use in conversations and modules that were turned off stay off.
     """
     recovered = copy.deepcopy(defaults)
     memory = raw.get("memory", {}) if isinstance(raw, dict) else None
@@ -454,6 +529,15 @@ def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, 
     else:
         incognito = True
     recovered["memory"]["incognito"] = incognito
+    if isinstance(raw, dict):
+        talk = raw.get("conversation", {})
+        use = talk.get("use_memory", True) if isinstance(talk, dict) else False
+        recovered["conversation"]["use_memory"] = use is True
+        modules = raw.get("modules", {})
+        for name, default in recovered["modules"].items():
+            module = modules.get(name, default) if isinstance(modules, dict) else default
+            if isinstance(module, dict) and module.get("enabled") is False:
+                default["enabled"] = False
     return recovered
 
 

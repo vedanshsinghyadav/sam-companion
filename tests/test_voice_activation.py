@@ -92,8 +92,8 @@ def test_mute_can_only_lead_to_standby_or_off() -> None:
     assert TRANSITIONS[S.MUTED] == {S.STANDBY, S.DISABLED}
 
 
-def test_thinking_speaking_and_muted_never_count_as_microphone_states() -> None:
-    assert {S.STANDBY, S.WAKE_DETECTED, S.LISTENING} == MICROPHONE_STATES
+def test_only_these_states_allow_an_open_microphone() -> None:
+    assert {S.STANDBY, S.WAKE_DETECTED, S.LISTENING, S.INTERRUPTIBLE} == MICROPHONE_STATES
 
 
 @pytest.mark.parametrize("state", [s for s in S if s is not S.STANDBY])

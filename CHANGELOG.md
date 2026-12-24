@@ -6,6 +6,30 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [0.6.0] — V6 (2026-12-25) — Conversation Engine
+
+Measured with a real model in simulated conversations. One short conversation with a real voice worked; interruptions by a real voice have not been tested. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).
+
+### Added
+- **`sam chat`:** A typed conversation in Hindi, English, or Hinglish. `Ctrl+C` stops an answer, and `sam chat status` shows whether a model is ready.
+- **Spoken conversations in `sam voice standby`:** Follow-up questions without a wake phrase, unfinished sentences, and answers that are spoken while they are still being written.
+- **Interruptions:** Say a wake phrase while SAM speaks. The microphone is open during an answer unless `conversation.barge_in` is `off`, and the screen shows it.
+- **Local AI models:** SAM runs `llama-server` as a private process, or uses your own server on this computer. No cloud service and no paid API.
+- **Memory with consent:** "Remember that …" asks first and saves one note to encrypted memory after a yes. Logins and card numbers are refused.
+- **`conversation` module and config section:** Older config files work unchanged.
+- **`tools/get_chat_model.py` and `tools/chat_benchmark.py`:** An approved, verified download, and repeatable measurements.
+
+### Changed
+- "Nothing was heard after the wake phrase" is now shown instead of silently returning to standby.
+- **Faster answers by voice:** Whisper looks at about 10 s of sound instead of always 30 s, and recognition starts during the pause at the end of a message. In a simulated conversation SAM began to speak after about 3 s instead of 9 s.
+- Both speech models stay in memory during a conversation if enough RAM is free.
+
+### Fixed
+- Pressing `C` or `M` while the microphone is unavailable no longer makes SAM retry without a pause.
+- A speaker that disappears during an answer no longer ends standby.
+- With `speak_reply: false`, `Q`, `C`, and `M` work at once while an answer is being written.
+- A mistake in the config file no longer turns modules back on that you had turned off.
+
 ## [0.5.0] — V5 (2026-12-25) — Wake Word & Voice Activation
 
 Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
@@ -27,7 +51,6 @@ Tested mostly with synthetic voices and simulated devices. See the [V5 design](d
 - A command with short pauses is recognized as one sentence instead of separate pieces.
 - A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
 - A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
-- An unplugged microphone is reported as a microphone fault, and one that was cancelled while opening is closed.
 - Loud calls are no longer distorted by the amplification for quiet microphones.
 
 ## [0.4.0] — V4 (2026-12-25) — Voice Foundation

@@ -3,6 +3,7 @@
 Privacy rules:
 - Only `listen` and `standby` open the microphone, and both show it the whole time.
 - `standby` runs only in the foreground, and only after `sam voice wake on`.
+- The conversation is kept in RAM until standby ends; it is never saved or logged.
 - Audio stays in RAM. Recognized text is shown for review and is never saved or logged.
 - Text to speak comes from a prompt or stdin, never from the command line, because
   command lines end up in shell history.
@@ -23,13 +24,13 @@ from sam.voice import VoiceManager
 from sam.voice.activation import ActivationState
 from sam.voice.audio import list_devices
 from sam.voice.errors import VoiceError, VoiceInputError
-from sam.voice.interfaces import Transcript
+from sam.voice.interfaces import SpokenAnswer, Transcript
 from sam.voice.phrases import add_phrase, look_up_sounds, remove_phrase, set_phrase_enabled
 
 EmitFn = Callable[..., None]
 _POLL_S = 0.05
 _KEY_POLL_S = 0.1
-# Spoken until SAM has an AI brain, so the user knows the command was heard.
+# Spoken while the conversation engine is off, so the user knows the command was heard.
 _NO_ANSWER = {
     "hi": "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
     "en": "I heard you, but I can't answer yet.",
@@ -39,6 +40,7 @@ _STATE_TEXT = {
     ActivationState.LISTENING: "● LISTENING — microphone ON, speak now",
     ActivationState.PROCESSING: "… Thinking — microphone off",
     ActivationState.SPEAKING: "♪ Speaking — microphone off",
+    ActivationState.INTERRUPTIBLE: "♪ Answering — microphone ON, you may interrupt",
     ActivationState.MUTED: "■ MUTED — microphone off; press M to listen again",
     ActivationState.ERROR: "■ Problem — microphone off",
     ActivationState.DISABLED: "■ Standby ended — microphone off",
@@ -190,7 +192,7 @@ def _listen(app: SamApp, mgr: VoiceManager, args: argparse.Namespace) -> dict[st
     if review in ("accepted", "edited"):
         payload["reply"] = app.submit_text(text, source="voice")
         if payload["reply"] is None:
-            _notice("SAM cannot answer yet: her AI brain comes in a later version.")
+            _notice("SAM cannot answer yet: no AI model is ready. See: sam chat status")
     return payload
 
 
@@ -249,7 +251,6 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
         raise VoiceInputError("--seconds must be between 1 and 86400.")
     if not _interactive() and args.seconds is None:
         raise VoiceInputError("Without a terminal, --seconds is required to limit standby.")
-    speak = bool(app.config.get("voice", {}).get("wake", {}).get("speak_reply", True))
     activations = 0
     failure: list[BaseException] = []
 
@@ -259,15 +260,25 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
         if state in _STATE_TEXT:
             _notice(_STATE_TEXT[state])
 
-    def reply(heard: Transcript) -> str | None:
-        _notice(f"You said: {heard.text}")
-        answer = app.submit_text(heard.text, source="wake_word") or _NO_ANSWER[heard.language]
-        _notice(f"SAM: {answer}")
-        return answer if speak else None
+    def warn(text: str) -> None:
+        _notice(f"Warning: {text}")
 
-    session = app.create_standby(
-        reply=reply, on_change=on_change, on_problem=lambda text: _notice(f"Warning: {text}")
-    )
+    def reply(heard: Transcript) -> str | SpokenAnswer | None:
+        _notice(f"You said: {heard.text}")
+        answer: str | SpokenAnswer | None
+        if app.text_handler is not None:
+            answer = app.submit_text(heard.text, source="wake_word")
+        else:
+            answer = app.answer_aloud(
+                heard, on_sentence=lambda text: _notice(f"SAM: {text}"), on_problem=warn
+            )
+        if answer is None:
+            answer = _NO_ANSWER[heard.language]
+        if isinstance(answer, str):
+            _notice(f"SAM: {answer}")
+        return answer
+
+    session = app.create_standby(reply=reply, on_change=on_change, on_problem=warn)
 
     def work() -> None:
         try:
