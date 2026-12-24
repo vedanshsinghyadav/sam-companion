@@ -49,7 +49,8 @@ class BargeIn:
         self._recent = bytearray()
         self._played: deque[tuple[float, float]] = deque()  # (time, loudness) of SAM's voice
         self._first_play: float | None = None
-        self._ignore_phrase_until = 0.0
+        self._ignore_phrase_until = float("-inf")
+        self._heard_phrase = False
         self._echo = 0.0  # Loudness at the microphone for loudness 1 played.
         self._room = 1.0
         self._loud: deque[bool] = deque(maxlen=_NEEDED + 1)
@@ -66,8 +67,15 @@ class BargeIn:
             (now + i / clip.sample_rate, _level(samples[i : i + size]))
             for i in range(0, len(samples), size)
         )
-        if self._mode == "wake_word" and self._says_phrase(samples, clip.sample_rate):
-            self._ignore_phrase_until = now + clip.duration_s + _ECHO_TAIL_S
+        if self._mode == "wake_word":
+            says_phrase = self._says_phrase(samples, clip.sample_rate)
+            # That used up the detector's memory, and the user may be in the middle of the
+            # phrase right now, so it listens to the last moments again.
+            again = self._detector.process(bytes(self._recent)) is not None
+            if says_phrase:
+                self._ignore_phrase_until = now + clip.duration_s + _ECHO_TAIL_S
+            elif again and now > self._ignore_phrase_until + _KEEP_S:
+                self._heard_phrase = True
 
     def _says_phrase(self, samples: Any, rate: int) -> bool:
         """SAM may say her own name, or a word that sounds like it."""
@@ -88,9 +96,8 @@ class BargeIn:
         self._recent += pcm
         del self._recent[: -int(_KEEP_S * self._rate) * BYTES_PER_SAMPLE]
         if self._mode == "wake_word":
-            return self._detector.process(pcm) is not None and (
-                self._clock() >= self._ignore_phrase_until
-            )
+            found = self._detector.process(pcm) is not None
+            return self._heard_phrase or (found and self._clock() >= self._ignore_phrase_until)
         self._waiting += pcm
         heard = False
         while len(self._waiting) >= self._frame:
