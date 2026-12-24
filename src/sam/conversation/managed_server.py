@@ -55,9 +55,11 @@ class ManagedServerModel:
         keep_loaded_s: float = 300.0,
         free_gpu_mb: Callable[[], float | None] = no_gpu,
         free_ram_mb: Callable[[], float] = lambda: _NO_LIMIT,
+        paused: str = "",
         command: Sequence[str] = (),
     ) -> None:
         self.name = name
+        self._paused = paused  # Why this model may not be used now, for example gaming mode.
         self.program = models_dir / SERVER_DIR / _PROGRAM
         self.model_file = models_dir / f"{name}.gguf"
         self._context_tokens = context_tokens
@@ -94,6 +96,8 @@ class ManagedServerModel:
         return size // 2**20 + _EXTRA_MB
 
     def problem(self) -> str | None:
+        if self._paused:
+            return self._paused
         if missing := self.missing():
             return f"The AI model '{self.name}' is not installed. Missing: {', '.join(missing)}."
         return None if self.is_loaded else self._memory_problem()[0]
@@ -113,17 +117,12 @@ class ManagedServerModel:
     # Use
 
     def prepare(self) -> None:
-        """Begin loading in the background, for example while the user still speaks."""
-
-        def load() -> None:
-            try:
-                self._enter()
-            except ModelUnavailableError:
-                return  # The real request reports it.
-            self._leave()
-
-        if not self.is_loaded:
-            threading.Thread(target=load, name="sam-model-load", daemon=True).start()
+        """Start the process, which then loads the model by itself."""
+        try:
+            self._enter()
+        except ModelUnavailableError:
+            return  # The real request reports it.
+        self._leave()
 
     def stream(
         self, messages: Sequence[Message], limits: GenerationLimits, cancelled: Cancellation
@@ -156,6 +155,8 @@ class ManagedServerModel:
                 self._timer.start()
 
     def _start(self) -> LocalServerModel:
+        if self._paused:
+            raise ModelUnavailableError(self._paused)
         if missing := self.missing():
             raise ModelUnavailableError(
                 f"The AI model '{self.name}' is not installed. Missing: {', '.join(missing)}. "
