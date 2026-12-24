@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from sam.core.errors import SamError
@@ -17,21 +17,26 @@ MAX_NOTE_CHARS = 300
 # Measured with 10 notes: 9 of 10 questions found their note, and most other talk found none.
 _MIN_SCORE = 0.21
 # Notes are repeated aloud and given to the language model, so logins and card numbers do not
-# belong there. V3 itself refuses only machine-made keys.
+# belong there. V3 itself refuses only machine-made keys. Any note that mentions a login is
+# refused: in "mera password sunshine hai" nothing else shows which word is the password.
 _LOGIN_RE = re.compile(
-    r"\b(?:password|passcode|passwd|pin|otp|cvv|upi pin)\b|पासवर्ड|पासकोड|ओटीपी|(?:^|\s)पिन(?=\s|$)",
+    r"\b(?:pass ?words?|pass ?codes?|pass ?phrases?|passwd|pins?(?! ?code)|otps?|cvv|cvc|"
+    r"(?:security|login|verification|recovery|backup|secret) codes?|(?:recovery|seed) phrases?|"
+    r"(?:api|secret|private|access) keys?|"
+    r"(?:card|account|aadh?aa?r|pan) (?:number|no|nambar))\b|"
+    r"पास ?वर्ड|पास ?कोड|ओ ?टी ?पी|सी ?वी ?वी|(?:^|\s)पिन(?=\s|$)(?! ?कोड)|"
+    r"(?:कार्ड|खाता|अकाउंट|आधार|पैन) (?:नंबर|नम्बर|संख्या)",
     re.IGNORECASE,
 )
-_VALUE_RE = re.compile(r"\d|[=:]\s*\S|\b(?:is|hai)\s+(?!not\b|hard\b|easy\b|long\b|weak\b)\S", re.I)
-_LONG_NUMBER_RE = re.compile(r"(?:\d[ -]?){12,}")
+_LONG_NUMBER_RE = re.compile(r"(?:\d[ ./-]?){12,}")
 
 
 def is_secret(text: str) -> bool:
-    """True for a login with its value, a card-like number, or a machine-made key."""
+    """True if the text is about a login, or holds a card-like number or a machine-made key."""
     return bool(
         contains_secret_like_material(text)
         or _LONG_NUMBER_RE.search(text)
-        or (_LOGIN_RE.search(text) and _VALUE_RE.search(text))
+        or _LOGIN_RE.search(text)
     )
 
 
@@ -47,13 +52,16 @@ class MemoryLink:
     A memory problem never stops a conversation: SAM then answers without her notes.
     """
 
-    def __init__(self, manager: MemoryManager | None, *, enabled: bool = True) -> None:
+    def __init__(
+        self, manager: MemoryManager | None, *, enabled: Callable[[], bool] = lambda: True
+    ) -> None:
+        """`enabled` is asked at every use, so turning memory off works at once."""
         self._manager = manager
         self._enabled = enabled
 
     def available(self) -> str:
         """Return `ready`, or why memory is not used. Creates and unlocks nothing."""
-        if self._manager is None or not self._enabled:
+        if self._manager is None or not self._enabled():
             return "off"
         if self._manager.incognito:
             return "incognito"
@@ -104,5 +112,7 @@ def _notes(records: Iterable[MemoryRecord]) -> list[str]:
     return [
         record.payload.text[:MAX_NOTE_CHARS]
         for record in records
-        if record.user_approved and record.privacy_level == "private"
+        if record.user_approved
+        and record.privacy_level == "private"
+        and not is_secret(record.payload.text)  # `sam memory create` accepts such notes.
     ]

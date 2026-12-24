@@ -62,7 +62,7 @@ def test_only_a_yes_stores_a_note(store: MemoryManager) -> None:
     assert chat.model.seen == [], "no language model decides what is stored"
 
 
-@pytest.mark.parametrize("answer", ["no", "नहीं", "Tell me a joke", "haan lekin baad mein"])
+@pytest.mark.parametrize("answer", ["no", "नहीं", "Tell me a joke", "ha ha ha", "nahi, rehne do"])
 def test_anything_but_a_yes_stores_nothing(store: MemoryManager, answer: str) -> None:
     chat = Chat(MemoryLink(store))
     chat.say("yaad rakhna ki meri behen ka naam Riya hai")
@@ -88,6 +88,13 @@ def test_ordinary_talk_is_never_stored(store: MemoryManager) -> None:
         "my PIN is 4321",
         "my card number is 4111 1111 1111 1111",
         "my key is ghp_" + "a" * 30,
+        "mera wifi password sunshine hai",
+        "मेरा पासवर्ड सनशाइन है",
+        "my password sunshine",
+        "mera ATM pin one two three four hai",
+        "my passphrase is correct horse battery",
+        "my card is 4111.1111.1111.1111",
+        "मेरा पिन एक दो तीन चार है",
     ],
 )
 def test_logins_and_secret_numbers_are_refused(store: MemoryManager, secret: str) -> None:
@@ -98,7 +105,9 @@ def test_logins_and_secret_numbers_are_refused(store: MemoryManager, secret: str
     assert not MemoryLink(store).save(secret).ok
 
 
-@pytest.mark.parametrize("text", ["I forgot my password yesterday", "my flat number is 402"])
+@pytest.mark.parametrize(
+    "text", ["my flat number is 402", "mera pin code 226001 hai", "I like opinions"]
+)
 def test_harmless_notes_are_not_refused(text: str) -> None:
     assert not is_secret(text)
 
@@ -155,7 +164,7 @@ def test_memory_that_was_never_set_up_is_not_created(tmp_path: Path) -> None:
 
 def test_memory_can_be_switched_off(store: MemoryManager) -> None:
     _add(store, "my exam is on Monday")
-    chat = Chat(MemoryLink(store, enabled=False))
+    chat = Chat(MemoryLink(store, enabled=lambda: False))
     chat.say("When is my exam?")
     assert "Monday" not in chat.model.system
     assert "turned off" in chat.say("Remember that I like tea")
@@ -184,3 +193,66 @@ def test_a_waiting_note_does_not_move_to_another_session(store: MemoryManager) -
     chat.session = chat.engine.new_session()
     chat.say("yes")
     assert _texts(store) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["Yes, please.", "Yes, sure.", "Haan, kar do.", "हाँ, कर दो।", "हाँ, रख लो।", "Yes Sam", "Yup",
+     "जी", "yes yes", "Haan bilkul", "Haan, yaad rakho.", "हाँ, याद रखो।", "of course", "kar do"],
+)  # fmt: skip
+def test_natural_ways_to_say_yes(store: MemoryManager, answer: str) -> None:
+    chat = Chat(MemoryLink(store))
+    chat.say("Remember that I am vegetarian")
+    chat.say(answer)
+    assert _texts(store) == ["I am vegetarian"]
+
+
+def test_an_unclear_yes_is_asked_again(store: MemoryManager) -> None:
+    chat = Chat(MemoryLink(store))
+    chat.say("Remember that I am vegetarian")
+    assert "I am vegetarian?" in chat.say("yes but later")
+    assert _texts(store) == []
+    chat.say("yes")
+    assert _texts(store) == ["I am vegetarian"]
+
+
+@pytest.mark.parametrize("heard", ["", "Should I remember"])
+def test_a_yes_counts_only_after_the_whole_question_was_heard(
+    store: MemoryManager, heard: str
+) -> None:
+    chat = Chat(MemoryLink(store))
+    reply = chat.engine.ask(chat.session, "Remember that Riya is moving out")
+    list(reply)
+    reply.close(heard=heard)
+    chat.say("ok")
+    assert _texts(store) == []
+
+
+def test_a_late_yes_does_not_count(store: MemoryManager) -> None:
+    now = [0.0]
+    engine = ConversationEngine(
+        [FakeModel()], CONSTITUTION, memory=MemoryLink(store), clock=lambda: now[0]
+    )
+    session = engine.new_session()
+    for text, seconds in (("Remember that I like tea", 0.0), ("yes", 121.0)):
+        now[0] = seconds
+        with engine.ask(session, text) as reply:
+            list(reply)
+    assert _texts(store) == []
+
+
+def test_remember_this_means_the_last_message(store: MemoryManager) -> None:
+    chat = Chat(MemoryLink(store))
+    assert "What should I remember?" in chat.say("Remember this")
+    chat.say("I moved to Lucknow last week")
+    assert "I moved to Lucknow last week?" in chat.say("remember this")
+    chat.say("yes")
+    assert _texts(store) == ["I moved to Lucknow last week"]
+
+
+def test_a_login_saved_with_the_memory_command_stays_private(store: MemoryManager) -> None:
+    _add(store, "wifi password is hunter2")
+    chat = Chat(MemoryLink(store))
+    assert "hunter2" not in chat.say("What do you remember about me?")
+    chat.say("What is my wifi password?")
+    assert "hunter2" not in chat.model.system

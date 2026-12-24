@@ -23,6 +23,7 @@ def create_engine(
     memory: MemoryManager | None = None,
     free_gpu_mb: Callable[[], float | None],
     free_ram_mb: Callable[[], float],
+    memory_on: Callable[[], bool] = lambda: True,
 ) -> ConversationEngine:
     """Use the user's own server first, if one is set, then the installed models in order."""
     cfg = config.get("conversation", {})
@@ -49,7 +50,9 @@ def create_engine(
     return ConversationEngine(
         models,
         constitution,
-        memory=MemoryLink(memory, enabled=bool(cfg.get("use_memory", True))),
+        memory=MemoryLink(
+            memory, enabled=lambda: bool(cfg.get("use_memory", True)) and memory_on()
+        ),
         settings=EngineSettings(
             context_tokens=context_tokens,
             max_reply_tokens=int(cfg.get("max_reply_tokens", 320)),

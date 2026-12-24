@@ -152,14 +152,18 @@ class SamApp:
         self._voice_session = None
         self._conversation = None
         if self.constitution is not None:
-            self._conversation = create_engine(
-                self.config,
-                self.paths.data_dir / "models" / "chat",
-                self.constitution,
-                memory=self.memory_manager,
-                free_gpu_mb=self._free_gpu_mb,
-                free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
-            )
+            try:
+                self._conversation = create_engine(
+                    self.config,
+                    self.paths.data_dir / "models" / "chat",
+                    self.constitution,
+                    memory=self.memory_manager,
+                    free_gpu_mb=self._free_gpu_mb,
+                    free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
+                    memory_on=lambda: self.registry.get("memory").enabled,
+                )
+            except ConversationError as exc:  # The rest of SAM works without it.
+                self.startup_warnings.append(f"Conversation is off: {exc}")
 
         # 5. Discover and register V1 built-in modules safely (no untrusted plugin execution)
         for builtin_mod in self.discover_builtin_modules():
