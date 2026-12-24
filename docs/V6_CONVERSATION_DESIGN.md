@@ -42,8 +42,10 @@ These work the same by voice and by typing, and never depend on what a model wri
 | Say | What happens |
 |---|---|
 | "New conversation" / "Nayi baat shuru karo" | The conversation is forgotten |
-| "Remember that my exam is on Monday" / "Yaad rakhna ki …" | SAM repeats the note and asks. Only a clear yes saves it. |
+| "Remember that my exam is on Monday" / "Yaad rakhna ki …" | SAM repeats the note and asks. Only a clear yes within 2 minutes saves it. |
+| "Remember this" | The same for your last message |
 | "What do you remember about me?" / "Mere baare mein kya yaad hai?" | SAM reads the saved notes |
+| "Reply in Hindi" / "English mein baat karo" | SAM keeps that language until you ask for another |
 | "Give an example" without a topic | SAM asks "About what?" |
 
 ## A spoken conversation
@@ -57,7 +59,7 @@ STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING ─► speaking 
 - **End of a message:** 1.2 s of silence, as in V5.
 - **Unfinished sentences:** After "Explain Python and …" SAM listens for 3 s more and joins both parts. If nothing follows, she answers what she has.
 - **Follow-ups:** After an answer SAM listens for 8 s without a wake phrase, then returns to standby.
-- **Speaking starts early:** The first sentence is spoken while the rest is still being written.
+- **Speaking starts early:** The first sentence is spoken while the rest is still being written. Until then the microphone stays closed.
 - **One answer per message.** A new message ends the previous answer.
 
 ### Interrupting SAM
@@ -121,8 +123,10 @@ sam chat / standby ─► SamApp ─► ConversationEngine ─► ChatModel ─�
 ## Privacy and safety
 
 - **Conversations are kept in RAM only.** They are not saved, logged, or sent to another computer.
-- **Nothing is remembered without a yes** to the exact note. Logins with their value, card-like numbers, and keys are refused, because notes are read aloud and shown to the model. The check knows common wordings only.
-- Only approved long-term notes that are not marked sensitive are used, at most three that fit the message. In incognito mode, and with `use_memory: false`, memory is neither read nor written.
+- **Nothing is remembered without a yes** to the exact note, and only after you heard the whole question. "Yes, but later" is not a yes.
+- **Notes about passwords, PINs, or card and account numbers are refused,** even harmless ones, because notes are read aloud and shown to the model. Older notes of this kind, saved with `sam memory`, are not used in conversations. The check knows common wordings only.
+- Only approved long-term notes that are not marked sensitive are used, at most three that fit the message. In incognito mode, with `use_memory: false`, and while the memory module is off, memory is neither read nor written.
+- **Your own server:** SAM connects to this computer only, but cannot see what your server does with the text. Ollama's cloud models are refused by name.
 - **Model process:** listens on `127.0.0.1` only, needs a random key that changes at every start, and runs with `--offline`. Its messages are discarded, because they could repeat the conversation. Other programs of the same Windows user could still read its memory; no program can prevent that.
 - **A stored note cannot give orders.** Notes reach the model as marked information on one line each. A language model can still be misled, which is one more reason why its text is never executed.
 - **Microphone:** Every state with an open microphone is shown. Mute closes it at any moment, also while SAM speaks.
@@ -169,6 +173,7 @@ Notes are matched by similar words, not by meaning: "koi achhi movie batao" did 
 - Hindi and Hinglish speech recognition has the limits listed in the [V4 design](V4_VOICE_DESIGN.md#known-limits).
 - Anyone near the microphone can continue a conversation. SAM does not recognize who is speaking.
 - One conversation at a time.
+- If the microphone fails right after unmuting, the screen still says "muted" next to the error until it works again. It is closed in that case.
 
 ## Open checks
 
