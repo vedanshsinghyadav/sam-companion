@@ -1,8 +1,9 @@
 """Adapter for a language model served on this computer.
 
 It speaks the common chat format of llama.cpp's `llama-server`, Ollama, and LM Studio, so
-the user may choose any of them. Only loopback addresses are accepted: conversation text
-cannot leave this computer through this adapter. It ignores proxy settings on purpose.
+the user may choose any of them. It connects only to this computer and ignores proxy settings
+on purpose. What the user's own server does with the text is up to that server: Ollama, for
+example, sends it to the internet for its cloud models, so the settings refuse those names.
 """
 
 from __future__ import annotations
