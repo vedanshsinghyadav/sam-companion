@@ -3,7 +3,7 @@
 SAM understands a message in its context, answers in the user's language, and can hold a spoken conversation. Everything runs on this computer.
 
 > **Status:** in development, not released.
-> **Not verified yet:** the quality of real answers, and conversations with a real voice and microphone. See [Open checks](#open-checks).
+> **Partly verified:** one short conversation with a real voice worked. Interruptions by a real voice and longer use are not verified. See [Open checks](#open-checks).
 
 | | |
 |---|---|
@@ -196,6 +196,7 @@ Notes are matched by similar words, not by meaning: "koi achhi movie batao" did 
 ## Open checks
 
 - [x] Download the model and measure speed and memory.
-- [ ] Is the Hindi, Hinglish, and English of real answers natural? A person must judge.
-- [ ] A spoken conversation with a real voice, with follow-ups and interruptions, on speakers and on headphones.
+- [x] Is the Hindi, Hinglish, and English of real answers natural? The user said on 2026-12-25 that it sounds good, after a few short answers.
+- [x] A short conversation with a real voice: four questions in a row, three of them without a wake phrase. All were understood well enough to answer.
+- [ ] Interrupting SAM with a real voice, on speakers and on headphones.
 - [ ] One hour of use.
