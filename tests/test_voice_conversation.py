@@ -1,0 +1,348 @@
+"""V6.2, V6.5, and V6.9: turns, unfinished sentences, follow-ups, and interruptions."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from typing import Any
+
+import numpy as np
+import pytest
+
+from sam.conversation.intents import is_unfinished
+from sam.voice.activation import ActivationState
+from sam.voice.barge_in import BargeIn
+from sam.voice.errors import AudioDeviceError, VoiceInputError
+from sam.voice.interfaces import AudioClip
+from sam.voice.manager import VoiceManager
+from sam.voice.standby import StandbySession, StandbySettings
+from test_voice_standby import COMMAND, Rig
+from voice_fakes import (
+    QUIET,
+    SPEECH,
+    WAKE,
+    FakeDetector,
+    FakeEngine,
+    FakeSpeaker,
+    ScriptedMicrophone,
+)
+
+S = ActivationState
+TALK = [*[QUIET] * 3, *[SPEECH] * 5, *[QUIET] * 14]  # A message without a wake phrase.
+
+
+class Answer:
+    """An answer that arrives sentence by sentence and records how it ended."""
+
+    def __init__(self, *texts: str, wait: bool = False) -> None:
+        self.texts = texts
+        self.cancelled = threading.Event()
+        self.wait = wait  # After the texts, more would come: only `cancel` ends it.
+        self.closed: list[tuple[list[str], bool]] = []
+
+    def sentences(self) -> Iterator[str]:
+        yield from self.texts
+        if self.wait:
+            assert self.cancelled.wait(5)
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+
+    def close(self, spoken: Sequence[str], *, complete: bool) -> None:
+        self.closed.append((list(spoken), complete))
+
+
+class Talk(Rig):
+    """A rig whose transcripts and answers are scripted."""
+
+    def __init__(self, script: list[Any], texts: list[str], answers: list[Any], **s: Any) -> None:
+        super().__init__(script, **s)
+        old = self.session
+        self.session = StandbySession(
+            self.manager, self.detector, self.controller, old.settings,
+            reply=self._answer_next, on_problem=self.problems.append, is_unfinished=is_unfinished,
+        )
+        self.texts, self.answers = texts, answers
+        recognize = self.stt.transcribe
+
+        def transcribe(clip: AudioClip, *, language: str | None = None) -> Any:
+            self.stt.text = self.texts.pop(0) if self.texts else ""
+            return recognize(clip, language=language)
+
+        self.stt.transcribe = transcribe  # type: ignore[method-assign]
+        self.until = lambda: self.states[-1:] == [S.STANDBY] and len(self.states) > 1
+
+    def _answer_next(self, heard: Any) -> Any:
+        self._reply(heard)
+        return self.answers.pop(0) if self.answers else None
+
+
+# Turns
+
+
+def test_a_follow_up_needs_no_wake_phrase() -> None:
+    rig = Talk([*COMMAND, *[QUIET] * 8, *TALK], ["one", "two"], ["a", "b"], follow_up_s=1.0).run()
+    assert rig.heard == ["one", "two"]
+    assert rig.states == [
+        S.STANDBY, S.WAKE_DETECTED,
+        S.LISTENING, S.PROCESSING, S.SPEAKING,
+        S.LISTENING, S.PROCESSING, S.SPEAKING,
+        S.LISTENING, S.RETURNING, S.STANDBY, S.DISABLED,
+    ]  # fmt: skip
+    assert rig.problems == [], "silence after an answer is normal"
+
+
+def test_a_sentence_that_stops_midway_is_continued() -> None:
+    script = [*COMMAND, *[QUIET] * 8, *TALK]
+    rig = Talk(script, ["Explain Python and", "Java."], ["ok"]).run()
+    assert rig.heard == ["Explain Python and Java."]
+    assert rig.states.count(S.SPEAKING) == 1, "one message gets one answer"
+
+
+def test_an_unfinished_sentence_is_answered_if_nothing_follows() -> None:
+    rig = Talk([*COMMAND], ["Explain Python and"], ["ok"], unfinished_wait_s=0.5).run()
+    assert rig.heard == ["Explain Python and"]
+    assert len(rig.speaker.played) == 2
+
+
+def test_silence_after_the_phrase_is_explained() -> None:
+    rig = Talk([WAKE], [], [], start_timeout_s=1.0).run()
+    assert rig.problems == ["Nothing was heard after the wake phrase."]
+
+
+def test_both_speech_models_stay_loaded_only_with_enough_memory() -> None:
+    for free_mb, loads in ((8_000, 1), (1_400, 2)):
+        script = [*COMMAND, *[QUIET] * 8, *TALK]
+        rig = Talk(script, ["one", "two"], ["a", "b"], follow_up_s=1.0, free_mb=free_mb).run()
+        assert rig.heard == ["one", "two"]
+        assert rig.tts.loads == loads
+        assert not rig.manager.keep_both_loaded
+
+
+def test_a_growing_answer_is_spoken_and_closed() -> None:
+    answer = Answer("One.", "Two.")
+    rig = Talk([*COMMAND], ["hi"], [answer]).run()
+    assert len(rig.speaker.played) == 4
+    assert answer.closed == [(["One.", "Two."], True)]
+
+
+def test_an_unspeakable_sentence_is_skipped() -> None:
+    answer = Answer("One.", "bad", "Two.")
+    rig = Talk([*COMMAND], ["hi"], [answer])
+    say = rig.tts.synthesize
+
+    def synthesize(text: str) -> Iterator[AudioClip]:
+        if text == "bad":
+            raise VoiceInputError("no")
+        return say(text)
+
+    rig.tts.synthesize = synthesize  # type: ignore[method-assign]
+    rig.run()
+    assert answer.closed == [(["One.", "Two."], True)]
+    assert rig.problems == []
+
+
+@pytest.mark.parametrize("how", ["mute", "cancel", "stop"])
+def test_the_user_can_end_a_growing_answer(how: str) -> None:
+    answer = Answer("One.", wait=True)
+    rig = Talk([*COMMAND], ["hi"], [answer], follow_up_s=5.0)
+
+    def act() -> None:
+        assert rig.tts.entered.wait(5)
+        getattr(rig.session, how)()
+        if how == "mute":
+            assert not rig.mic.is_recording
+            rig.session.unmute()
+
+    threading.Thread(target=act).start()
+    started = time.monotonic()
+    rig.run()
+    assert time.monotonic() - started < 4
+    assert answer.closed[0][1] is False
+    assert S.LISTENING not in rig.states[3:], "a cancel ends the whole conversation"
+
+
+# Interruptions
+
+
+def test_a_wake_phrase_interrupts_the_answer() -> None:
+    first = Answer("One.", "Two.", wait=True)
+    rig = Talk([], ["one", "two"], [first, "ok"], barge_in="wake_word")
+    rig.tts.piece_seconds = 0.2
+    rig.mic.script = [*COMMAND, *[QUIET] * 8, *TALK[:1], WAKE, *TALK]
+    rig.run()
+    assert rig.heard == ["one", "two"]
+    assert first.closed[0][1] is False
+    assert first.cancelled.is_set()
+    at = rig.states.index(S.INTERRUPTIBLE)
+    assert rig.states[at : at + 3] == [S.INTERRUPTIBLE, S.LISTENING, S.PROCESSING]
+    assert S.SPEAKING not in rig.states
+    # Standby with the first command, two answers, standby. The second command opened nothing.
+    assert rig.mic.opened == 4
+
+
+def test_repeated_interruptions() -> None:
+    answers: list[Any] = [Answer("One.", wait=True) for _ in range(4)]
+    kept = list(answers)
+    rig = Talk([], ["a", "b", "c", "d", "e"], [*answers, "ok"], barge_in="wake_word")
+    rig.mic.script = [*COMMAND, *[QUIET] * 8, *[QUIET, WAKE, *TALK] * 4]
+    rig.run()
+    assert rig.heard == ["a", "b", "c", "d", "e"]
+    assert all(a.closed == [(a.closed[0][0], False)] for a in kept)
+
+
+def test_silence_after_an_interruption_returns_to_standby() -> None:
+    answer = Answer("One.", wait=True)
+    rig = Talk([], ["a"], [answer], barge_in="wake_word", start_timeout_s=1.0)
+    rig.mic.script = [*COMMAND, *[QUIET] * 8, WAKE]
+    rig.run()
+    assert rig.heard == ["a"]
+    assert rig.states[-3:] == [S.RETURNING, S.STANDBY, S.DISABLED]
+
+
+def test_mute_closes_the_microphone_during_an_answer() -> None:
+    answer = Answer("One.", wait=True)
+    rig = Talk([], ["a"], [answer], barge_in="wake_word")
+    closed: list[bool] = []
+
+    def mute() -> None:
+        closed.append(rig.mic.is_recording)
+        rig.session.mute()
+        closed.append(rig.mic.is_recording)
+        rig.session.stop()
+
+    rig.mic.script = [*COMMAND, *[QUIET] * 8, mute, WAKE]
+    rig.run()
+    assert closed == [True, False]
+    assert answer.closed[0][1] is False
+
+
+@pytest.mark.parametrize("when", ["opening", "listening"])
+def test_without_a_microphone_the_answer_is_still_spoken(when: str) -> None:
+    rig = Talk([], ["a"], [Answer("One.")], barge_in="wake_word")
+    rig.mic.script = [*COMMAND, *[QUIET] * 8, AudioDeviceError("Gone.")]
+    if when == "opening":
+        rig.mic.script = [*COMMAND, *[QUIET] * 8]
+        start = rig.mic.start
+
+        def fail_second(*, rolling: bool = False) -> None:
+            if rig.mic.opened == 1:
+                rig.mic.opened += 1
+                raise AudioDeviceError("Gone.")
+            start(rolling=rolling)
+
+        rig.mic.start = fail_second  # type: ignore[method-assign]
+    rig.run()
+    assert len(rig.speaker.played) == 2
+    assert rig.problems == ["Gone."]
+
+
+# The detector for interruptions
+
+RATE = 16_000
+
+
+def _tone(seconds: float, level: float) -> bytes:
+    wave = np.sin(np.arange(int(seconds * RATE)) * 0.2) * level * 2**0.5
+    return (wave * 32767).astype("<i2").tobytes()
+
+
+class Room:
+    """Plays a clip and feeds the microphone, with a clock that follows the audio."""
+
+    def __init__(self, mode: str, *, voice: bool = True) -> None:
+        self.now = 100.0
+        self.checked = 0
+        self.detector = FakeDetector()
+        self.barge = BargeIn(
+            mode,
+            sample_rate=RATE,
+            detector=self.detector,
+            find_speech=self._find,
+            clock=lambda: self.now,
+        )
+        self.voice = voice
+
+    def _find(self, _clip: AudioClip) -> list[tuple[float, float]]:
+        self.checked += 1
+        return [(0.0, 1.0)] if self.voice else []
+
+    def play(self, seconds: float, level: float = 0.1) -> None:
+        self.barge.playing(AudioClip(_tone(seconds, level), RATE))
+
+    def hear(self, seconds: float, level: float) -> bool:
+        heard = False
+        for _ in range(round(seconds * 10)):
+            self.now += 0.1
+            heard = self.barge.hear(_tone(0.1, level)) or heard
+        return heard
+
+
+def test_her_own_echo_is_not_an_interruption() -> None:
+    room = Room("speech")
+    room.play(3.0)
+    assert not room.hear(3.0, 0.02)
+
+
+def test_a_voice_above_the_echo_interrupts() -> None:
+    room = Room("speech")
+    room.play(3.0)
+    assert not room.hear(1.0, 0.005)
+    assert room.hear(0.5, 0.05)
+    assert len(room.barge.start_of_speech()) <= RATE * 2
+
+
+def test_a_loud_noise_that_is_not_a_voice_does_not_interrupt() -> None:
+    room = Room("speech", voice=False)
+    room.play(3.0)
+    room.hear(1.0, 0.001)
+    assert not room.hear(1.0, 0.1)
+    assert room.checked > 0
+
+
+def test_a_short_knock_does_not_interrupt() -> None:
+    room = Room("speech")
+    room.play(3.0)
+    room.hear(1.0, 0.001)
+    assert not room.hear(0.2, 0.2)
+    assert not room.hear(0.5, 0.001)
+
+
+def test_the_phrase_in_her_own_words_is_ignored() -> None:
+    room = Room("wake_word")
+    hears = room.detector.process
+    room.detector.process = lambda _pcm: "sam"  # type: ignore[method-assign,assignment]
+    room.play(1.0)
+    room.detector.process = hears  # type: ignore[method-assign]
+    assert not room.barge.hear(WAKE)
+    room.now += 2.0
+    assert room.barge.hear(WAKE)
+
+
+def test_the_phrase_interrupts_when_she_does_not_say_it() -> None:
+    room = Room("wake_word")
+    room.play(1.0)
+    assert not room.barge.hear(QUIET)
+    assert room.barge.hear(WAKE)
+
+
+# The manager
+
+
+def test_the_open_microphone_can_be_taken_over_only_while_open() -> None:
+    mic = ScriptedMicrophone([])
+    manager = VoiceManager(
+        stt=FakeEngine("ears"), tts=FakeEngine("mouth"), microphone=mic, speaker=FakeSpeaker()
+    )
+    assert manager.hear_interruption() == b""
+    with pytest.raises(AudioDeviceError):
+        manager.continue_recording()
+    assert manager.state == "idle"
+    manager.open_for_interruption()
+    assert manager.hear_interruption() == QUIET
+    manager.continue_recording()
+    assert manager.state == "recording"
+    manager.cancel_recording()
+    assert (manager.state, mic.is_recording) == ("idle", False)
+    assert StandbySettings().barge_in == "off"
