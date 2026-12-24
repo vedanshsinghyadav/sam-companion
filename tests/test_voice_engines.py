@@ -1,0 +1,225 @@
+"""Speech engine adapter tests. Real models are used only when SAM_VOICE_MODELS is set."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from sam.voice.errors import VoiceBackendError, VoiceInputError
+from sam.voice.interfaces import AudioClip, SpeechToText, TextToSpeech
+from sam.voice.stt import FasterWhisperStt
+from sam.voice.tts import KokoroTts, PiperTts, split_text
+from voice_fakes import SPOKEN, clip
+
+HINDI = "नमस्ते, आप कैसे हैं?"
+
+
+def test_adapters_follow_the_interfaces(tmp_path: Path) -> None:
+    assert isinstance(FasterWhisperStt(tmp_path), SpeechToText)
+    assert isinstance(KokoroTts(tmp_path), TextToSpeech)
+    assert isinstance(PiperTts(tmp_path), TextToSpeech)
+
+
+def test_missing_files_are_listed_without_loading(tmp_path: Path) -> None:
+    stt = FasterWhisperStt(tmp_path, model="base")
+    assert any("model.bin" in gap for gap in stt.missing())
+    assert any("tokenizer.json" in gap for gap in stt.missing())
+    assert any("voices-v1.0.bin" in gap for gap in KokoroTts(tmp_path).missing())
+    assert any(".onnx.json" in gap for gap in PiperTts(tmp_path).missing())
+    assert not stt.is_loaded
+
+
+def test_using_an_unloaded_engine_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(VoiceBackendError):
+        FasterWhisperStt(tmp_path).transcribe(clip())
+    with pytest.raises(VoiceBackendError):
+        list(KokoroTts(tmp_path).synthesize("hello"))
+
+
+def test_text_is_split_by_sentence_and_language() -> None:
+    assert split_text("Hello there. नमस्ते दोस्त।") == [
+        [("en", "Hello there.")],
+        [("hi", "नमस्ते दोस्त।")],
+    ]
+    assert split_text("मुझे project complete करना है") == [
+        [("hi", "मुझे"), ("en", "project complete"), ("hi", "करना है")]
+    ]
+    assert split_text("2026 में") == [[("hi", "2026 में")]]
+    assert split_text("42") == [[("en", "42")]]
+
+
+def test_long_text_is_cut_into_short_pieces() -> None:
+    pieces = split_text("word " * 500)
+    assert len(pieces) > 5
+    assert all(sum(len(words) for _, words in runs) <= 230 for runs in pieces)
+    assert sum(len(words.split()) for runs in pieces for _, words in runs) == 500
+
+
+@pytest.mark.parametrize("text", ["...", "🙂🙂", "?!"])
+def test_text_without_words_is_refused(text: str) -> None:
+    with pytest.raises(VoiceInputError, match="nothing to pronounce"):
+        split_text(text)
+
+
+def test_unsupported_letters_are_refused_without_repeating_them() -> None:
+    with pytest.raises(VoiceInputError, match="cannot speak") as caught:
+        split_text("hello こんにちは")
+    assert "こ" not in str(caught.value)
+
+
+class _FakeWhisper:
+    created: list[dict[str, Any]] = []
+    probs = [("ur", 0.6), ("hi", 0.3), ("en", 0.1)]
+    error: Exception | None = None
+
+    def __init__(self, path: str, **kwargs: Any) -> None:
+        self.created.append({"path": path, **kwargs})
+
+    def transcribe(self, samples: Any, **kwargs: Any) -> Any:
+        if self.error:
+            raise self.error
+        self.created.append({"samples": samples, **kwargs})
+        language, probability = (kwargs["language"], 1.0) if kwargs["language"] else self.probs[0]
+        info = SimpleNamespace(
+            language=language, language_probability=probability, all_language_probs=self.probs
+        )
+        return iter([SimpleNamespace(text=" नमस्ते "), SimpleNamespace(text=" दोस्त")]), info
+
+
+@pytest.fixture()
+def whisper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FasterWhisperStt:
+    pytest.importorskip("numpy")
+    fake = type("Fake", (_FakeWhisper,), {"created": []})
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=fake))
+    stt = FasterWhisperStt(tmp_path, model="base")
+    stt.fake = fake  # type: ignore[attr-defined]
+    stt.load()
+    monkeypatch.setattr(stt, "_speech_parts", lambda samples: [samples] if len(samples) else [])
+    return stt
+
+
+def test_whisper_never_downloads(whisper: FasterWhisperStt) -> None:
+    whisper.load()
+    assert len(whisper.fake.created) == 1
+    assert whisper.fake.created[0]["local_files_only"] is True
+    assert "faster-whisper-base" in whisper.fake.created[0]["path"]
+
+
+def test_spoken_hindi_labelled_urdu_is_treated_as_hindi(whisper: FasterWhisperStt) -> None:
+    result = whisper.transcribe(clip(1.0))
+    assert (result.language, result.text) == ("hi", "नमस्ते दोस्त")
+    assert result.language_probability == 0.3
+    assert whisper.fake.created[-1]["language"] == "hi"
+
+
+def test_each_part_gets_its_own_language(
+    whisper: FasterWhisperStt, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = {1_000: [("en", 0.9)], 3_000: [("hi", 0.8)]}
+
+    def parts(samples: Any) -> list[Any]:
+        return [samples[:1_000], samples[1_000:4_000]]
+
+    real_transcribe = whisper.fake.transcribe
+
+    def transcribe(self: Any, samples: Any, **kwargs: Any) -> Any:
+        self.probs = answers[len(samples)]
+        return real_transcribe(self, samples, **kwargs)
+
+    monkeypatch.setattr(whisper, "_speech_parts", parts)
+    monkeypatch.setattr(whisper.fake, "transcribe", transcribe)
+    result = whisper.transcribe(clip(1.0))
+    assert result.text == "नमस्ते दोस्त नमस्ते दोस्त"
+    assert (result.language, result.language_probability) == ("hi", 0.8)
+
+
+def test_silence_is_empty(whisper: FasterWhisperStt, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(whisper, "_speech_parts", lambda _samples: [])
+    assert whisper.transcribe(clip(1.0)).is_empty
+
+
+def test_chosen_language_and_other_sample_rates(whisper: FasterWhisperStt) -> None:
+    result = whisper.transcribe(clip(1.0, rate=44_100), language="en")
+    assert result.language == "en"
+    assert len(whisper.fake.created[-1]["samples"]) == 16_000
+
+
+def test_bad_audio_and_language_are_refused(whisper: FasterWhisperStt) -> None:
+    for bad in (AudioClip(b"", 16_000), clip(0.1)):
+        with pytest.raises(VoiceInputError, match="too short"):
+            whisper.transcribe(bad)
+    with pytest.raises(VoiceInputError, match="Unsupported"):
+        whisper.transcribe(clip(), language="fr")
+
+
+def test_engine_errors_do_not_leak_speech(whisper: FasterWhisperStt) -> None:
+    whisper.fake.error = RuntimeError(SPOKEN)
+    with pytest.raises(VoiceBackendError) as caught:
+        whisper.transcribe(clip())
+    assert SPOKEN not in str(caught.value)
+    assert caught.value.__suppress_context__
+
+
+def test_load_failure_is_explained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("no CUDA")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=fail))
+    stt = FasterWhisperStt(tmp_path, device="cuda")
+    with pytest.raises(VoiceBackendError, match=r"voice\.stt\.device"):
+        stt.load()
+    assert not stt.is_loaded
+
+
+def test_speech_errors_do_not_leak_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tts = KokoroTts(tmp_path)
+
+    def fail(_runs: object) -> None:
+        raise ValueError(SPOKEN)
+
+    tts._engine = object()
+    monkeypatch.setattr(tts, "_speak", fail)
+    with pytest.raises(VoiceBackendError) as caught:
+        list(tts.synthesize("hello"))
+    assert SPOKEN not in str(caught.value)
+    tts.unload()
+    assert not tts.is_loaded
+
+
+real = pytest.mark.skipif(
+    not os.environ.get("SAM_VOICE_MODELS"), reason="set SAM_VOICE_MODELS to the models folder"
+)
+
+
+@real
+@pytest.mark.parametrize("engine", ["kokoro", "piper"])
+def test_real_voice_is_understood_by_real_recognition(engine: str) -> None:
+    models = Path(os.environ["SAM_VOICE_MODELS"])
+    tts = (KokoroTts if engine == "kokoro" else PiperTts)(models / "tts")
+    stt = FasterWhisperStt(models / "stt", model="small")  # `base` writes Hindi as Urdu.
+    if tts.missing() or stt.missing():
+        pytest.skip("voice packages or models are not installed")
+    tts.load()
+    clips = list(tts.synthesize("नमस्ते दोस्त, आज मौसम अच्छा है।"))
+    tts.unload()
+    assert all(len(set(c.pcm)) > 10 for c in clips)
+    stt.load()
+    result = stt.transcribe(AudioClip(b"".join(c.pcm for c in clips), clips[0].sample_rate))
+    stt.unload()
+    assert result.language == "hi"
+    assert "आज" in result.text
+    assert "अच्छा" in result.text
+
+
+@real
+def test_real_recognition_stays_quiet_on_silence() -> None:
+    stt = FasterWhisperStt(Path(os.environ["SAM_VOICE_MODELS"]) / "stt", model="base")
+    if stt.missing():
+        pytest.skip("voice packages or models are not installed")
+    stt.load()
+    assert stt.transcribe(AudioClip(bytes(64_000), 16_000), language="hi").is_empty
