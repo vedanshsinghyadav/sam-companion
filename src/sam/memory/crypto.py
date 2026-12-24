@@ -63,10 +63,12 @@ INFO_BIK = b"sam-backup-manifest-hmac-v1"
 # Versioned scrypt parameters and strict pre-allocation safety bounds
 BACKUP_ENVELOPE_FORMAT_VERSION = 1
 BACKUP_KDF_ALGORITHM = "scrypt"
-SCRYPT_DEFAULT_N = 32_768  # 2**15
+SCRYPT_DEFAULT_N = 131_072  # 2**17 (128 MiB with r=8); older backups store their own N
 SCRYPT_DEFAULT_R = 8
 SCRYPT_DEFAULT_P = 1
 SCRYPT_SALT_BYTES = 16
+BACKUP_PASSPHRASE_MIN_CHARS = 12
+BACKUP_PASSPHRASE_MIN_DISTINCT = 5
 SCRYPT_MIN_N = 16_384  # 2**14
 SCRYPT_MAX_N = 262_144  # 2**18
 SCRYPT_MIN_R = 1
@@ -171,6 +173,24 @@ def build_backup_envelope_aad(backup_id: str, key_version: int) -> bytes:
     if isinstance(key_version, bool) or not isinstance(key_version, int) or key_version < 1:
         raise MemoryBackupError("key_version must be a positive integer.")
     return f"backup|v{BACKUP_ENVELOPE_FORMAT_VERSION}|{backup_id}|kv{key_version}".encode()
+
+
+def validate_new_backup_passphrase(passphrase: object) -> None:
+    """Refuse trivially guessable passphrases for NEW backups.
+
+    Never apply this when opening a backup: older ones may use a shorter passphrase.
+    """
+    if not isinstance(passphrase, str) or not passphrase:
+        raise MemoryBackupError("Backup passphrase must be a non-empty string.")
+    if (
+        len(passphrase.strip()) < BACKUP_PASSPHRASE_MIN_CHARS
+        or len(set(passphrase)) < BACKUP_PASSPHRASE_MIN_DISTINCT
+    ):
+        raise MemoryBackupError(
+            f"Backup passphrase must have at least {BACKUP_PASSPHRASE_MIN_CHARS} characters, "
+            f"{BACKUP_PASSPHRASE_MIN_DISTINCT} of them different. "
+            "A few unrelated words work well."
+        )
 
 
 def _derive_scrypt_kek(
