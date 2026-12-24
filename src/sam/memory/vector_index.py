@@ -149,6 +149,11 @@ class VectorIndex:
         self.last_skipped_corrupt: int = 0
         self.last_skipped_stale: int = 0
 
+    @property
+    def is_open(self) -> bool:
+        """Return True when the SQLite vector-index connection is open."""
+        return self._conn is not None
+
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:
             raise MemoryDatabaseError("VectorIndex is closed; call open() first.")

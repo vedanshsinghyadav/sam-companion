@@ -463,6 +463,36 @@ def restrict_envelope_permissions(path: Path) -> bool:
         return False
 
 
+def restrict_directory_permissions(path: Path) -> bool:
+    """Restrict a directory ACL to the current user with inheritance (best effort)."""
+    if sys.platform != "win32":
+        try:
+            os.chmod(path, 0o700)
+            return True
+        except OSError:
+            return False
+
+    icacls = shutil.which("icacls")
+    if not icacls:
+        return False
+    username = getpass.getuser()
+    if not username:
+        return False
+    try:
+        # Fixed argv, no shell, grants inherited full control strictly to current Windows user.
+        proc = subprocess.run(  # noqa: S603  # nosec B603
+            [icacls, str(path), "/inheritance:r", "/grant:r", f"{username}:(OI)(CI)F"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            shell=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 class KeyManager:
     """Manages DPAPI-wrapped DEK envelope and derived subkeys (never exposes raw DEK)."""
 

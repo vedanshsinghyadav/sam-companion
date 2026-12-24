@@ -73,6 +73,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "personality": {"enabled": True},
         "resources": {"enabled": True},
         "diagnostics": {"enabled": True},
+        "memory": {"enabled": True},
+    },
+    "memory": {
+        "required": False,
+        "incognito": False,
+        "allow_short_term_persistence": False,
+        "vector_dim": 256,
+        "backup_retention": 5,
     },
 }
 
@@ -213,6 +221,30 @@ def validate_config(data: Any) -> list[str]:
         for mod_id, mod_cfg in modules.items():
             if not isinstance(mod_cfg, dict) or not isinstance(mod_cfg.get("enabled"), bool):
                 errors.append(f"modules.{mod_id}.enabled must be a boolean.")
+
+    # Optional in V1/V2 configs for backward compatibility.
+    memory_cfg = data.get("memory")
+    if memory_cfg is not None:
+        if not isinstance(memory_cfg, dict):
+            errors.append("memory section must be an object.")
+        else:
+            for flag in ("required", "incognito", "allow_short_term_persistence"):
+                if flag in memory_cfg and not isinstance(memory_cfg.get(flag), bool):
+                    errors.append(f"memory.{flag} must be a boolean.")
+            vec_dim = memory_cfg.get("vector_dim")
+            if vec_dim is not None and (
+                isinstance(vec_dim, bool)
+                or not isinstance(vec_dim, int)
+                or not (16 <= vec_dim <= 4096)
+            ):
+                errors.append("memory.vector_dim must be an integer between 16 and 4096.")
+            retention = memory_cfg.get("backup_retention")
+            if retention is not None and (
+                isinstance(retention, bool)
+                or not isinstance(retention, int)
+                or not (1 <= retention <= 100)
+            ):
+                errors.append("memory.backup_retention must be an integer between 1 and 100.")
 
     return errors
 

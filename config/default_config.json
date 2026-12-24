@@ -35,6 +35,14 @@
   "modules": {
     "personality": { "enabled": true },
     "resources": { "enabled": true },
-    "diagnostics": { "enabled": true }
+    "diagnostics": { "enabled": true },
+    "memory": { "enabled": true }
+  },
+  "memory": {
+    "required": false,
+    "incognito": false,
+    "allow_short_term_persistence": false,
+    "vector_dim": 256,
+    "backup_retention": 5
   }
 }

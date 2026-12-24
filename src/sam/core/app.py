@@ -16,6 +16,7 @@ from sam.core.errors import PersonalityIntegrityError, ResourceMonitorError, Sam
 from sam.core.logging_setup import close_logging, configure_logging
 from sam.core.modules import BuiltinModule, ModuleRegistry
 from sam.core.paths import ProjectPaths
+from sam.memory.manager import MemoryManager
 from sam.monitoring.resources import ResourceMonitor
 from sam.personality.loader import PersonalityConstitution, PersonalityLoader
 
@@ -39,6 +40,7 @@ class SamApp:
         self.personality_loader = personality_loader or PersonalityLoader()
         self._custom_resource_monitor = resource_monitor
         self.resource_monitor: ResourceMonitor | None = None
+        self.memory_manager: MemoryManager | None = None
         self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
         self.config: dict[str, Any] = {}
         self.config_source: str = "unloaded"
@@ -85,6 +87,18 @@ class SamApp:
         self.resource_monitor = self._custom_resource_monitor or ResourceMonitor(
             low_ram_free_mb=int(res_cfg["low_ram_free_mb"]),
             eco_on_battery=bool(res_cfg["eco_on_battery"]),
+        )
+
+        # 3b. Construct lazy MemoryManager (zero disk IO, zero DPAPI unlock at startup)
+        mem_cfg = self.config.get("memory", {})
+        self.memory_manager = MemoryManager(
+            self.paths.data_dir / "memory",
+            incognito=bool(mem_cfg.get("incognito", False)),
+            allow_init=False,
+            allow_short_term_persistence=bool(
+                mem_cfg.get("allow_short_term_persistence", False)
+            ),
+            vector_dim=int(mem_cfg.get("vector_dim", 256)),
         )
 
         # 4. Load read-only Personality Constitution (fail closed on mismatch!)
@@ -162,7 +176,38 @@ class SamApp:
                 ),
                 health_fn=lambda: {"ok": True, "running": self.running},
             ),
+            BuiltinModule(
+                module_id="memory",
+                name="Encrypted Local Memory Foundation",
+                version=__version__,
+                description=(
+                    "Lazy encrypted SQLite + vector memory store (zero auto conversation capture)."
+                ),
+                health_fn=self._memory_health_check,
+                shutdown_fn=self._shutdown_memory,
+            ),
         ]
+
+    def _memory_health_check(self) -> dict[str, object]:
+        if self.memory_manager is None:
+            return {"ok": True, "status": "disabled"}
+        st = self.memory_manager.inspect_status(verify=False)
+        rec = st["recovery_artifacts"]
+        return {
+            "ok": not rec["recovery_required"],
+            "initialized": bool(
+                st["key_envelope"]["present"]
+                and st["databases"]["primary_db_present"]
+                and st["databases"]["vector_db_present"]
+            ),
+            "incognito": bool(st["filesystem"]["incognito"]),
+            "recovery_required": bool(rec["recovery_required"]),
+            "verification": str(st["verification"]["status"]),
+        }
+
+    def _shutdown_memory(self) -> None:
+        if self.memory_manager is not None:
+            self.memory_manager.close()
 
     def _resource_health_check(self) -> dict[str, object]:
         if self.resource_monitor is None:

@@ -35,19 +35,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from sam.core.config import atomic_write_json
 from sam.memory.backup import (
     DEFAULT_BACKUP_RETENTION,
     BackupResult,
     BackupVerification,
     RestoreResult,
     assert_no_interrupted_restore,
+    detect_interrupted_restore,
 )
 from sam.memory.backup import create_backup as _create_backup
 from sam.memory.backup import restore_backup as _restore_backup
 from sam.memory.backup import verify_backup as _verify_backup
-from sam.memory.crypto import KeyManager, restrict_envelope_permissions
+from sam.memory.crypto import (
+    KeyManager,
+    restrict_directory_permissions,
+    restrict_envelope_permissions,
+)
 from sam.memory.embeddings import EmbeddingProvider, HashedNgramEmbedder
 from sam.memory.errors import (
+    MemoryBackupError,
     MemoryBusyError,
     MemoryConsentError,
     MemoryDatabaseError,
@@ -57,8 +64,10 @@ from sam.memory.errors import (
     MemoryKeyError,
     MemoryNotFoundError,
     MemoryValidationError,
+    MemoryWipeError,
 )
-from sam.memory.models import MemoryPayload, MemoryRecord
+from sam.memory.fs_safety import assert_no_reparse_point
+from sam.memory.models import MemoryPayload, MemoryRecord, utc_now_iso
 from sam.memory.rotation import (
     JOURNAL_FILENAME,
     RecoveryResult,
@@ -69,7 +78,7 @@ from sam.memory.rotation import (
 from sam.memory.rotation import recover_rotation as _recover_rotation
 from sam.memory.rotation import rotate_keys as _rotate_keys
 from sam.memory.vector_index import VectorIndex
-from sam.memory.wipe import WipeResult, assert_no_interrupted_wipe
+from sam.memory.wipe import WipeResult, assert_no_interrupted_wipe, detect_interrupted_wipe
 from sam.memory.wipe import wipe_memory as _wipe_memory
 
 if sys.platform == "win32":
@@ -351,6 +360,7 @@ class MemoryManager:
                 elif self.allow_init:
                     # initialize_new() refuses if any existing DB file is present.
                     self._key_manager.initialize_new()
+                    restrict_directory_permissions(self.base_dir)
                 else:
                     raise MemoryKeyError(
                         "Key envelope is missing and allow_init=False; refusing to initialize."
@@ -484,10 +494,236 @@ class MemoryManager:
                     vectors=self._vectors,
                 )
             except Exception:
-                self._is_open = self._db.is_open and self._vectors._conn is not None
+                self._is_open = self._db.is_open and self._vectors.is_open
                 raise
             self._is_open = False
             return res
+
+    def inspect_status(self, *, verify: bool = False) -> dict[str, Any]:
+        """Return truthful read-only status separating filesystem and crypto verification.
+
+        Never initializes keys, creates directories, acquires write locks, or mutates DBs.
+        Without `verify=True`, cryptographic state is reported as `not_checked` / `unknown`.
+        """
+        base_exists = self.base_dir.exists() and self.base_dir.is_dir()
+        env_present = base_exists and self.envelope_path.is_file()
+        prim_present = base_exists and self.primary_db_path.is_file()
+        vec_present = base_exists and self.vector_db_path.is_file()
+
+        interrupted_wipe = False
+        restore_artifacts: list[str] = []
+        rot_journal = False
+        rot_temps: list[str] = []
+        fs_error: str | None = None
+
+        if base_exists:
+            try:
+                assert_no_reparse_point(self.base_dir)
+                interrupted_wipe = detect_interrupted_wipe(self.base_dir)
+                restore_artifacts = detect_interrupted_restore(self.base_dir)
+                rot_journal = (self.base_dir / JOURNAL_FILENAME).exists()
+                for temp_p in (
+                    _rotating_vector_path(self.vector_db_path),
+                    _prev_vector_path(self.vector_db_path),
+                ):
+                    if temp_p.exists():
+                        rot_temps.append(temp_p.name)
+            except (MemoryBackupError, MemoryWipeError) as exc:
+                fs_error = str(exc)
+
+        recovery_needed = bool(
+            fs_error or interrupted_wipe or restore_artifacts or rot_journal or rot_temps
+        )
+
+        verification: dict[str, Any]
+        if not verify:
+            verification = {
+                "status": "not_checked",
+                "integrity": "unknown",
+                "decryption": "unknown",
+                "consistency_ok": "unknown",
+                "active_record_count": "unknown",
+                "pending_delete_count": "unknown",
+            }
+        elif self.incognito:
+            verification = {
+                "status": "blocked_incognito",
+                "integrity": "unknown",
+                "decryption": "unknown",
+                "consistency_ok": "unknown",
+                "active_record_count": "unknown",
+                "pending_delete_count": "unknown",
+            }
+        elif recovery_needed:
+            verification = {
+                "status": "blocked_recovery_required",
+                "integrity": "unknown",
+                "decryption": "unknown",
+                "consistency_ok": "unknown",
+                "active_record_count": "unknown",
+                "pending_delete_count": "unknown",
+            }
+        elif not env_present or not prim_present or not vec_present:
+            verification = {
+                "status": "uninitialized_or_incomplete",
+                "integrity": "unknown",
+                "decryption": "unknown",
+                "consistency_ok": "unknown",
+                "active_record_count": "unknown",
+                "pending_delete_count": "unknown",
+            }
+        else:
+            opened_here = False
+            try:
+                if not self._is_open:
+                    self._key_manager.unlock()
+                    self._db.open()
+                    self._vectors.open()
+                    opened_here = True
+                p_chk = self._db.integrity_check()
+                v_chk = self._vectors.integrity_check()
+                pending = self._db.pending_delete_ids()
+                active_pairs = self._db.list_id_hmac_pairs()
+                vec_pairs = self._vectors.list_id_hmac_pairs()
+                decrypt_ok = True
+                for mid in active_pairs:
+                    self._db.get(mid)
+                consistency_ok = (
+                    p_chk["ok"]
+                    and v_chk["ok"]
+                    and not pending
+                    and active_pairs == vec_pairs
+                )
+                verification = {
+                    "status": "verified" if consistency_ok else "degraded",
+                    "integrity": "ok" if (p_chk["ok"] and v_chk["ok"]) else "failed",
+                    "decryption": "ok" if decrypt_ok else "failed",
+                    "consistency_ok": consistency_ok,
+                    "active_record_count": len(active_pairs),
+                    "pending_delete_count": len(pending),
+                }
+            except (
+                MemoryKeyError,
+                MemoryDatabaseError,
+                MemoryDecryptionError,
+                MemoryIntegrityError,
+                MemoryValidationError,
+            ):
+                verification = {
+                    "status": "failed",
+                    "integrity": "failed",
+                    "decryption": "failed",
+                    "consistency_ok": False,
+                    "active_record_count": "unknown",
+                    "pending_delete_count": "unknown",
+                }
+            finally:
+                if opened_here:
+                    self._vectors.close()
+                    self._db.close()
+
+        return {
+            "ok": not recovery_needed and verification["status"] in ("not_checked", "verified"),
+            "filesystem": {
+                "base_dir_exists": base_exists,
+                "incognito": self.incognito,
+                "capability_short_term_persistence": self.allow_short_term_persistence,
+                "is_open": self._is_open,
+                "error": fs_error,
+            },
+            "key_envelope": {
+                "present": env_present,
+                "state": "present" if env_present else "missing",
+            },
+            "databases": {
+                "primary_db_present": prim_present,
+                "vector_db_present": vec_present,
+            },
+            "recovery_artifacts": {
+                "recovery_required": recovery_needed,
+                "interrupted_wipe": interrupted_wipe,
+                "interrupted_restore_artifacts": restore_artifacts,
+                "rotation_journal_present": rot_journal,
+                "rotation_temp_artifacts": rot_temps,
+            },
+            "verification": verification,
+        }
+
+    def export_memories(
+        self,
+        out_path: Path,
+        *,
+        confirm_plaintext: bool = False,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Export active decrypted memories to a plaintext JSON file (consent-gated).
+
+        Never exports encryption keys, envelopes, nonces, HMAC secrets, deleted,
+        or pending-delete records. Validates destination with `fs_safety.py`.
+        """
+        self._reject_incognito("export_memories")
+        if confirm_plaintext is not True:
+            raise MemoryConsentError(
+                "Plaintext export requires explicit confirm_plaintext=True."
+            )
+
+        target = Path(out_path)
+        try:
+            assert_no_reparse_point(target)
+            if target.parent.exists():
+                assert_no_reparse_point(target.parent)
+        except MemoryBackupError as exc:
+            raise MemoryValidationError(str(exc)) from exc
+
+        if target.exists() and target.is_dir():
+            raise MemoryValidationError("Export destination must be a file path, not a directory.")
+        if target.exists() and not overwrite:
+            raise MemoryValidationError(
+                "Export destination already exists; pass overwrite=True to replace."
+            )
+
+        with self._locked_operation():
+            self._ensure_open("export_memories")
+            records = self._db.list_active(limit=1_000_000)
+            export_items = [
+                {
+                    "memory_id": rec.memory_id,
+                    "tier": rec.tier,
+                    "text": rec.payload.text,
+                    "category": rec.payload.category,
+                    "summary": rec.payload.summary,
+                    "tags": list(rec.payload.tags),
+                    "source": rec.payload.source,
+                    "importance": rec.importance,
+                    "retention_policy": rec.retention_policy,
+                    "expires_at": rec.expires_at,
+                    "user_approved": rec.user_approved,
+                    "privacy_level": rec.privacy_level,
+                    "created_at": rec.created_at,
+                    "updated_at": rec.updated_at,
+                }
+                for rec in sorted(records, key=lambda r: r.memory_id)
+            ]
+            payload: dict[str, Any] = {
+                "export_format_version": 1,
+                "exported_at": utc_now_iso(),
+                "warning": "PLAINTEXT UNENCRYPTED EXPORT — store securely.",
+                "record_count": len(export_items),
+                "memories": export_items,
+            }
+            try:
+                atomic_write_json(target, payload)
+            except OSError as exc:
+                raise MemoryValidationError("Failed to write plaintext export file.") from exc
+            restrict_envelope_permissions(target)
+
+        logger.info("Plaintext memory export completed (count=%d).", len(export_items))
+        return {
+            "ok": True,
+            "path": str(target),
+            "record_count": len(export_items),
+            "plaintext_warning": "Exported file is unencrypted plaintext.",
+        }
 
     def close(self) -> None:
         """Close both databases cleanly (never creates files in incognito mode)."""
