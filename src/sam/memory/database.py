@@ -149,6 +149,7 @@ class MemoryDatabase:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             existed_before = self.db_path.exists()
 
+            conn: sqlite3.Connection | None = None
             try:
                 conn = sqlite3.connect(
                     str(self.db_path),
@@ -162,6 +163,8 @@ class MemoryDatabase:
                 conn.execute("PRAGMA synchronous = FULL")
                 conn.execute("PRAGMA busy_timeout = 5000")
             except sqlite3.Error as exc:
+                if conn is not None:
+                    conn.close()  # Otherwise Windows keeps the damaged file locked.
                 raise MemoryDatabaseError("Failed to open SQLite memory database.") from exc
 
             try:
