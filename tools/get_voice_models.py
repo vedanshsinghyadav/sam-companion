@@ -12,8 +12,10 @@ import argparse
 import hashlib
 import json
 import sys
+import tarfile
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 MANIFEST = Path(__file__).with_name("voice_models.json")
 CHUNK = 1024 * 1024
@@ -27,7 +29,7 @@ def _hash(path: Path) -> str:
     return digest.hexdigest()
 
 
-def fetch(item: dict[str, str], target: Path) -> None:
+def fetch(item: dict[str, Any], target: Path) -> None:
     """Download to a `.part` file and rename it only if size and checksum match."""
     if not item["url"].startswith("https://"):
         raise SystemExit(f"Refusing a non-HTTPS address for {item['file']}.")
@@ -51,6 +53,27 @@ def fetch(item: dict[str, str], target: Path) -> None:
         part.unlink(missing_ok=True)
 
 
+def ready(item: dict[str, Any], dest: Path) -> bool:
+    """Check the finished files; an archive itself is not kept."""
+    files = item.get("unpack") or [item]
+    return all(
+        (dest / f["file"]).is_file() and _hash(dest / f["file"]) == f["sha256"] for f in files
+    )
+
+
+def unpack(item: dict[str, Any], archive: Path, dest: Path) -> None:
+    """Copy only the listed files out of `archive`, to the paths in the manifest."""
+    with tarfile.open(archive) as tar:
+        for wanted in item["unpack"]:
+            source = tar.extractfile(wanted["member"])
+            data = source.read() if source else b""
+            if hashlib.sha256(data).hexdigest() != wanted["sha256"]:
+                raise SystemExit(f"{wanted['file']} failed its checksum.")
+            target = dest / wanted["file"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
 def main() -> int:
     items = json.loads(MANIFEST.read_text(encoding="utf-8"))
     names = sorted({item["set"] for item in items})
@@ -63,7 +86,7 @@ def main() -> int:
     for item in items:
         if item["set"] in args.sets:
             path = args.dest / item["file"]
-            if path.is_file() and _hash(path) == item["sha256"]:
+            if ready(item, args.dest):
                 print(f"ready     {item['file']}")
             else:
                 wanted.append((item, path))
@@ -77,6 +100,11 @@ def main() -> int:
         return 1
     for item, path in wanted:
         fetch(item, path)
+        if "unpack" in item:
+            try:
+                unpack(item, path, args.dest)
+            finally:
+                path.unlink()
         print(f"verified  {item['file']}")
     return 0
 
