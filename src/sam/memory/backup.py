@@ -126,6 +126,8 @@ class BackupResult:
     primary_generation_id: int
     vector_generation_id: int
     pruned_backup_ids: tuple[str, ...]
+    # Damaged records that could not be included; older backups may still hold them.
+    skipped_unreadable_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -793,8 +795,12 @@ def create_backup(
     v_chk = vectors.integrity_check()
     if not p_chk["ok"] or not v_chk["ok"]:
         raise MemoryBackupError("Live database integrity check failed before backup.")
+    active_records, skipped_ids = db.read_active()
     live_p_pairs = db.list_id_hmac_pairs()
     live_v_pairs = vectors.list_id_hmac_pairs()
+    for mid in skipped_ids:
+        live_p_pairs.pop(mid, None)
+        live_v_pairs.pop(mid, None)
     if live_p_pairs != live_v_pairs:
         raise MemoryBackupError(
             "Primary/vector index mismatch; run reconcile() before creating backup."
@@ -827,7 +833,6 @@ def create_backup(
         s_db.open()
         s_vec.open()
         try:
-            active_records = db.list_active(limit=1_000_000)
             for rec in sorted(active_records, key=lambda r: r.memory_id):
                 new_rec = s_db.create(
                     rec.payload,
@@ -852,7 +857,7 @@ def create_backup(
                 )
             for rec in active_records:
                 for rel in db.get_relations(rec.memory_id):
-                    if rel["source_id"] == rec.memory_id:
+                    if rel["source_id"] == rec.memory_id and rel["target_id"] in live_p_pairs:
                         s_db.add_relation(
                             rel["source_id"],
                             rel["target_id"],
@@ -904,6 +909,7 @@ def create_backup(
             "vector_generation_id": int(v_info["generation_id"]),
             "primary_record_count": s_p_count,
             "vector_record_count": s_v_count,
+            "skipped_unreadable_count": len(skipped_ids),
             "files": {
                 BACKUP_PRIMARY_FILENAME: {"sha256": p_sha, "size": p_size},
                 BACKUP_VECTOR_FILENAME: {"sha256": v_sha, "size": v_size},
@@ -941,13 +947,21 @@ def create_backup(
         raise
 
     # 6. Prune only AFTER new backup is fully verified and published.
-    pruned = prune_backups(
-        backups_dir,
-        retain=retain,
-        passphrase=passphrase,
-        expected_model_id=vectors.model_id,
-        expected_dim=vectors.dim,
-    )
+    # Never let an incomplete backup push out an older one that may hold the damaged records.
+    pruned: tuple[str, ...] = ()
+    if skipped_ids:
+        logger.warning(
+            "Backup left out %d unreadable record(s); no old backups were pruned.",
+            len(skipped_ids),
+        )
+    else:
+        pruned = prune_backups(
+            backups_dir,
+            retain=retain,
+            passphrase=passphrase,
+            expected_model_id=vectors.model_id,
+            expected_dim=vectors.dim,
+        )
     logger.info(
         "Verified encrypted backup published (records=%d, pruned=%d).",
         s_p_count,
@@ -961,6 +975,7 @@ def create_backup(
         primary_generation_id=int(p_info["generation_id"]),
         vector_generation_id=int(v_info["generation_id"]),
         pruned_backup_ids=pruned,
+        skipped_unreadable_ids=tuple(skipped_ids),
     )
 
 

@@ -40,7 +40,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.3.1",
+        "version": "0.3.2",
         "roadmap_version": "V3",
     },
     "modes": {

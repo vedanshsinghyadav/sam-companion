@@ -2,7 +2,7 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "roadmap_version": "V3"
   },
   "modes": {
