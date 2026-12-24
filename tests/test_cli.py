@@ -95,10 +95,11 @@ def test_cli_modules_graph_succeeds(
     assert payload["ok"] is True
     assert set(payload["start_order"]) == {
         "conversation",
+        "avatar",
         "diagnostics",
         "memory",
         "personality",
         "resources",
         "voice",
     }
-    assert len(payload["shutdown_order"]) == 6
+    assert len(payload["shutdown_order"]) == 7
