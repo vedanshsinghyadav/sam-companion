@@ -85,6 +85,10 @@ After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM
 
 `sam chat` holds a typed conversation, and `sam voice standby` a spoken one: SAM answers in Hindi, English, or Hinglish, takes follow-up questions without a wake phrase, and can be interrupted. It needs an optional AI model that runs on your computer; nothing is downloaded without your yes. Answers can be wrong, and only one short real-voice conversation has been tried so far; see the [V6 Conversation Design](docs/V6_CONVERSATION_DESIGN.md).
 
+### V7 — Emotional Intelligence (complete, not released yet)
+
+SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and all this has not been tried by a real person yet; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
+
 ### Everyday CLI Commands
 
 ```powershell
@@ -128,6 +132,11 @@ $env:PYTHONPATH = "src"
 # V6 conversation (optional setup needed)
 .\.venv\Scripts\python.exe -m sam chat status   # Is an AI model ready?
 .\.venv\Scripts\python.exe -m sam chat          # Talk by typing; /new, /quit, Ctrl+C stops an answer
+
+# V7 feelings and modes
+.\.venv\Scripts\python.exe -m sam companion               # Show settings and modes
+.\.venv\Scripts\python.exe -m sam companion mode teacher  # Change the mode
+.\.venv\Scripts\python.exe -m sam companion set notice_feelings off
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -156,6 +165,7 @@ sam-companion/
 │   ├── memory/                # V3 encrypted SQLite + vector store, rotation, backup, wipe, fs_safety
 │   ├── voice/                 # V4 microphone, speaker, speech engines; V5 wake word and standby
 │   ├── conversation/          # V6 conversation engine, sessions, and local AI models
+│   ├── companion/             # V7 signs of feelings, fitting answers, and modes
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
 ├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
