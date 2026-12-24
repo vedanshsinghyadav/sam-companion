@@ -88,6 +88,17 @@ class FasterWhisperStt:
         )
         return [samples[p["start"] : p["end"]] for p in get_speech_timestamps(samples, options)]
 
+    def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        options = VadOptions(
+            min_speech_duration_ms=200, min_silence_duration_ms=300, speech_pad_ms=0
+        )
+        return [
+            (p["start"] / WHISPER_RATE, p["end"] / WHISPER_RATE)
+            for p in get_speech_timestamps(_samples(clip), options)
+        ]
+
     def _run(self, samples: Any, language: str | None) -> tuple[Any, Any]:
         return self._model.transcribe(
             samples,
@@ -118,12 +129,8 @@ class FasterWhisperStt:
         if self._model is None:
             raise VoiceBackendError("The speech model is not loaded.")
 
-        import numpy as np
-
         started = time.perf_counter()
-        samples = np.frombuffer(clip.pcm, dtype="<i2").astype(np.float32) / 32768.0
-        if clip.sample_rate != WHISPER_RATE:
-            samples = _resample(samples, clip.sample_rate, WHISPER_RATE)
+        samples = _samples(clip)
         texts: list[str] = []
         spoken = dict.fromkeys(SUPPORTED_LANGUAGES, 0)
         confidence = dict.fromkeys(SUPPORTED_LANGUAGES, 0.0)
@@ -145,6 +152,15 @@ class FasterWhisperStt:
             elapsed_seconds=round(time.perf_counter() - started, 2),
             model=self.model_name,
         )
+
+
+def _samples(clip: AudioClip) -> Any:
+    import numpy as np
+
+    samples = np.frombuffer(clip.pcm, dtype="<i2").astype(np.float32) / 32768.0
+    if clip.sample_rate != WHISPER_RATE:
+        samples = _resample(samples, clip.sample_rate, WHISPER_RATE)
+    return samples
 
 
 def _resample(samples: Any, source_rate: int, target_rate: int) -> Any:
