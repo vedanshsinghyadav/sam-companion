@@ -61,6 +61,7 @@ def create_standby(
     follow_up_s: float = 0.0,
     barge_in: str = "off",
     is_unfinished: Callable[[str], bool] = lambda _text: False,
+    on_pause: Callable[[], None] = lambda: None,
 ) -> StandbySession:
     """Build a standby session from the validated `voice` config. Opens and loads nothing."""
     if int(config.get("sample_rate", WAKE_RATE)) != WAKE_RATE:
@@ -88,4 +89,5 @@ def create_standby(
         on_problem=on_problem,
         guard=guard,
         is_unfinished=is_unfinished,
+        on_pause=on_pause,
     )

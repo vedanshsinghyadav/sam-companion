@@ -76,6 +76,7 @@ class StandbySession:
         on_problem: Callable[[str], None] = lambda _message: None,
         is_unfinished: Callable[[str], bool] = lambda _text: False,
         guard: Callable[[], AbstractContextManager[object]] = nullcontext,
+        on_pause: Callable[[], None] = lambda: None,
     ) -> None:
         self.manager = manager
         self.detector = detector
@@ -84,6 +85,7 @@ class StandbySession:
         self._reply = reply
         self._on_problem = on_problem
         self._is_unfinished = is_unfinished
+        self._on_pause = on_pause  # A message may be over soon. Must return at once.
         self._guard = guard  # Held while running; raises if another session is active.
         self._gate = threading.RLock()
         self._muted = False
@@ -452,6 +454,7 @@ class StandbySession:
                         elif silence >= _EARLY_S and (early is None or early.done):
                             part, language = self._cut(clip, start), self.settings.language
                             early = _EarlyResult(self.manager, part, language, start, end)
+                            self._on_pause()
                 if len(audio) >= limit:
                     loader.result()
                     return AudioClip(bytes(audio[:limit]), self.settings.sample_rate)

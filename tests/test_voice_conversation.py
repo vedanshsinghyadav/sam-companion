@@ -156,7 +156,10 @@ def test_going_on_after_a_short_pause_drops_the_early_result() -> None:
     first = [*[SPEECH] * 6, *[QUIET] * 5, _pause]
     rig = Rig([QUIET, WAKE, *[QUIET] * 5, _pause, *first, *[SPEECH] * 4, *[QUIET] * 5, _pause])
     hearing = Hearing(rig)
+    pauses: list[bool] = []
+    rig.session._on_pause = lambda: pauses.append(rig.mic.is_recording)
     rig.run()
+    assert pauses == [True, True], "told at every pause, while still listening"
     assert hearing.calls == [(6, True), (10, True)]
     assert rig.heard == ["10 blocks"], "one message, complete"
 
