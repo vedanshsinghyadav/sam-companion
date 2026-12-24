@@ -57,6 +57,7 @@ STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING ─► speaking 
 ```
 
 - **End of a message:** 1.2 s of silence, as in V5.
+- **Recognition starts early:** After 0.3 s of silence SAM already recognizes what was said, while the microphone still waits. If you go on speaking, that result is thrown away and the whole message is recognized. SAM's voice is loaded while you speak, if there is enough memory.
 - **Unfinished sentences:** After "Explain Python and …" SAM listens for 3 s more and joins both parts. If nothing follows, she answers what she has.
 - **Follow-ups:** After an answer SAM listens for 8 s without a wake phrase, then returns to standby.
 - **Speaking starts early:** The first sentence is spoken while the rest is still being written. Until then the microphone stays closed.
@@ -167,7 +168,9 @@ Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repea
 | Right note found for a question about it | 9 of 10 |
 | First check of the graphics card after a pause | 2.5 s, in the background; later 0.04 s |
 | Whole voice process at its peak, `small` recognition and Kokoro voice, without the language model | 1.0 GB |
-| End of a question until SAM speaks, with a scripted model that starts after 0.3 s | about 5 s, of which speech recognition took 2–3 s and the end-of-speech pause 1.2 s |
+| End of a question until SAM speaks, `hinglish` recognition, with a scripted model that starts after 0.3 s | 3.0–3.2 s; the version before early recognition and the shorter window took 9.0–9.4 s in the same test |
+| `hinglish` recognition of one short sentence | 0.9 s instead of 3.7 s on an idle computer; 1.2 s instead of 4.8 s while other programs were busy |
+| Wrong words with the shorter window, computer-made voices | 31 instead of 34 of 166 clean, 37 instead of 35 of 166 with loud noise, 24 and 24 of 101 in long messages |
 | Speed, memory, and quality of a real language model | **Not measured yet** |
 
 Notes are matched by similar words, not by meaning: "koi achhi movie batao" did not find "mujhe horror movies pasand nahi hai". Of 8 unrelated messages, 2 found a note that shares common words with them.
