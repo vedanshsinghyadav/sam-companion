@@ -205,6 +205,25 @@ def test_unrecognized_speech_is_not_answered() -> None:
     assert rig.heard == []
 
 
+def test_a_short_command_right_after_the_phrase_is_heard() -> None:
+    rig = Rig([*[QUIET] * 4, WAKE, QUIET, SPEECH, SPEECH, *[QUIET] * 5]).run()
+    assert rig.heard == [SPOKEN]
+
+
+def test_a_speaker_fault_is_not_a_microphone_fault() -> None:
+    rig = Rig([*COMMAND], return_to_standby=False)
+    rig.until = lambda: False
+
+    def play(_clip: Any) -> None:
+        raise AudioDeviceError("The speaker could not be opened.")
+
+    rig.speaker.play = play
+    rig.run()
+    assert rig.problems == ["The speaker could not be opened."]
+    assert S.ERROR not in rig.states
+    assert rig.mic.opened == 1, "one command only means one"
+
+
 # Mute, cancel, stop
 
 
@@ -295,6 +314,49 @@ def test_cancel_drops_only_the_current_command() -> None:
     rig.mic.after_script = after
     rig.run()
     assert rig.heard == [SPOKEN]
+
+
+@pytest.mark.parametrize("how", ["cancel", "mute and unmute"])
+def test_a_late_cancel_does_not_drop_the_next_command(how: str) -> None:
+    rig = Rig([*COMMAND])
+    start = rig.mic.start
+
+    def slow_start(*, rolling: bool = False) -> None:
+        if rig.mic.opened == 1:  # The user acts while the microphone opens again.
+            rig.mic.script = [*COMMAND]
+            if how == "cancel":
+                rig.session.cancel()
+            else:
+                rig.session._cancelled.set()
+        start(rolling=rolling)
+
+    rig.mic.start = slow_start
+    rig.until = lambda: rig.states.count(S.STANDBY) == 3
+    rig.run()
+    assert rig.heard == [SPOKEN, SPOKEN]
+
+
+def test_a_slow_listener_cannot_block_mute() -> None:
+    rig = Rig([QUIET])
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(state: ActivationState) -> None:
+        if state is S.STANDBY:
+            entered.set()
+            release.wait(5)
+
+    rig.controller._on_change = slow
+    worker = threading.Thread(target=rig.session.run)
+    worker.start()
+    assert entered.wait(5)
+    started = time.monotonic()
+    rig.session.mute()
+    assert not rig.mic.is_recording
+    assert time.monotonic() - started < 1
+    release.set()
+    rig.session.stop()
+    worker.join(5)
+    assert not worker.is_alive()
 
 
 @pytest.mark.parametrize("state", [S.STANDBY, S.LISTENING, S.PROCESSING, S.SPEAKING])
