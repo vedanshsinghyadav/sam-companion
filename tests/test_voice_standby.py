@@ -195,6 +195,16 @@ def test_no_answer_means_no_speech() -> None:
     rig.answer = None
     rig.run()
     assert S.SPEAKING not in rig.states
+    assert rig.speaker.played == []
+    assert not rig.tts.entered.is_set(), "loaded in advance, but nothing was generated"
+
+
+@pytest.mark.parametrize("settings", [{"free_mb": 1_000}, {"speak": False}])
+def test_the_voice_is_not_loaded_early_without_room_or_need(settings: dict[str, Any]) -> None:
+    rig = Rig([*COMMAND], **settings)
+    rig.answer = None
+    rig.run()
+    assert rig.heard == [SPOKEN]
     assert rig.tts.loads == 0
 
 

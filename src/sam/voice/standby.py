@@ -3,7 +3,8 @@
 Microphone rules enforced here:
 - `mute()` and `stop()` close the microphone at once, from any thread, and nothing can
   open it again until `unmute()`. One lock covers both the check and the opening.
-- The microphone is closed while SAM is thinking. While she speaks it is open only if
+- Recognition starts in the first pause, while the microphone still waits for the user to go
+  on. After that it is closed while SAM is thinking. While she speaks it is open only if
   interruptions are allowed; that is its own state, so the user can always see it.
 - After an answer SAM listens for `follow_up_s` without a wake phrase, then stands by.
 - Standby holds at most two seconds of audio in RAM and forgets it continuously.
@@ -39,7 +40,10 @@ _PREROLL_S = 0.5  # Keeps the first word when a command follows the phrase witho
 # shortest command that follows without a pause ends at least 0.30 s after it.
 _PHRASE_TAIL_S = 0.2
 _ECHO_TAIL_S = 0.15  # A sound this early after an answer is SAM's own voice fading out.
-_SPEECH_CHECK_S = 0.3
+_SPEECH_CHECK_S = 0.1
+# Recognition starts at a pause this long and is thrown away if the user goes on speaking.
+_EARLY_S = 0.3
+_SAME_SPEECH_S = 0.1  # The end of the same speech is not found at exactly the same place.
 _RETRY_DELAYS_S = (1.0, 2.0, 5.0, 10.0, 30.0)
 _NO_SIGNAL_S = 3.0
 
@@ -90,6 +94,7 @@ class StandbySession:
         self._warned_silent = False
         self._recent = bytearray()
         self._failures = 0
+        self._voice_loader: _Loader | None = None
         self._answering: SpokenAnswer | None = None  # The answer that is being produced now.
 
     # Controls, safe from any thread
@@ -266,6 +271,9 @@ class StandbySession:
             with self._gate:
                 self.manager.cancel_recording()
             self._forget()
+            if self._voice_loader is not None:
+                self._voice_loader.wait()  # Or it could load the voice after the release.
+                self._voice_loader = None
             self.manager.keep_both_loaded = False
             self.manager.release_models()
             self.controller.try_to(ActivationState.RETURNING)
@@ -291,14 +299,17 @@ class StandbySession:
         )
 
     def _recognize(self, listening: _Listening) -> Transcript | None:
-        clip = self._capture(listening)
-        with self._gate:
-            self.manager.cancel_recording()  # Closed before thinking.
-        if clip is None or self._interrupted():
+        captured = self._capture(listening)
+        if captured is None:
             return None
-        if not self.controller.try_to(ActivationState.PROCESSING):
+        if self._interrupted() or not self.controller.try_to(ActivationState.PROCESSING):
+            if isinstance(captured, _EarlyResult):
+                captured.wait()
             return None
-        transcript = self.manager.transcribe(clip, language=self.settings.language)
+        if isinstance(captured, _EarlyResult):
+            transcript = captured.result()
+        else:
+            transcript = self.manager.transcribe(captured, language=self.settings.language)
         return None if transcript.is_empty or self._interrupted() else transcript
 
     def _open(self, state: ActivationState) -> bool:
@@ -400,19 +411,28 @@ class StandbySession:
         skip = self._seconds(audio) + _PHRASE_TAIL_S if by_phrase else 0.0
         return _Listening(audio, self.settings.start_timeout_s, skip)
 
-    def _capture(self, listening: _Listening) -> AudioClip | None:
-        """Record until the speaker pauses. None if nobody spoke or it was interrupted."""
+    def _capture(self, listening: _Listening) -> AudioClip | _EarlyResult | None:
+        """Record until the speaker pauses, and close the microphone.
+
+        None if nobody spoke or it was interrupted.
+        Returns the recognition that was started during the pause if it covers everything.
+        """
         # Loading takes about a second, so it happens while the user is speaking.
         loader = _Loader(self.manager.prepare_recognition)
         audio = listening.audio
         wait_s = self._seconds(audio) + listening.start_timeout_s
         checked = 0
         limit = self._bytes(self.settings.max_command_s)
+        early: _EarlyResult | None = None
+        used = False
         try:
             while not self._interrupted():
                 audio += self.manager.read_audio(_READ_S)
                 if loader.done and len(audio) - checked >= self._bytes(_SPEECH_CHECK_S):
                     loader.result()
+                    if self._voice_loader is None and self.settings.speak:
+                        # A failure shows up when SAM speaks.
+                        self._voice_loader = _Loader(self.manager.prepare_speech)
                     checked = len(audio)
                     clip = AudioClip(bytes(audio), self.settings.sample_rate)
                     # Speech that ends right away is only the end of the wake phrase.
@@ -420,15 +440,29 @@ class StandbySession:
                     if not spans:
                         if clip.duration_s >= wait_s:
                             return None
-                    elif clip.duration_s - spans[-1][1] >= self.settings.end_silence_s:
-                        return self._cut(clip, spans[0][0])
+                    else:
+                        start, end = spans[0][0], spans[-1][1]
+                        silence = clip.duration_s - end
+                        if early is not None and early.covers(start, end):
+                            if silence >= self.settings.end_silence_s:
+                                used = True
+                                return early
+                        elif silence >= self.settings.end_silence_s:
+                            return self._cut(clip, start)
+                        elif silence >= _EARLY_S and (early is None or early.done):
+                            part, language = self._cut(clip, start), self.settings.language
+                            early = _EarlyResult(self.manager, part, language, start, end)
                 if len(audio) >= limit:
                     loader.result()
                     return AudioClip(bytes(audio[:limit]), self.settings.sample_rate)
             return None
         finally:
             audio.clear()  # The voice is not kept while SAM thinks and speaks.
+            with self._gate:
+                self.manager.cancel_recording()  # Closed before waiting for any model.
             loader.wait()
+            if early is not None and not used:
+                early.wait()  # Its model must be idle before anything else happens.
 
     def _cut(self, clip: AudioClip, start_s: float) -> AudioClip:
         return AudioClip(clip.pcm[self._bytes(max(0.0, start_s - 0.2)) :], clip.sample_rate)
@@ -465,8 +499,47 @@ class _FixedAnswer:
         pass
 
 
+class _EarlyResult:
+    """Recognition that runs while the microphone waits for the user to go on."""
+
+    def __init__(
+        self,
+        manager: VoiceManager,
+        clip: AudioClip,
+        language: str | None,
+        start_s: float,
+        end_s: float,
+    ) -> None:
+        self._start_s, self._end_s = start_s, end_s
+        self._transcript: list[Transcript] = []
+
+        def run() -> None:
+            self._transcript.append(manager.transcribe_early(clip, language=language))
+
+        self._work = _Loader(run)
+
+    def covers(self, start_s: float, end_s: float) -> bool:
+        """True if the speech is still the same, so nothing was said since."""
+        return (
+            abs(start_s - self._start_s) <= _SAME_SPEECH_S
+            and end_s <= self._end_s + _SAME_SPEECH_S
+        )
+
+    @property
+    def done(self) -> bool:
+        return self._work.done
+
+    def wait(self) -> None:
+        self._work.wait()
+
+    def result(self) -> Transcript:
+        """Hand the text over, once. Nothing of it is kept here."""
+        self._work.result()
+        return self._transcript.pop()
+
+
 class _Loader:
-    """Loads a model on a short-lived thread and hands any error back."""
+    """Runs slow model work on a short-lived thread and hands any error back."""
 
     def __init__(self, load: Callable[[], None]) -> None:
         self._error: Exception | None = None
@@ -475,8 +548,10 @@ class _Loader:
         self._thread.start()
 
     def _run(self) -> None:
+        # Not kept: it may hold a recording, which must be gone as soon as the work is done.
+        load, self._load = self._load, lambda: None
         try:
-            self._load()
+            load()
         except Exception as exc:  # Raised again by result().
             self._error = exc
 
