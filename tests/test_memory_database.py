@@ -189,6 +189,158 @@ def test_migration_checksum_mismatch_fails_closed(tmp_path: Path) -> None:
         MemoryDatabase(db_path, km).open()
 
 
+def test_reencrypt_all_empty_db_and_invalid_target(tmp_path: Path) -> None:
+    km = _make_km(tmp_path)
+    db_path = tmp_path / "empty_rot.sqlite"
+    with MemoryDatabase(db_path, km) as db:
+        with pytest.raises(MemoryKeyError):
+            db.reencrypt_all(0)
+        with pytest.raises(MemoryKeyError):
+            db.reencrypt_all(True)  # type: ignore[arg-type]
+        with pytest.raises(MemoryKeyError, match="not available"):
+            db.reencrypt_all(2)
+
+        assert km.stage_next_dek() == 2
+        res = db.reencrypt_all(2)
+        assert res["reencrypted_count"] == 0
+        assert res["target_key_version"] == 2
+        assert res["generation_id"] == 1
+        assert res["checkpoint_ok"] is True
+        assert db.audit_events(limit=1)[0]["action"] == "reencrypt_all"
+
+
+def test_reencrypt_all_multiple_records_fresh_nonces_and_reopen(tmp_path: Path) -> None:
+    km = _make_km(tmp_path)
+    db_path = tmp_path / "rot_multi.sqlite"
+    sentinel_a = "ROTATION_SENTINEL_ALPHA_42"
+    sentinel_b = "ROTATION_SENTINEL_BETA_84"
+    with MemoryDatabase(db_path, km) as db:
+        r1 = db.create(MemoryPayload(text=sentinel_a, category="work"), tier="long_term",
+                       user_approved=True)
+        r2 = db.create(MemoryPayload(text=sentinel_b, tags=("hindi",)), tier="short_term")
+        r3 = db.create(MemoryPayload(text="pending delete row"), tier="short_term")
+        db.mark_pending_delete(r3.memory_id)
+
+        conn = sqlite3.connect(str(db_path))
+        before = {
+            row[0]: (bytes(row[1]), bytes(row[2]), bytes(row[3]), row[4])
+            for row in conn.execute(
+                "SELECT memory_id, payload_nonce, payload_ciphertext, payload_hmac, updated_at "
+                "FROM memories"
+            ).fetchall()
+        }
+        conn.close()
+
+        gen_before = db.generation_id
+        assert db.distinct_key_versions() == {1}
+
+        assert km.stage_next_dek() == 2
+        res = db.reencrypt_all(2)
+        assert res["reencrypted_count"] == 3
+        assert res["target_key_version"] == 2
+        assert res["generation_id"] == gen_before + 1
+        assert res["checkpoint_ok"] is True
+        assert db.distinct_key_versions() == {2}
+
+        conn2 = sqlite3.connect(str(db_path))
+        after = {
+            row[0]: (bytes(row[1]), bytes(row[2]), bytes(row[3]), row[4])
+            for row in conn2.execute(
+                "SELECT memory_id, payload_nonce, payload_ciphertext, payload_hmac, updated_at "
+                "FROM memories"
+            ).fetchall()
+        }
+        conn2.close()
+
+        # Every row gets a fresh nonce, new ciphertext, new HMAC, and unchanged updated_at.
+        new_nonces = set()
+        for mid in before:
+            assert after[mid][0] != before[mid][0]
+            assert after[mid][1] != before[mid][1]
+            assert after[mid][2] != before[mid][2]
+            assert after[mid][3] == before[mid][3]
+            new_nonces.add(after[mid][0])
+        assert len(new_nonces) == 3
+
+        # Reading before promote works via stored row key_version.
+        assert db.get(r1.memory_id).payload.text == sentinel_a
+        assert db.get(r2.memory_id).payload.text == sentinel_b
+        assert db.get(r3.memory_id, include_pending_delete=True).key_version == 2
+
+        # Audit events must not leak plaintext.
+        audit_str = str(db.audit_events())
+        assert sentinel_a not in audit_str
+        assert sentinel_b not in audit_str
+        assert any(e["action"] == "reencrypt_all" and e["outcome"] == "ok"
+                   for e in db.audit_events())
+
+        # Promote and finalize to v2, then reopen fresh.
+        km.promote_key_version(2)
+        km.finalize_key_version(2)
+
+    km_reopen = KeyManager(tmp_path / "key.envelope", protector=_MockDPAPI())
+    assert km_reopen.unlock() == 2
+    assert km_reopen.available_key_versions == (2,)
+    with MemoryDatabase(db_path, km_reopen) as db2:
+        assert db2.distinct_key_versions() == {2}
+        assert db2.get(r1.memory_id).payload.text == sentinel_a
+        assert db2.get(r2.memory_id).payload.text == sentinel_b
+        # Repeated rotation 2 -> 3 works cleanly.
+        assert km_reopen.stage_next_dek() == 3
+        res2 = db2.reencrypt_all(3)
+        assert res2["reencrypted_count"] == 3
+        assert db2.distinct_key_versions() == {3}
+
+
+def test_reencrypt_all_rolls_back_on_corrupt_row_and_mid_encryption_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    km = _make_km(tmp_path)
+    db_path = tmp_path / "rot_rollback.sqlite"
+    with MemoryDatabase(db_path, km) as db:
+        r1 = db.create(MemoryPayload(text="row one safe"))
+        r2 = db.create(MemoryPayload(text="row two safe"))
+        gen_before = db.generation_id
+        assert km.stage_next_dek() == 2
+
+        # 1) Inject mid-rotation encryption failure on 2nd row.
+        orig_encrypt = km.encrypt_content_with_version
+        calls = {"n": 0}
+
+        def _fail_second(pt: bytes, aad: bytes, kv: int):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise MemoryDatabaseError("simulated mid-rotation failure")
+            return orig_encrypt(pt, aad, kv)
+
+        monkeypatch.setattr(km, "encrypt_content_with_version", _fail_second)
+        with pytest.raises(MemoryDatabaseError, match="mid-rotation"):
+            db.reencrypt_all(2)
+        monkeypatch.undo()
+
+        # Verify zero partial commits: both rows remain on v1 and generation unchanged.
+        assert db.distinct_key_versions() == {1}
+        assert db.generation_id == gen_before
+        assert db.get(r1.memory_id).payload.text == "row one safe"
+        assert db.get(r2.memory_id).payload.text == "row two safe"
+
+        # 2) Corrupt ciphertext on r2 -> reencrypt_all must fail closed & roll back.
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            "UPDATE memories SET payload_ciphertext = ? WHERE memory_id = ?",
+            (b"\x00" * 40, r2.memory_id),
+        )
+        conn.commit()
+        conn.close()
+
+        with pytest.raises(MemoryDecryptionError):
+            db.reencrypt_all(2)
+        assert db.distinct_key_versions() == {1}
+        assert db.generation_id == gen_before
+        assert db.get(r1.memory_id).payload.text == "row one safe"
+
+
 def test_sql_injection_and_invalid_id_blocked(tmp_path: Path) -> None:
     km = _make_km(tmp_path)
     with MemoryDatabase(tmp_path / "memory.sqlite", km) as db:

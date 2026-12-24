@@ -389,19 +389,25 @@ class MemoryDatabase:
 
     def _row_to_record(self, row: sqlite3.Row) -> MemoryRecord:
         self._require_unlocked_keys()
+        row_kv = int(row["key_version"])
         aad = build_memory_aad(
             schema_version=int(row["schema_version"]),
-            key_version=int(row["key_version"]),
+            key_version=row_kv,
             memory_id=str(row["memory_id"]),
             tier=str(row["tier"]),
             privacy_level=str(row["privacy_level"]),
         )
-        plaintext = self.key_manager.decrypt_content(
+        plaintext = self.key_manager.decrypt_content_with_version(
             bytes(row["payload_nonce"]),
             bytes(row["payload_ciphertext"]),
             aad,
+            row_kv,
         )
-        self.key_manager.require_integrity_mac(plaintext, bytes(row["payload_hmac"]))
+        self.key_manager.require_integrity_mac_with_version(
+            plaintext,
+            bytes(row["payload_hmac"]),
+            row_kv,
+        )
         payload = MemoryPayload.from_canonical_bytes(plaintext)
         return MemoryRecord(
             memory_id=str(row["memory_id"]),
@@ -529,6 +535,123 @@ class MemoryDatabase:
             conn = self._require_conn()
             rows = conn.execute("SELECT DISTINCT key_version FROM memories").fetchall()
             return {int(r["key_version"]) for r in rows}
+
+    def reencrypt_all(self, new_key_version: int) -> dict[str, Any]:
+        """Atomically re-encrypt every row (active + pending_delete) to `new_key_version`.
+
+        Preserves all operational metadata and timestamps. Rolls back the entire
+        transaction if any record fails decryption, HMAC verification, encryption,
+        or SQLite update. Does NOT modify or drop retiring DEKs.
+        """
+        if (
+            isinstance(new_key_version, bool)
+            or not isinstance(new_key_version, int)
+            or new_key_version < 1
+        ):
+            raise MemoryKeyError("new_key_version must be a positive integer.")
+
+        with self._lock:
+            conn = self._require_conn()
+            self._require_unlocked_keys()
+            if new_key_version not in self.key_manager.available_key_versions:
+                raise MemoryKeyError(
+                    f"Target key version {new_key_version} is not available in KeyManager."
+                )
+
+            count = 0
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute(
+                    "SELECT memory_id, tier, privacy_level, key_version, schema_version, "
+                    "payload_nonce, payload_ciphertext, payload_hmac FROM memories"
+                ).fetchall()
+
+                for row in rows:
+                    mid = str(row["memory_id"])
+                    tier = str(row["tier"])
+                    privacy_level = str(row["privacy_level"])
+                    old_kv = int(row["key_version"])
+                    schema_version = int(row["schema_version"])
+
+                    old_aad = build_memory_aad(
+                        schema_version=schema_version,
+                        key_version=old_kv,
+                        memory_id=mid,
+                        tier=tier,
+                        privacy_level=privacy_level,
+                    )
+                    plaintext = self.key_manager.decrypt_content_with_version(
+                        bytes(row["payload_nonce"]),
+                        bytes(row["payload_ciphertext"]),
+                        old_aad,
+                        old_kv,
+                    )
+                    self.key_manager.require_integrity_mac_with_version(
+                        plaintext,
+                        bytes(row["payload_hmac"]),
+                        old_kv,
+                    )
+
+                    new_aad = build_memory_aad(
+                        schema_version=schema_version,
+                        key_version=new_key_version,
+                        memory_id=mid,
+                        tier=tier,
+                        privacy_level=privacy_level,
+                    )
+                    encrypted = self.key_manager.encrypt_content_with_version(
+                        plaintext,
+                        new_aad,
+                        new_key_version,
+                    )
+                    new_mac = self.key_manager.compute_integrity_mac_with_version(
+                        plaintext,
+                        new_key_version,
+                    )
+                    conn.execute(
+                        "UPDATE memories SET key_version = ?, payload_nonce = ?, "
+                        "payload_ciphertext = ?, payload_hmac = ? WHERE memory_id = ?",
+                        (
+                            new_key_version,
+                            encrypted.nonce,
+                            encrypted.ciphertext,
+                            new_mac,
+                            mid,
+                        ),
+                    )
+                    count += 1
+
+                new_gen = self._bump_generation(conn)
+                self._log_audit(conn, memory_id=None, action="reencrypt_all", outcome="ok")
+                conn.execute("COMMIT")
+            except sqlite3.Error as exc:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise MemoryDatabaseError("Database re-encryption failed and rolled back.") from exc
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+
+            try:
+                chk_row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                checkpoint = (
+                    (int(chk_row[0]), int(chk_row[1]), int(chk_row[2]))
+                    if chk_row is not None
+                    else (1, 0, 0)
+                )
+            except sqlite3.Error as exc:
+                raise MemoryDatabaseError(
+                    "Re-encryption committed, but WAL checkpoint failed."
+                ) from exc
+
+            return {
+                "reencrypted_count": count,
+                "target_key_version": new_key_version,
+                "generation_id": new_gen,
+                "checkpoint": checkpoint,
+                "checkpoint_ok": checkpoint[0] == 0,
+            }
 
     def update(
         self,
