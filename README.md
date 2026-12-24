@@ -173,5 +173,6 @@ See release reports in [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V0
 - **Corrupt `config/local_config.json`:** SAM recovers automatically to safe defaults on `start`. If your incognito choice cannot be read, incognito stays on until the file is fixed. To reset cleanly with a timestamped backup in `backups/config/`, run: `.\.venv\Scripts\python.exe -m sam config --reset`.
 - **"Interrupted restore" error:** Run `sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"`.
 - **"Memory database file is missing or empty":** Restore a backup, or put the original `data/memory/memory.sqlite` back. SAM never replaces it with an empty store.
+- **"Damaged memory record(s) were left out":** The other memories are fine. An older backup may still hold the damaged one; `sam memory delete <ID>` removes it.
 - **Personality integrity error (`safe_mode`):** Do not edit `src/sam/personality/constitution.json`. Restore the verified file via `git checkout -- src/sam/personality/constitution.json` or roll back to the previous tag.
 - **Rolling back a version:** Back up `config/` and `data/` first, list tags with `git tag --sort=-v:refname`, then inspect/branch from a prior tag (see [docs/GITHUB_WORKFLOW.md](docs/GITHUB_WORKFLOW.md)).
