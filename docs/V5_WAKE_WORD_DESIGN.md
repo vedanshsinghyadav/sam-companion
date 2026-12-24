@@ -235,7 +235,7 @@ The first command takes about 25 minutes. `data/` is never committed.
 ## Open checks
 
 - [x] `sam voice standby` with a real microphone: on 2026-12-24 SAM's log showed that one person woke her with "SAM" and with "Hey Samriddhi". Missed calls were not counted, and two sessions were running for part of the time.
-- [ ] Is the command after the phrase recognized correctly, in Hindi and English?
+- [ ] Is the command after the phrase recognized correctly, in Hindi and English? First try on 2026-12-24: one of three was. See the [V4 limits](V4_VOICE_DESIGN.md#known-limits).
 - [ ] An hour of normal use: how often does she wake by mistake?
-- [ ] Mute with `M`: does the Windows microphone icon disappear?
+- [ ] Mute with `M`: does the Windows microphone icon disappear? SAM's log shows that the microphone stayed closed for a 22-minute mute.
 - [ ] Unplug and block the microphone while standby runs.
