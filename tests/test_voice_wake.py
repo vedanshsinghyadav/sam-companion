@@ -236,6 +236,24 @@ def test_only_a_quiet_voice_in_a_quiet_room_is_amplified(
     assert detector._gain == wake._MAX_GAIN
 
 
+def test_the_start_of_a_loud_call_is_not_amplified(models: Path) -> None:
+    detector = _loaded(models)
+    _feed(detector, _sound(1.0, 0.0001))
+    assert detector._gain == wake._MAX_GAIN
+    sent: list[float] = []
+    amplify = wake._amplify
+
+    def watch(samples: Any, first: float, last: float) -> Any:
+        sent.append(max(first, last))
+        return amplify(samples, first, last)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(wake, "_amplify", watch)
+        _feed(detector, _sound(0.1, 0.4))
+    assert sent
+    assert max(sent) == 1.0
+
+
 def test_amplified_sound_never_overflows() -> None:
     loud = wake._amplify(np.full(1600, 0.9, np.float32), 1.0, 10.0)
     assert loud.dtype == np.float32
