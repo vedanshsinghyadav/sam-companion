@@ -44,6 +44,10 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 - A command with short pauses is recognized as one sentence instead of separate pieces.
 - A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
 - A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
+- Pressing `C` or `M` while the microphone is unavailable no longer makes SAM retry without a pause.
+- A speaker that disappears during an answer no longer ends standby.
+- With `speak_reply: false`, `Q`, `C`, and `M` work at once while an answer is being written.
+- A mistake in the config file no longer turns modules back on that you had turned off.
 - Loud calls are no longer distorted by the amplification for quiet microphones.
 
 ## [Unreleased] — V4 Voice Foundation
