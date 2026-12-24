@@ -63,6 +63,16 @@
       "backend": "kokoro",
       "voice": "hf_alpha",
       "speed": 1.0
+    },
+    "wake": {
+      "enabled": false,
+      "cooldown_seconds": 1.0,
+      "start_timeout_seconds": 5.0,
+      "end_silence_seconds": 1.2,
+      "max_command_seconds": 20.0,
+      "return_to_standby": true,
+      "speak_reply": true,
+      "phrases": {}
     }
   }
 }
