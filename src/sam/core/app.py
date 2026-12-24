@@ -6,7 +6,8 @@ import logging
 import os
 import platform
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,12 +23,13 @@ from sam.core.errors import (
 from sam.core.logging_setup import close_logging, configure_logging
 from sam.core.modules import BuiltinModule, ModuleRegistry
 from sam.core.paths import ProjectPaths
-from sam.memory.manager import MemoryManager
+from sam.memory.errors import MemoryBusyError
+from sam.memory.manager import AdvisoryFileLock, MemoryManager
 from sam.monitoring.resources import ResourceMonitor
 from sam.personality.loader import PersonalityConstitution, PersonalityLoader
 from sam.voice import VoiceManager, create_standby, create_voice_manager
 from sam.voice.activation import ActivationState
-from sam.voice.errors import VoiceError
+from sam.voice.errors import VoiceBusyError, VoiceError
 from sam.voice.interfaces import Transcript
 from sam.voice.phrases import phrases_from_config
 from sam.voice.standby import StandbySession
@@ -286,8 +288,29 @@ class SamApp:
             reply=reply,
             on_change=on_change,
             on_problem=on_problem,
+            guard=self._only_standby,
         )
         return self._standby
+
+    @contextmanager
+    def _only_standby(self) -> Iterator[None]:
+        """Allow one standby per SAM folder. Windows frees the lock even after a crash."""
+        lock = AdvisoryFileLock(self.paths.data_dir / "standby.lock", timeout_s=1.0)
+        try:
+            lock.acquire()
+        except MemoryBusyError:
+            raise VoiceBusyError(
+                "Standby is already running in another window. Press Q there first."
+            ) from None
+        except OSError as exc:
+            raise VoiceError(
+                f"Standby could not create its lock file in the data folder "
+                f"({type(exc).__name__})."
+            ) from exc
+        try:
+            yield
+        finally:
+            lock.release()
 
     def wake_status(self) -> dict[str, Any]:
         """Describe wake-word settings and phrases. Loads no model and opens no microphone."""
