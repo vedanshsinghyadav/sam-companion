@@ -128,6 +128,18 @@ class SpeechToText(SpeechModel, Protocol):
 
 
 @runtime_checkable
+class SpeechListener(Protocol):
+    """Wants to know when SAM's voice can be heard, such as a face that moves its mouth."""
+
+    def speaking(self, clip: AudioClip) -> None:
+        """This clip starts to play now. Must return at once."""
+        ...
+
+    def silent(self, *, complete: bool) -> None:
+        """The voice ended, or was cut off if not `complete`. Must return at once."""
+        ...
+
+
 class SpokenAnswer(Protocol):
     """An answer that may still be growing while its first sentences are spoken.
 
