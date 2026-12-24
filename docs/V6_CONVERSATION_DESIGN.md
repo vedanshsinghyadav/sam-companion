@@ -161,7 +161,7 @@ Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repea
 
 | Measurement | Result |
 |---|---:|
-| SAM's own time before a model gets the message, 300-message conversation | 0.2 ms (slowest 0.9 ms) |
+| SAM's own time before a model gets the message, 300-message conversation | median 0.2–0.4 ms, slowest 1.9 ms |
 | RAM growth over those messages | 0 MB |
 | Finding notes among 10 saved ones | 1–2 ms |
 | Right note found for a question about it | 9 of 10 |
