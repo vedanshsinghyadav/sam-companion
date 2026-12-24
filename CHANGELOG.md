@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V7 (`0.7.0`) — Emotional Intelligence & Adaptive Personality
+## [0.7.0] — V7 (2026-12-25) — Emotional Intelligence & Adaptive Personality
 
 Measured with typed messages and computer-made voices, not yet with a real person. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
 
