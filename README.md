@@ -40,7 +40,19 @@ Extends the released **V1 (`v0.1.0`)** foundation with a dependency-aware, fault
 | **Privacy-Safe Logging** | `sam.core.logging_setup` | Rotating local logs with automatic secret, token, password & private-field redaction |
 | **Diagnostic CLI** | `sam.cli.main` | `version`, `start`, `health`, `config`, `modules` (`--graph`), `resources`, `personality`, `diagnose`, `shutdown` |
 
-> **Out of Scope in V2 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, long-term memory, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
+> **Out of Scope in V2/V3 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, automatic conversation capture, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
+
+### V3 (`v0.3.0` — In Development on `version/v003-memory`)
+
+Adds an optional, lazy, local-first **Encrypted Memory Foundation** (`src/sam/memory/` + `sam memory` CLI):
+
+- **Encrypted storage:** SQLite primary store + separate rebuildable encrypted vector index (`AES-256-GCM`, HKDF subkeys `CEK`/`VEK`/`IK`/`BIK`, Windows DPAPI key envelope).
+- **Crash-safe lifecycle:** Coordinated 6-stage DEK rotation, `scrypt`-wrapped independent backups with authenticated manifests, staged Windows restore with rollback, and consent-gated `wipe`.
+- **Honest limitations:**
+  - Default `hashed_ngram_v1` embedder provides deterministic offline **lexical/subword** similarity — **not** deep neural semantic understanding.
+  - Zero automatic conversation capture (`allow_short_term_persistence` defaults to `false`, and capability flags are **not** user consent).
+  - Live-only wipe (`WIPE SAM MEMORY`) does **not** invalidate independently passphrase-wrapped backups.
+  - Normal file deletion does **not** guarantee physical SSD/NVMe erasure or remove externally copied backups.
 
 ---
 
@@ -52,9 +64,9 @@ Always use **`py -3.12`** explicitly (avoid bare `py` if Python 3.14 is installe
 # 1. Create an isolated Python 3.12 virtual environment
 py -3.12 -m venv .venv
 
-# 2. Install minimal runtime dependency (psutil) and dev/security tools
+# 2. Install minimal runtime dependencies (psutil, cryptography) and dev/security tools
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install psutil pytest pytest-cov hypothesis ruff bandit pip-audit detect-secrets
+.\.venv\Scripts\python.exe -m pip install psutil "cryptography>=51.0,<52.0" pytest pytest-cov hypothesis ruff bandit pip-audit detect-secrets
 
 # 3. Run SAM from the project root (using PYTHONPATH=src)
 $env:PYTHONPATH = "src"
@@ -76,6 +88,19 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam config --check # Validate local config strictly
 .\.venv\Scripts\python.exe -m sam diagnose --json  # Full machine-readable diagnostics
 .\.venv\Scripts\python.exe -m sam shutdown       # Clean shutdown marker
+
+# V3 Encrypted Memory CLI (text/passphrases accepted via stdin or interactive TTY only)
+.\.venv\Scripts\python.exe -m sam memory status            # Read-only FS inspection (unverified)
+.\.venv\Scripts\python.exe -m sam memory status --verify   # Read-only crypto & integrity check
+.\.venv\Scripts\python.exe -m sam memory init              # Initialize DPAPI envelope + empty DBs
+.\.venv\Scripts\python.exe -m sam memory create --tier long_term --approve --text-stdin
+.\.venv\Scripts\python.exe -m sam memory list              # Metadata-only by default
+.\.venv\Scripts\python.exe -m sam memory search "query"    # Lexical/subword + vector search
+.\.venv\Scripts\python.exe -m sam memory export --out export.json --confirm-plaintext
+.\.venv\Scripts\python.exe -m sam memory backup --passphrase-stdin
+.\.venv\Scripts\python.exe -m sam memory verify <BACKUP_DIR> --passphrase-stdin
+.\.venv\Scripts\python.exe -m sam memory restore <BACKUP_DIR> --confirm "RESTORE SAM MEMORY" --passphrase-stdin
+.\.venv\Scripts\python.exe -m sam memory wipe --confirm "WIPE SAM MEMORY"
 ```
 
 ---
@@ -95,7 +120,8 @@ sam-companion/
 │   ├── core/                  # app, config, errors, logging_setup, modules, paths
 │   ├── personality/           # constitution.json (Rev 2.0) + SHA-256 loader
 │   ├── monitoring/            # Lazy CPU/RAM/disk/battery/GPU monitor
-│   └── cli/                   # Beginner-friendly CLI
+│   ├── memory/                # V3 encrypted SQLite + vector store, rotation, backup, wipe, fs_safety
+│   └── cli/                   # main.py + memory_cli.py
 ├── tests/                     # Unit, integration, fuzz & CLI tests
 └── docs/                      # Architecture, Constitution, policies, roadmap & release reports
 ```

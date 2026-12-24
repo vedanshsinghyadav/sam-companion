@@ -64,6 +64,7 @@ tokens.json
 *.enc
 *.envelope
 rotation_journal.json
+wipe_journal.json
 .write.lock
 manifest.hmac
 *.rotating.*

@@ -258,3 +258,22 @@ def test_sam_app_lazy_memory_integration_fault_isolation_and_threads(tmp_path: P
         assert health2["modules"]["diagnostics"]["ok"] is True
     finally:
         app2.shutdown()
+
+
+def test_sam_app_loads_legacy_v2_config_without_memory_section(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    legacy = json.loads(json.dumps(DEFAULT_CONFIG))
+    legacy.pop("memory")
+    legacy["modules"].pop("memory")
+    (cfg_dir / "local_config.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    app = SamApp(root=tmp_path)
+    health = app.start()
+    try:
+        assert health["ok"] is True
+        assert app.memory_manager is not None
+        assert app.memory_manager.is_open is False
+        assert not (tmp_path / "data" / "memory").exists()
+    finally:
+        app.shutdown()

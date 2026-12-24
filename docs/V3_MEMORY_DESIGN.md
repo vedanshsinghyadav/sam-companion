@@ -1,6 +1,6 @@
 # SAM V3 (`v0.3.0`) — Approved Memory Foundation Design
 
-> **Status:** Approved Architecture (Milestone 1 — Docs, Branch & Dependency Only; no `src/sam/memory/` implementation yet)
+> **Status:** **M1–M7b Implemented & Audited** on `version/v003-memory` (`M7c` docs/tests in progress; `M8` release gate pending).
 > **Branch:** `version/v003-memory` (branched from V2 `main` @ `a13b2ec`)
 
 ---
@@ -63,10 +63,13 @@
 
 ## 6. Sequential Milestones
 
-- **M1 (Current):** Branch `version/v003-memory`, docs alignment, `.gitignore` hardening, `cryptography` dep & audit.
-- **M2:** `MemoryError` hierarchy + `crypto.py` (DPAPI envelope, HKDF subkeys, AEAD, HMAC, `scrypt`, rotation) + adversarial tests.
-- **M3:** `models.py` + `database.py` (migrations, WAL, FK, `generation_id`, encrypted payload, audit) + DB/migration tests.
-- **M4:** `embeddings.py` (`hashed_ngram_v1`) + `vector_index.py` (encrypted `VEK` + AAD, atomic Windows swap) + adversarial vector tests.
-- **M5:** `manager.py` (consent/incognito, hybrid search, 2-phase delete, `reconcile`, crash-safe rotation, generation-locked backup/restore, wipe) + failure-injection tests.
-- **M6:** Register `memory` module in `SamApp`, config defaults, `sam memory` CLI + CLI tests.
-- **M7:** Full verification (`pytest --cov`, `ruff`, `bandit`, `detect-secrets`, `pip-audit`, primed benchmarks), `V003_RELEASE_REPORT.md`, approval gate.
+- **M1 (`b324884`):** Branch `version/v003-memory`, docs alignment, `.gitignore` hardening, `cryptography` dep & audit.
+- **M2 (`9bd406f`):** `MemoryError` hierarchy + `crypto.py` (DPAPI envelope, HKDF subkeys, AEAD, HMAC) + adversarial tests.
+- **M3 (`4bd8179`):** `models.py` + `database.py` (migrations, WAL, FK, `generation_id`, encrypted payload, audit) + DB/migration tests.
+- **M4 (`e6538b9`):** `embeddings.py` (`hashed_ngram_v1`) + `vector_index.py` (encrypted `VEK` + AAD) + adversarial vector tests.
+- **M5 (`8256be2`):** `manager.py` (consent/incognito, hybrid search, 2-phase delete, `reconcile`, Windows `msvcrt.locking` advisory lock) + M3/M4 rollback tests.
+- **M6 A–F (`629eadb` → `a46a432`):** Multi-version DEK envelope, transactional primary & vector `reencrypt_all()`, crash-safe coordinated rotation + advisory `rotation_journal.json`, `scrypt` independent encrypted backups/verify/staged restore, `fs_safety.py` (canonical path & Windows NTFS junction/reparse-point guard), startup detection for `restore_staging/` & `.prev.restore.*`, consent-gated `wipe.py` (`wipe_journal.json`), and post-wipe lifecycle synchronization.
+- **M7a (`bb6fd4b`):** `VectorIndex.is_open`, `restrict_directory_permissions()`, truthful `inspect_status(*, verify=False)`, consent-gated `export_memories()`, optional `memory` config schema, and lazy `SamApp` integration.
+- **M7b (`5039441`):** Full ancestor reparse-point walk for exports + `sam memory` CLI (`status`, `init`, `create`, `get`, `list`, `search`, `update`, `delete`, `reconcile`, `rotate`, `export`, `backup`, `verify`, `restore`, `wipe`).
+- **M7c (Current):** Documentation reconciliation, `detect-secrets` fixture cleanup, and targeted CLI/V2-config integration coverage.
+- **M8 (Pending):** Version bump to `0.3.0`, full release verification, rollback drill, `V003_RELEASE_REPORT.md`, and final approval gate.

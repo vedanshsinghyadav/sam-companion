@@ -87,12 +87,12 @@ def test_cli_full_lifecycle_status_crud_rotate_export_backup_restore_wipe(
     assert code == 1
 
     # Valid long-term create via stdin.
-    secret_note = "CLI_SENTINEL_MEMORY_HINGLISH_DOST"
+    sentinel_note = "CLI_SENTINEL_MEMORY_HINGLISH_DOST"
     code, cr = _run_cli(
         root,
         ["create", "--tier", "long_term", "--approve", "--text-stdin", "--tags", "cli,test"],
         capsys,
-        stdin_text=secret_note,
+        stdin_text=sentinel_note,
         monkeypatch=monkeypatch,
     )
     assert code == 0
@@ -108,15 +108,15 @@ def test_cli_full_lifecycle_status_crud_rotate_export_backup_restore_wipe(
     # 5. List is metadata-only by default; --show-text includes decrypted text.
     code, ls_meta = _run_cli(root, ["list"], capsys)
     assert code == 0
-    assert secret_note not in json.dumps(ls_meta)
+    assert sentinel_note not in json.dumps(ls_meta)
     code, ls_text = _run_cli(root, ["list", "--show-text"], capsys)
     assert code == 0
-    assert secret_note in json.dumps(ls_text)
+    assert sentinel_note in json.dumps(ls_text)
 
     # 6. Get & Search (honest lexical label).
     code, got = _run_cli(root, ["get", mid], capsys)
     assert code == 0
-    assert got["text"] == secret_note
+    assert got["text"] == sentinel_note
 
     code, sr = _run_cli(root, ["search", "HINGLISH DOST"], capsys)
     assert code == 0
@@ -153,9 +153,16 @@ def test_cli_full_lifecycle_status_crud_rotate_export_backup_restore_wipe(
     assert exp["record_count"] == 1
     assert out_file.is_file()
 
-    # Overwrite refused without --overwrite.
+    # Overwrite refused without --overwrite, allowed with --overwrite.
     code, _ = _run_cli(root, ["export", "--out", str(out_file), "--confirm-plaintext"], capsys)
     assert code == 1
+    code, exp_ow = _run_cli(
+        root,
+        ["export", "--out", str(out_file), "--confirm-plaintext", "--overwrite"],
+        capsys,
+    )
+    assert code == 0
+    assert exp_ow["record_count"] == 1
 
     # Ancestor NTFS junction refused before writing nested export file.
     cmd_exe = shutil.which("cmd")
@@ -276,3 +283,46 @@ def test_cli_incognito_and_missing_text_stdin_rejected(
         code, _ = _run_cli(root, args, capsys)
         assert code == 1
     assert not (root / "data" / "memory").exists()
+
+
+def test_cli_capability_gate_nontty_input_and_recovery_status(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "cap_cli"
+    root.mkdir()
+    _write_local_config(root, short_term=False)
+
+    # Short-term capability disabled rejects even when --consent is passed.
+    code, _ = _run_cli(
+        root,
+        ["create", "--tier", "short_term", "--consent", "--text-stdin"],
+        capsys,
+        stdin_text="blocked by capability",
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1
+
+    # Non-TTY long-term create without --text-stdin fails cleanly.
+    code, _ = _run_cli(
+        root,
+        ["create", "--tier", "long_term", "--approve"],
+        capsys,
+        stdin_text="",
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1
+
+    # Status reports recovery artifacts with exit code 1 and preserves them untouched.
+    mem_dir = root / "data" / "memory"
+    mem_dir.mkdir(parents=True)
+    wj = mem_dir / "wipe_journal.json"
+    wj.write_text("{}", encoding="utf-8")
+    rs = mem_dir / "restore_staging"
+    rs.mkdir()
+    code, st = _run_cli(root, ["status"], capsys)
+    assert code == 1
+    assert st["recovery_artifacts"]["recovery_required"] is True  # type: ignore[index]
+    assert st["recovery_artifacts"]["interrupted_wipe"] is True  # type: ignore[index]
+    assert wj.exists() and rs.exists()

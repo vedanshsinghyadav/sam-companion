@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V2 (`v0.2.0`) released** (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`). **V3 (`v0.3.0`) Memory Foundation design approved** (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — Milestone 1 docs/branch/dependency only; no memory code yet). Voice, avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V2 (`v0.2.0`) released** (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`). **V3 (`v0.3.0`) Memory Foundation M1–M7b implemented on `version/v003-memory`** (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI; M8 release gate pending). Voice, avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
 
 ---
 
@@ -71,33 +71,26 @@ Every single required area gets its own clear home. Core source code (`src/sam/`
 ## 4. Planned Top-Level Directory Layout
 
 ```text
-<SAM_ROOT>/
+sam-companion/
 ├── README.md
-├── SAM_MASTER_BLUEPRINT.md
-├── ARCHITECTURE.md
-├── PERSONALITY_CONSTITUTION.md
-├── SECURITY_POLICY.md
-├── PRIVACY_POLICY.md
-├── TESTING_STRATEGY.md
-├── GITHUB_WORKFLOW.md
-├── VERSION_ROADMAP.md
 ├── CHANGELOG.md
-├── pyproject.toml              # (Added in V1) Project metadata, deps, ruff/pytest config
-├── .gitignore                  # (Exists) Narrowed privacy-first rules for PUBLIC repo
-├── .gitattributes              # (Exists) Consistent LF/CRLF line-ending rules
+├── pyproject.toml              # Project metadata, deps (psutil, cryptography), ruff/pytest/bandit config
+├── .gitignore                  # Narrowed privacy-first rules for PUBLIC repo
+├── .gitattributes              # Consistent LF/CRLF line-ending rules
+├── config/
+│   └── default_config.json     # Safe non-secret defaults template
+├── plugins/
+│   └── README.md               # Placeholder (third-party execution disabled)
+├── docs/                       # Architecture, Constitution, policies, V3 design, roadmap & release reports
 ├── src/
 │   └── sam/
-│       ├── core/               # Lifecycle, event bus, module loader, resource monitor
-│       ├── personality/        # Constitution lock, mode engine, prompt builder
-│       ├── voice/              # STT/TTS interfaces & profile manager
-│       ├── avatar/             # Avatar interface & pack loader
-│       ├── memory/             # Memory interface & encrypted storage
-│       ├── models/             # LLM provider interface & router
-│       ├── pc_control/         # Safe action pipeline & permission gate
-│       ├── research/           # Research workflows
-│       ├── browser/            # Browser integration adapter
-│       ├── plugins/            # Plugin host, manifest & sandbox checks
-│       └── updates/            # Safe updater & rollback manager
+│       ├── core/               # app, config, errors, logging_setup, modules, paths
+│       ├── personality/        # constitution.json (Rev 2.0) + SHA-256 loader
+│       ├── monitoring/         # Lazy CPU/RAM/disk/battery/GPU monitor
+│       ├── memory/             # V3: crypto, models, database, embeddings, vector_index, manager, rotation, backup, fs_safety, wipe
+│       └── cli/                # main.py + memory_cli.py (15 `sam memory` subcommands)
+└── tests/                      # Unit, integration, adversarial, fuzz & CLI tests
+```
 ├── config/                     # Non-secret defaults & schemas ONLY (no secrets/API keys)
 ├── plugins/                    # User-installed compatible plugins (gitignored except README)
 ├── data/                       # Private user data & encrypted memory (GITIGNORED)
