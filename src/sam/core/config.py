@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import copy
 import json
 import os
@@ -39,7 +40,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.3.0",
+        "version": "0.3.1",
         "roadmap_version": "V3",
     },
     "modes": {
@@ -288,6 +289,35 @@ def atomic_write_json(
         raise
 
 
+def _read_config_json(path: Path) -> Any:
+    """Parse JSON config, accepting the BOM-marked encodings Windows editors and shells write."""
+    raw = path.read_bytes()
+    is_utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    return json.loads(raw.decode("utf-16" if is_utf16 else "utf-8-sig"))
+
+
+def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, Any]:
+    """Return safe defaults that never silently switch incognito off.
+
+    A readable boolean `memory.incognito` is kept even when other values are invalid.
+    If the user's choice cannot be determined, incognito is forced on (fail private).
+    """
+    recovered = copy.deepcopy(defaults)
+    memory = raw.get("memory", {}) if isinstance(raw, dict) else None
+    if isinstance(memory, dict):
+        choice = memory.get("incognito", recovered["memory"]["incognito"])
+        incognito = choice if isinstance(choice, bool) else True
+    else:
+        incognito = True
+    recovered["memory"]["incognito"] = incognito
+    return recovered
+
+
+_INCOGNITO_FORCED_NOTE = (
+    " Incognito is on until the config is fixed or reset with 'sam config --reset'."
+)
+
+
 @dataclass(slots=True)
 class ConfigLoadResult:
     """Result of loading configuration with recovery diagnostics."""
@@ -315,10 +345,10 @@ class ConfigManager:
     def _base_defaults(self) -> dict[str, Any]:
         if self.default_config_path is not None and self.default_config_path.exists():
             try:
-                raw = json.loads(self.default_config_path.read_text(encoding="utf-8"))
+                raw = _read_config_json(self.default_config_path)
                 if isinstance(raw, dict) and not validate_config(raw):
                     return copy.deepcopy(raw)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 pass
         return copy.deepcopy(DEFAULT_CONFIG)
 
@@ -336,13 +366,16 @@ class ConfigManager:
             )
 
         try:
-            raw = json.loads(self.local_config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            raw = _read_config_json(self.local_config_path)
+        except (OSError, ValueError) as exc:  # ValueError covers bad JSON and bad encoding
             if not recover:
                 raise ConfigError(f"Failed to read configuration: {exc}") from exc
-            warnings.append(f"Corrupted or unreadable config ({exc}); recovered safe defaults.")
+            warnings.append(
+                f"Corrupted or unreadable config ({exc}); recovered safe defaults."
+                + _INCOGNITO_FORCED_NOTE
+            )
             return ConfigLoadResult(
-                config=defaults,
+                config=_recovered_defaults(defaults),
                 source="defaults (recovered from corrupt local_config.json)",
                 recovered=True,
                 warnings=warnings,
@@ -351,9 +384,11 @@ class ConfigManager:
         if not isinstance(raw, dict):
             if not recover:
                 raise ConfigError("Configuration root must be a JSON object.")
-            warnings.append("Invalid config root type; recovered safe defaults.")
+            warnings.append(
+                "Invalid config root type; recovered safe defaults." + _INCOGNITO_FORCED_NOTE
+            )
             return ConfigLoadResult(
-                config=defaults,
+                config=_recovered_defaults(defaults),
                 source="defaults (recovered from invalid root)",
                 recovered=True,
                 warnings=warnings,
@@ -367,8 +402,11 @@ class ConfigManager:
             warnings.append(
                 "Invalid config values detected; recovered safe defaults: " + "; ".join(errors)
             )
+            recovered = _recovered_defaults(defaults, raw)
+            if recovered["memory"]["incognito"]:
+                warnings[-1] += _INCOGNITO_FORCED_NOTE
             return ConfigLoadResult(
-                config=defaults,
+                config=recovered,
                 source="defaults (recovered from invalid values)",
                 recovered=True,
                 warnings=warnings,

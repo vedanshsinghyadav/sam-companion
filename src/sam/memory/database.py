@@ -41,6 +41,7 @@ from sam.memory.models import (
     build_memory_aad,
     contains_secret_like_material,
     utc_now_iso,
+    validate_iso_utc,
     validate_memory_id,
     validate_record_options,
 )
@@ -149,6 +150,7 @@ class MemoryDatabase:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             existed_before = self.db_path.exists()
 
+            conn: sqlite3.Connection | None = None
             try:
                 conn = sqlite3.connect(
                     str(self.db_path),
@@ -162,6 +164,8 @@ class MemoryDatabase:
                 conn.execute("PRAGMA synchronous = FULL")
                 conn.execute("PRAGMA busy_timeout = 5000")
             except sqlite3.Error as exc:
+                if conn is not None:
+                    conn.close()  # Otherwise Windows keeps the damaged file locked.
                 raise MemoryDatabaseError("Failed to open SQLite memory database.") from exc
 
             try:
@@ -293,8 +297,13 @@ class MemoryDatabase:
         privacy_level: str = "private",
         memory_id: str | None = None,
         reject_secret_like: bool = True,
+        created_at: str | None = None,
+        updated_at: str | None = None,
     ) -> MemoryRecord:
-        """Encrypt and insert a new memory row atomically."""
+        """Encrypt and insert a new memory row atomically.
+
+        `created_at` / `updated_at` default to now; backups pass the original dates.
+        """
         if not isinstance(payload, MemoryPayload):
             raise MemoryValidationError("payload must be a MemoryPayload instance.")
         if reject_secret_like and contains_secret_like_material(payload.text):
@@ -312,7 +321,8 @@ class MemoryDatabase:
             raise MemoryConsentError("Long-term memory requires explicit user_approved=True.")
 
         mid = validate_memory_id(memory_id) if memory_id is not None else str(uuid.uuid4())
-        now = utc_now_iso()
+        created = validate_iso_utc(created_at, "created_at") or utc_now_iso()
+        updated = validate_iso_utc(updated_at, "updated_at") or created
 
         with self._lock:
             conn = self._require_conn()
@@ -352,8 +362,8 @@ class MemoryDatabase:
                         encrypted.nonce,
                         encrypted.ciphertext,
                         mac,
-                        now,
-                        now,
+                        created,
+                        updated,
                     ),
                 )
                 self._bump_generation(conn)
@@ -383,8 +393,8 @@ class MemoryDatabase:
             key_version=key_version,
             schema_version=MEMORY_SCHEMA_VERSION,
             payload_hmac=mac,
-            created_at=now,
-            updated_at=now,
+            created_at=created,
+            updated_at=updated,
         )
 
     def _row_to_record(self, row: sqlite3.Row) -> MemoryRecord:
@@ -808,7 +818,14 @@ class MemoryDatabase:
                     conn.execute("ROLLBACK")
                 raise MemoryDatabaseError("Failed to hard-delete memory record.") from exc
 
-    def add_relation(self, source_id: str, target_id: str, relation_type: str) -> None:
+    def add_relation(
+        self,
+        source_id: str,
+        target_id: str,
+        relation_type: str,
+        *,
+        created_at: str | None = None,
+    ) -> None:
         """Link two existing memory rows with foreign-key enforcement."""
         src = validate_memory_id(source_id)
         dst = validate_memory_id(target_id)
@@ -816,6 +833,7 @@ class MemoryDatabase:
             raise MemoryValidationError("A memory cannot relate to itself.")
         if relation_type not in ALLOWED_RELATIONS:
             raise MemoryValidationError(f"Invalid relation_type '{relation_type}'.")
+        created = validate_iso_utc(created_at, "created_at") or utc_now_iso()
         with self._lock:
             conn = self._require_conn()
             try:
@@ -823,7 +841,7 @@ class MemoryDatabase:
                 conn.execute(
                     "INSERT OR REPLACE INTO memory_relations "
                     "(source_id, target_id, relation_type, created_at) VALUES (?, ?, ?, ?)",
-                    (src, dst, relation_type, utc_now_iso()),
+                    (src, dst, relation_type, created),
                 )
                 self._bump_generation(conn)
                 conn.execute("COMMIT")

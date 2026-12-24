@@ -182,3 +182,41 @@ def test_concurrent_config_updates_are_safe(temp_workspace: Path) -> None:
     final_cfg = json.loads(local.read_text(encoding="utf-8"))
     assert validate_config(final_cfg) == []
     assert list((temp_workspace / "config").glob("*.tmp")) == []
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_bom_marked_config_is_honoured(temp_workspace: Path, encoding: str) -> None:
+    local = temp_workspace / "config" / "local_config.json"
+    local.write_text('{"memory": {"incognito": true}}', encoding=encoding)
+    result = ConfigManager(local).load()
+    assert result.recovered is False
+    assert result.config["memory"]["incognito"] is True
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_incognito"),
+    [
+        (b'{"memory": {"incognito": true}, "logging": {"level": "info"}}', True),
+        (b'{"memory": {"incognito": false}, "logging": {"level": "info"}}', False),
+        (b'{"logging": {"level": "info"}}', False),
+        (b'{"memory": {"incognito": "true"}}', True),
+        (b'{"memory": true}', True),
+        (b'{"memory": {"incognito": true}', True),  # truncated JSON
+        (b"[]", True),
+        (b"\xff\xfe\x00", True),  # broken UTF-16
+        (b'{"app": "\xe9"}', True),  # not UTF-8
+    ],
+)
+def test_recovery_never_silently_disables_incognito(
+    temp_workspace: Path, content: bytes, expected_incognito: bool
+) -> None:
+    local = temp_workspace / "config" / "local_config.json"
+    local.write_bytes(content)
+    mgr = ConfigManager(local)
+    result = mgr.load()
+    assert result.recovered is True
+    assert result.config["memory"]["incognito"] is expected_incognito
+    assert validate_config(result.config) == []
+    assert any("Incognito is on" in w for w in result.warnings or []) is expected_incognito
+    with pytest.raises(ConfigError):
+        mgr.load(recover=False)

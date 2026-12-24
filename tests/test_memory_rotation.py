@@ -6,10 +6,13 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from conftest import PROJECT_ROOT
 from sam.memory.crypto import KeyManager
 from sam.memory.database import MemoryDatabase
 from sam.memory.embeddings import HashedNgramEmbedder
@@ -214,16 +217,28 @@ def test_stale_missing_and_corrupt_journal_trusts_actual_db_state(tmp_path: Path
 
 
 def test_mixed_versions_missing_dek_and_vector_ahead_fail_closed(tmp_path: Path) -> None:
-    # 1) Mixed key versions in primary DB fail closed without discarding keys.
+    # 1) Mixed key versions fail closed when a needed key is gone, and recover when it is not.
     base_mix = tmp_path / "mixed"
     km, db, vec = _open_stack(base_mix)
     db.create(MemoryPayload(text="v1 row"), memory_id="r1")
     km.stage_next_dek()
     km.promote_key_version(2)
     db.create(MemoryPayload(text="v2 row"), memory_id="r2")
-    with pytest.raises(MemoryRotationError, match="mixed key versions"):
+    mix_path = base_mix / KEY_ENVELOPE_FILENAME
+    both_keys = mix_path.read_text(encoding="utf-8")
+    only_v2 = json.loads(both_keys)
+    del only_v2["deks"]["1"]
+    mix_path.write_text(json.dumps(only_v2), encoding="utf-8")
+    km.unlock()
+    with pytest.raises(MemoryKeyError, match="missing from envelope"):
         recover_rotation(base_mix, km, db, vec)
-    assert km.available_key_versions == (1, 2)
+    assert db.distinct_key_versions() == {1, 2}
+
+    mix_path.write_text(both_keys, encoding="utf-8")
+    km.unlock()
+    assert recover_rotation(base_mix, km, db, vec).action == "resumed_forward"
+    assert db.distinct_key_versions() == {2}
+    assert {db.get(mid).payload.text for mid in ("r1", "r2")} == {"v1 row", "v2 row"}
     vec.close()
     db.close()
 
@@ -346,3 +361,78 @@ def test_manager_auto_recovers_on_open_and_incognito_blocks_rotate(tmp_path: Pat
         conn = sqlite3.connect(str(base / PRIMARY_DB_FILENAME))
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         conn.close()
+
+
+_RESIDENT_PROCESS = """
+import sys
+from pathlib import Path
+from sam.memory.manager import MemoryManager
+from sam.memory.models import MemoryPayload
+mgr = MemoryManager(Path(sys.argv[1]))
+mgr.open()
+print("OPEN", flush=True)
+sys.stdin.readline()
+mgr.create(MemoryPayload(text="from resident"), tier="long_term", user_approved=True)
+print("WROTE", mgr._key_manager.available_key_versions, flush=True)
+mgr.close()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses real Windows DPAPI and file locks")
+@pytest.mark.parametrize("rotator_still_open", [False, True])
+def test_rotation_while_another_process_is_open_never_locks_out(
+    tmp_path: Path, rotator_still_open: bool
+) -> None:
+    base = tmp_path / "shared"
+    mgr = MemoryManager(base, allow_init=True)
+    mgr.create(MemoryPayload(text="first"), tier="long_term", user_approved=True)
+    resident = subprocess.Popen(  # noqa: S603 - fixed interpreter and static script
+        [sys.executable, "-c", _RESIDENT_PROCESS, str(base)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT / "src")},
+    )
+    try:
+        assert resident.stdout is not None
+        assert resident.stdout.readline().strip() == "OPEN"
+        with pytest.raises(MemoryRotationError, match="file lock"):
+            mgr.rotate_keys()
+        assert mgr.is_open is False
+        if not rotator_still_open:
+            mgr.close()
+        # The resident process must notice the new key and finish the rotation before writing.
+        out, _ = resident.communicate("go\n", timeout=30)
+        assert out.strip() == "WROTE (2,)"
+        assert resident.returncode == 0
+    finally:
+        resident.kill()
+        resident.wait()
+    if rotator_still_open:
+        mgr.create(MemoryPayload(text="from rotator"), tier="long_term", user_approved=True)
+        mgr.close()
+    expected = {"first", "from resident"} | ({"from rotator"} if rotator_still_open else set())
+    with MemoryManager(base) as reopened:
+        assert {r.payload.text for r in reopened.list_active()} == expected
+        assert reopened.verify_consistency()["ok"] is True
+
+
+def test_stale_manager_adopts_completed_rotation_before_writing(tmp_path: Path) -> None:
+    def manager() -> MemoryManager:
+        km = KeyManager(tmp_path / KEY_ENVELOPE_FILENAME, protector=_MockDPAPI())
+        return MemoryManager(tmp_path, key_manager=km, allow_init=True)
+
+    note = {"tier": "long_term", "user_approved": True}
+    rotator, stale, closed = manager(), manager(), manager()
+    rotator.create(MemoryPayload(text="first"), **note)
+    closed.open()
+    closed.close()  # Keeps its unlocked keys in memory.
+    stale.open()
+    stale._vectors.close()  # Let the rotation swap succeed in one process.
+    rotator.rotate_keys()
+    rotator.close()
+    assert stale.create(MemoryPayload(text="second"), **note).record.key_version == 2
+    stale.close()
+    assert closed.create(MemoryPayload(text="third"), **note).record.key_version == 2
+    assert len(closed.list_active()) == 3
+    closed.close()

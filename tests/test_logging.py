@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -70,3 +72,61 @@ def test_fuzz_redact_github_and_sk_tokens(secret: str) -> None:
     out = redact_text(f"leak ghp_{secret} and sk-{secret}")
     assert f"ghp_{secret}" not in out
     assert f"sk-{secret}" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password": "LEAK"}',
+        "{'db_password': 'LEAK'}",
+        r'{"password": "a\"LEAK"}',
+        r'{\"password\": \"LEAK two\"}',
+        "Authorization: Basic LEAK",
+        "{'Authorization': 'Basic LEAK'}",
+        "passphrase=correct horse LEAK",
+        "password='it's LEAK'",
+        "password=LEAK",
+        "conversation: hello, I told you; LEAK",
+        "conversation=line one\nLEAK",
+        '{"conversation": ["hi", "LEAK"]}',
+        "memory_content: मुझे LEAK पसंद है",
+        "access_token: LEAK",
+        "token='LEAK LEAK",
+        "token=b'LEAK LEAK'",
+    ],
+)
+def test_redaction_hides_whole_value(text: str) -> None:
+    once = redact_text(text)
+    assert "LEAK" not in once
+    assert REDACTED in once
+    assert redact_text(once) == once
+
+
+def test_redaction_keeps_useful_diagnostics() -> None:
+    assert redact_text("token=abc retry=3") == f"token={REDACTED} retry=3"
+    assert redact_text('{"password": "x y", "user": 7}') == f'{{"password": {REDACTED}, "user": 7}}'
+    assert redact_text("password=x y\nnext line") == f"password={REDACTED}\nnext line"
+    for harmless in ("rotation complete (from_kv=1, to_kv=2)", "tokenizer loaded in 3 ms"):
+        assert redact_text(harmless) == harmless
+
+
+def test_redaction_stays_fast_on_hostile_input() -> None:
+    hostile = "password" * 5000 + 'token="' + "\\" * 50_000 + "'" * 50_000
+    started = time.perf_counter()
+    redact_text(hostile)
+    assert time.perf_counter() - started < 2.0
+
+
+def test_traceback_survives_private_message_redaction(tmp_path: Path) -> None:
+    log_file = tmp_path / "sam.log"
+    logger, _ = configure_logging(log_file, logger_name="sam.test.trace")
+    try:
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            logger.exception("conversation=hello LEAK\nLEAK")
+    finally:
+        close_logging(logger)
+    written = log_file.read_text(encoding="utf-8")
+    assert "LEAK" not in written
+    assert "ValueError: boom" in written

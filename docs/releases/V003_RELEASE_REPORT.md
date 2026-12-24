@@ -1,7 +1,7 @@
-# SAM V3 (`v0.3.0`) — Release Report (Local Release Prep)
+# SAM V3 (`v0.3.0`) — Release Report
 
-> **Status:** Local release preparation complete on branch `version/v003-memory`.
-> **GitHub Publication:** **Pending separate M8b approval** (no push, merge to `main`, tag, or GitHub Release created yet).
+> **Status:** Published as tag `v0.3.0` (merge commit `e7fb27a`).
+> **Superseded by `v0.3.1`:** a later audit found defects in restore, rotation, and privacy handling that this report missed. See [V003_1_RELEASE_REPORT.md](V003_1_RELEASE_REPORT.md).
 > **Baseline:** Branched from V2 `v0.2.0` (`a13b2ec69685269d62d97eb882b5d1152d4ad58f`); V1 `v0.1.0` (`85e5f7f937eee680c77fc80819c60cb9a34c9041`) intact.
 
 ---
@@ -40,7 +40,7 @@ SAM V3 introduces a **local-first, privacy-first, encrypted Memory Foundation** 
 | M7a | `bb6fd4b` | `VectorIndex.is_open`, `SamApp`, config, `export_memories()`, `inspect_status()` | Audited PASS |
 | M7b | `5039441` | Ancestor reparse walk + 15 `sam memory` CLI commands | Audited PASS |
 | M7c | `798388c` | Docs reconciliation, `.gitignore` `wipe_journal.json`, integration tests | Audited PASS |
-| M8a | *(this commit)* | Version bump to `0.3.0`, release report, verification & rollback drill | Local prep |
+| M8a | `2ccfbfa` | Version bump to `0.3.0`, release report, verification & rollback drill | Local prep |
 
 ---
 

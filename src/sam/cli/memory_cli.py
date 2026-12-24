@@ -15,6 +15,7 @@ Privacy & safety invariants:
 from __future__ import annotations
 
 import argparse
+import codecs
 import getpass
 import sys
 from collections.abc import Callable
@@ -22,7 +23,11 @@ from pathlib import Path
 from typing import Any
 
 from sam.core.app import SamApp
-from sam.memory.backup import DEFAULT_BACKUP_RETENTION, RESTORE_CONFIRMATION_PHRASE
+from sam.memory.backup import (
+    DEFAULT_BACKUP_RETENTION,
+    RESTORE_CONFIRMATION_PHRASE,
+    ROLLBACK_RESTORE_CONFIRMATION_PHRASE,
+)
 from sam.memory.errors import (
     MemoryConsentError,
     MemoryKeyError,
@@ -124,6 +129,11 @@ def add_memory_subparser(sub: argparse._SubParsersAction[Any]) -> None:
     rs.add_argument("--confirm", required=True, help=f'Must be "{RESTORE_CONFIRMATION_PHRASE}".')
     rs.add_argument("--passphrase-stdin", action="store_true")
 
+    rb = msub.add_parser("restore-rollback", help="Undo a restore that was interrupted midway.")
+    rb.add_argument(
+        "--confirm", required=True, help=f'Must be "{ROLLBACK_RESTORE_CONFIRMATION_PHRASE}".'
+    )
+
     wp = msub.add_parser("wipe", help="Consent-gated wipe of live memory (and optional backups).")
     wp.add_argument("--include-backups", action="store_true")
     wp.add_argument(
@@ -136,9 +146,32 @@ def add_memory_subparser(sub: argparse._SubParsersAction[Any]) -> None:
     )
 
 
+def _read_stdin_utf8() -> str:
+    """Read all piped input as UTF-8 (or BOM-marked UTF-16), never the ANSI codepage."""
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is None:
+        return sys.stdin.read()
+    raw = buffer.read()
+    is_utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    try:
+        text = raw.decode("utf-16" if is_utf16 else "utf-8-sig")
+    except UnicodeDecodeError as exc:
+        # `from None`: the decode error object holds the private input bytes.
+        raise MemoryValidationError(
+            f"Piped input is not valid UTF-8 (byte {exc.start}); nothing was saved."
+        ) from None
+    return text.replace("\r\n", "\n")
+
+
 def _read_memory_text(*, from_stdin: bool, prompt: str) -> str:
     if from_stdin:
-        text = sys.stdin.read().strip()
+        text = _read_stdin_utf8().strip()
+        if "?" in text and not any(ch.isalnum() or ord(ch) > 127 for ch in text):
+            raise MemoryValidationError(
+                "Piped text arrived as '?' characters; the shell lost the original letters. "
+                "In Windows PowerShell, first set "
+                "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)."
+            )
     elif sys.stdin.isatty():
         text = input(prompt).strip()
     else:
@@ -150,11 +183,14 @@ def _read_memory_text(*, from_stdin: bool, prompt: str) -> str:
     return text
 
 
-def _read_passphrase(*, from_stdin: bool) -> str:
+def _read_passphrase(*, from_stdin: bool, confirm: bool = False) -> str:
+    """Read a passphrase; `confirm` asks twice, since a typo would make a backup useless."""
     if from_stdin:
-        pw = sys.stdin.read().rstrip("\r\n")
+        pw = _read_stdin_utf8().rstrip("\r\n")
     elif sys.stdin.isatty():
         pw = getpass.getpass("Backup passphrase: ")
+        if confirm and getpass.getpass("Repeat backup passphrase: ") != pw:
+            raise MemoryValidationError("Passphrases do not match; no backup was created.")
     else:
         raise MemoryValidationError(
             "Non-interactive mode requires --passphrase-stdin (passphrases never allowed in argv)."
@@ -187,6 +223,8 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
     """Execute a `sam memory <command>` action using existing MemoryManager APIs."""
     app.start()
     try:
+        for warning in app.startup_warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
         mgr = _require_manager(app)
         mcmd = str(args.memory_command)
         as_json = bool(args.as_json)
@@ -444,7 +482,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
             return 0
 
         if mcmd == "backup":
-            pw = _read_passphrase(from_stdin=bool(args.passphrase_stdin))
+            pw = _read_passphrase(from_stdin=bool(args.passphrase_stdin), confirm=True)
             bk_res = mgr.create_backup(
                 app.paths.backups_dir / "memory",
                 pw,
@@ -498,6 +536,15 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                 },
                 as_json=as_json,
                 title="Memory Backup Restored",
+            )
+            return 0
+
+        if mcmd == "restore-rollback":
+            rolled_back = mgr.rollback_interrupted_restore(confirmation=str(args.confirm))
+            emit(
+                {"ok": True, "action": "restore-rollback", "files_rolled_back": rolled_back},
+                as_json=as_json,
+                title="Interrupted Restore Rollback",
             )
             return 0
 

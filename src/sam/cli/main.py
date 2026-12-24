@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _use_utf8_output() -> None:
+    """Emit UTF-8 when piped, so Hindi output never depends on the Windows ANSI codepage."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and stream.encoding.lower() != "utf-8":
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
     if as_json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -96,6 +105,7 @@ def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point returning POSIX-style exit codes (0=ok, 1=error, 2=usage)."""
+    _use_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
     app = SamApp(root=args.root)

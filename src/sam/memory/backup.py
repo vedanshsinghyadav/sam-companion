@@ -13,7 +13,10 @@ Design invariants:
 - Destructive `restore_backup()` requires exact confirmation phrase
   `"RESTORE SAM MEMORY"`, validates completely before touching live files,
   stages on the same volume, preserves `.prev.restore.*` rollback files until
-  reopened & verified, and never depends on the current live DEK.
+  reopened & verified, and never depends on the current live DEK or live files.
+- `.prev.restore.journal.json` records whether an interrupted restore must be
+  rolled back ("started") or only needs its cleanup finished ("committed").
+- Verification works on a scratch copy, so a published backup is never modified.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -54,6 +58,7 @@ from sam.memory.crypto import (
     require_hmac,
     restrict_envelope_permissions,
     unwrap_backup_dek,
+    validate_new_backup_passphrase,
     verify_hmac,
 )
 from sam.memory.database import MemoryDatabase
@@ -61,6 +66,7 @@ from sam.memory.embeddings import EmbeddingProvider
 from sam.memory.errors import (
     MemoryBackupError,
     MemoryConsentError,
+    MemoryDatabaseError,
     MemoryDecryptionError,
     MemoryIntegrityError,
     MemoryKeyError,
@@ -85,6 +91,7 @@ BACKUP_VECTOR_FILENAME = "vector_index.sqlite"
 RESTORE_STAGING_DIRNAME = "restore_staging"
 STAGING_PREFIX = ".staging-"
 PREV_RESTORE_PREFIX = ".prev.restore."
+RESTORE_JOURNAL_FILENAME = f"{PREV_RESTORE_PREFIX}journal.json"
 DEFAULT_BACKUP_RETENTION = 5
 
 RESTORE_CONFIRMATION_PHRASE = "RESTORE SAM MEMORY"
@@ -96,6 +103,13 @@ _REQUIRED_BACKUP_FILES: tuple[str, ...] = (
     BACKUP_KEY_ENVELOPE_FILENAME,
     BACKUP_MANIFEST_FILENAME,
     BACKUP_MANIFEST_HMAC_FILENAME,
+)
+
+# Live files replaced by a restore. Order matters: the primary DB is moved aside first.
+_RESTORE_LIVE_FILES: tuple[str, ...] = (
+    BACKUP_PRIMARY_FILENAME,
+    BACKUP_VECTOR_FILENAME,
+    "key.envelope",
 )
 
 CrashHook = Callable[[str], None]
@@ -286,13 +300,100 @@ def assert_no_interrupted_restore(base_dir: Path) -> None:
         )
 
 
+def _read_restore_journal(base_dir: Path) -> dict[str, Any] | None:
+    path = base_dir / RESTORE_JOURNAL_FILENAME
+    if not path.exists():
+        return None
+    assert_no_reparse_point(path, check_parents_up_to=base_dir)
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise MemoryBackupError(
+            "Restore journal is unreadable; manual inspection required."
+        ) from exc
+    if not isinstance(journal, dict) or journal.get("phase") not in ("started", "committed"):
+        raise MemoryBackupError("Restore journal is invalid; manual inspection required.")
+    return journal
+
+
+def _restore_was_committed(base_dir: Path) -> bool:
+    journal = _read_restore_journal(base_dir)
+    if journal is not None:
+        return bool(journal["phase"] == "committed")
+    # v0.3.0 wrote no journal, but both moved files aside and cleaned them up primary-first.
+    # Leftovers without the primary therefore mean it had already verified the restore.
+    leftovers = [(base_dir / f"{PREV_RESTORE_PREFIX}{n}").exists() for n in _RESTORE_LIVE_FILES]
+    all_live = all((base_dir / name).exists() for name in _RESTORE_LIVE_FILES)
+    return all_live and not leftovers[0] and any(leftovers)
+
+
+def finish_committed_restore(base_dir: Path) -> bool:
+    """Finish cleanup of an already verified restore; return True if there was one."""
+    if not base_dir.is_dir():
+        return False
+    assert_no_reparse_point(base_dir)
+    if not _restore_was_committed(base_dir):
+        return False
+    for name in detect_interrupted_restore(base_dir):
+        if name in (RESTORE_STAGING_DIRNAME, RESTORE_JOURNAL_FILENAME):
+            continue
+        leftover = base_dir / name
+        assert_no_reparse_point(leftover, check_parents_up_to=base_dir)
+        _remove_file_if_exists(leftover)
+    staging_dir = base_dir / RESTORE_STAGING_DIRNAME
+    if staging_dir.exists():
+        with contextlib.suppress(MemoryBackupError, OSError):
+            safe_rmtree_validated(base_dir, staging_dir)
+    # The journal goes last: while anything is left, it marks the live files as the good ones.
+    if detect_interrupted_restore(base_dir) == [RESTORE_JOURNAL_FILENAME]:
+        _remove_file_if_exists(base_dir / RESTORE_JOURNAL_FILENAME)
+    return True
+
+
+def _put_back_previous_files(base_dir: Path) -> list[str]:
+    """Idempotently undo a started restore. Raises OSError if a file is locked."""
+    journal = _read_restore_journal(base_dir) or {}
+    absent_before = journal.get("absent") or []
+    restored: list[str] = []
+    for name in _RESTORE_LIVE_FILES:
+        live = base_dir / name
+        prev = base_dir / f"{PREV_RESTORE_PREFIX}{name}"
+        live_wal, live_shm = _sidecar_paths(live)
+        prev_wal, _ = _sidecar_paths(prev)
+        for path in (live, prev, live_wal, live_shm, prev_wal):
+            assert_no_reparse_point(path, check_parents_up_to=base_dir)
+        if prev.exists():
+            # A WAL left from the replaced DB must never be replayed into the previous one.
+            live_wal.unlink(missing_ok=True)
+            live_shm.unlink(missing_ok=True)
+            os.replace(prev, live)
+            restored.append(name)
+        elif name in absent_before:
+            for path in (live, live_wal, live_shm):
+                path.unlink(missing_ok=True)
+        if prev_wal.exists():
+            os.replace(prev_wal, live_wal)
+    return restored
+
+
+def _clear_rolled_back_artifacts(base_dir: Path) -> None:
+    staging_dir = base_dir / RESTORE_STAGING_DIRNAME
+    if staging_dir.exists():
+        safe_rmtree_validated(base_dir, staging_dir)
+    (base_dir / RESTORE_JOURNAL_FILENAME).unlink(missing_ok=True)
+
+
 def rollback_interrupted_restore(
     base_dir: Path,
     *,
     confirmation: str,
     protector: DPAPIProtector | None = None,
 ) -> list[str]:
-    """Explicitly and idempotently roll back leftover `.prev.restore.*` files."""
+    """Explicitly and idempotently undo an interrupted restore.
+
+    If the restore had already been verified, its cleanup is finished instead and
+    an empty list is returned: rolling back then would mix old keys with new data.
+    """
     if not isinstance(confirmation, str) or confirmation != ROLLBACK_RESTORE_CONFIRMATION_PHRASE:
         raise MemoryConsentError(
             f"Restore rollback requires exact confirmation phrase: "
@@ -303,25 +404,27 @@ def rollback_interrupted_restore(
     if not artifacts:
         return []
 
-    restored: list[str] = []
-    mapping = (
-        (f"{PREV_RESTORE_PREFIX}memory.sqlite", BACKUP_PRIMARY_FILENAME),
-        (f"{PREV_RESTORE_PREFIX}vector_index.sqlite", BACKUP_VECTOR_FILENAME),
-        (f"{PREV_RESTORE_PREFIX}key.envelope", "key.envelope"),
-    )
-    for prev_name, live_name in mapping:
-        prev_path = base_dir / prev_name
-        live_path = base_dir / live_name
-        if not prev_path.exists():
-            continue
-        assert_no_reparse_point(prev_path, check_parents_up_to=base_dir)
-        assert_no_reparse_point(live_path, check_parents_up_to=base_dir)
-        for sc in _sidecar_paths(live_path):
-            _remove_file_if_exists(sc)
-        os.replace(prev_path, live_path)
-        restored.append(live_name)
+    if finish_committed_restore(base_dir):
+        return []
 
-    # Verify any restored DB pair before cleaning restore_staging/.
+    try:
+        restored = _put_back_previous_files(base_dir)
+        _clear_rolled_back_artifacts(base_dir)
+    except OSError as exc:
+        raise MemoryBackupError(
+            "Restore rollback hit a file lock; close other SAM processes and run it again."
+        ) from exc
+    try:
+        _verify_rolled_back_store(base_dir, protector)
+    except (MemoryKeyError, MemoryDatabaseError, MemoryBackupError, MemoryValidationError) as exc:
+        raise MemoryBackupError(
+            "Previous files were put back, but they do not open as a healthy store; "
+            "restore a verified backup."
+        ) from exc
+    return restored
+
+
+def _verify_rolled_back_store(base_dir: Path, protector: DPAPIProtector | None) -> None:
     live_env = base_dir / "key.envelope"
     live_prim = base_dir / BACKUP_PRIMARY_FILENAME
     live_vec = base_dir / BACKUP_VECTOR_FILENAME
@@ -362,11 +465,6 @@ def rollback_interrupted_restore(
                 vec.close()
         finally:
             db.close()
-
-    staging_dir = base_dir / RESTORE_STAGING_DIRNAME
-    if staging_dir.exists():
-        safe_rmtree_validated(base_dir, staging_dir)
-    return restored
 
 
 def _is_complete_backup_dir(path: Path) -> bool:
@@ -453,7 +551,42 @@ def _verify_backup_internal(
     expected_model_id: str | None = None,
     expected_dim: int | None = None,
 ) -> tuple[BackupVerification, bytes]:
-    """Run strict ordered verification and return `(verification, snapshot_dek)`."""
+    """Verify a scratch copy of the snapshot and return `(verification, snapshot_dek)`.
+
+    Opening a snapshot runs WAL setup and schema migrations, which would change a
+    published backup and break its manifest hashes. Copies stay field-encrypted.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix="sam_verify_", ignore_cleanup_errors=True
+    ) as scratch_dir:
+        return _verify_backup_in_scratch(
+            backup_dir,
+            Path(scratch_dir),
+            passphrase,
+            expected_model_id=expected_model_id,
+            expected_dim=expected_dim,
+        )
+
+
+def _stored_schema_version(db_path: Path) -> int | None:
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    try:
+        row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+    except sqlite3.Error as exc:
+        raise MemoryBackupError("Backup primary DB schema is unreadable.") from exc
+    finally:
+        conn.close()
+    return None if row is None or row[0] is None else int(row[0])
+
+
+def _verify_backup_in_scratch(
+    backup_dir: Path,
+    scratch_dir: Path,
+    passphrase: str,
+    *,
+    expected_model_id: str | None,
+    expected_dim: int | None,
+) -> tuple[BackupVerification, bytes]:
     if not backup_dir.exists() or not backup_dir.is_dir():
         raise MemoryBackupError("Backup directory does not exist.")
     assert_no_reparse_point(backup_dir)
@@ -503,7 +636,7 @@ def _verify_backup_internal(
     if backup_id != envelope.get("backup_id"):
         raise MemoryBackupError("Backup ID mismatch between envelope and manifest.")
 
-    # Step 5: Verify SHA-256 hashes & sizes of both DB snapshots.
+    # Step 5: Copy both DB snapshots, then verify SHA-256 hashes & sizes of the copies.
     files_meta = manifest.get("files")
     if not isinstance(files_meta, dict):
         raise MemoryBackupError("Backup manifest missing 'files' section.")
@@ -511,11 +644,23 @@ def _verify_backup_internal(
         entry = files_meta.get(fname)
         if not isinstance(entry, dict):
             raise MemoryBackupError(f"Backup manifest missing hash metadata for '{fname}'.")
-        digest, size = _sha256_file(fpath)
+        scratch_path = scratch_dir / fname
+        try:
+            shutil.copyfile(fpath, scratch_path)
+        except OSError as exc:
+            raise MemoryBackupError(f"Could not copy '{fname}' for verification.") from exc
+        digest, size = _sha256_file(scratch_path)
         if digest != entry.get("sha256") or size != entry.get("size"):
             raise MemoryBackupError(f"Backup file integrity mismatch for '{fname}'.")
 
-    # Step 6-9: Open both snapshots with snapshot_dek, check integrity/schema/gen/correspondence.
+    prim_path = scratch_dir / BACKUP_PRIMARY_FILENAME
+    vec_path = scratch_dir / BACKUP_VECTOR_FILENAME
+
+    # Read before opening: opening migrates the copy to the current schema.
+    if _stored_schema_version(prim_path) != manifest.get("primary_schema_version"):
+        raise MemoryBackupError("Backup primary schema version mismatch.")
+
+    # Step 6-9: Open both copies with snapshot_dek, check integrity/schema/gen/correspondence.
     snap_km = _SnapshotKeyManager(snapshot_dek, key_version=snapshot_kv)
     p_db = MemoryDatabase(prim_path, snap_km)  # type: ignore[arg-type]
     p_db.open()
@@ -523,8 +668,6 @@ def _verify_backup_internal(
         p_chk = p_db.integrity_check()
         if not p_chk["ok"]:
             raise MemoryBackupError("Backup primary DB failed SQLite integrity check.")
-        if p_chk["schema_version"] != manifest.get("primary_schema_version"):
-            raise MemoryBackupError("Backup primary schema version mismatch.")
         if p_chk["generation_id"] != manifest.get("primary_generation_id"):
             raise MemoryBackupError("Backup primary generation ID mismatch.")
         p_versions = p_db.distinct_key_versions()
@@ -588,7 +731,7 @@ def _verify_backup_internal(
             verification = BackupVerification(
                 ok=True,
                 backup_id=str(backup_id),
-                primary_schema_version=int(p_chk["schema_version"]),
+                primary_schema_version=int(manifest["primary_schema_version"]),
                 vector_schema_version=int(manifest["vector_schema_version"]),
                 primary_generation_id=int(p_chk["generation_id"]),
                 vector_generation_id=int(v_chk["generation_id"]),
@@ -641,8 +784,7 @@ def create_backup(
     crash_hook: CrashHook | None = None,
 ) -> BackupResult:
     """Create, verify, and atomically publish an independently encrypted snapshot pair."""
-    if not isinstance(passphrase, str) or not passphrase:
-        raise MemoryBackupError("Backup passphrase must be a non-empty string.")
+    validate_new_backup_passphrase(passphrase)
     if db.pending_delete_ids():
         raise MemoryBackupError("Pending deletions exist; run reconcile() before backup.")
 
@@ -697,6 +839,8 @@ def create_backup(
                     privacy_level=rec.privacy_level,
                     memory_id=rec.memory_id,
                     reject_secret_like=False,
+                    created_at=rec.created_at,
+                    updated_at=rec.updated_at,
                 )
                 vec = vectors.get(rec.memory_id, expected_payload_hmac=rec.payload_hmac)
                 s_vec.insert(
@@ -713,6 +857,7 @@ def create_backup(
                             rel["source_id"],
                             rel["target_id"],
                             rel["relation_type"],
+                            created_at=rel["created_at"],
                         )
             s_db.checkpoint()
             s_vec.checkpoint()
@@ -850,72 +995,69 @@ def restore_backup(
         expected_dim=vectors.dim,
     )
 
+    base_dir.mkdir(parents=True, exist_ok=True)
+    finish_committed_restore(base_dir)
+    if set(detect_interrupted_restore(base_dir)) - {RESTORE_STAGING_DIRNAME}:
+        raise MemoryBackupError(
+            "An earlier restore was interrupted; run 'sam memory restore-rollback' first."
+        )
+
     staging_dir = base_dir / RESTORE_STAGING_DIRNAME
     ensure_safe_child_path(base_dir, staging_dir, label="restore staging")
     if staging_dir.exists():
         safe_rmtree_validated(base_dir, staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
-    active_protector = protector or key_manager._get_protector()
-    wrapped = active_protector.protect(snapshot_dek)
-    new_env_payload = {
-        "format_version": ENVELOPE_FORMAT_VERSION,
-        "active_key_version": verification.snapshot_key_version,
-        "deks": {str(verification.snapshot_key_version): base64.b64encode(wrapped).decode("ascii")},
-        "created_at": datetime.now(tz=UTC).isoformat(),
-    }
+    try:
+        active_protector = protector or key_manager._get_protector()
+        wrapped = active_protector.protect(snapshot_dek)
+        kv = verification.snapshot_key_version
+        new_env_payload = {
+            "format_version": ENVELOPE_FORMAT_VERSION,
+            "active_key_version": kv,
+            "deks": {str(kv): base64.b64encode(wrapped).decode("ascii")},
+            "created_at": datetime.now(tz=UTC).isoformat(),
+        }
+        for name in (BACKUP_PRIMARY_FILENAME, BACKUP_VECTOR_FILENAME):
+            shutil.copy2(backup_dir / name, staging_dir / name)
+            _fsync_file(staging_dir / name)
+        atomic_write_json(staging_dir / "key.envelope", new_env_payload)
+        restrict_envelope_permissions(staging_dir / "key.envelope")
+        if crash_hook is not None:
+            crash_hook("RESTORE_STAGED")
+    except Exception:
+        # Live files are untouched, so leftover staging must not block the next open.
+        with contextlib.suppress(MemoryBackupError, OSError):
+            safe_rmtree_validated(base_dir, staging_dir)
+        raise
 
-    staged_prim = staging_dir / BACKUP_PRIMARY_FILENAME
-    staged_vec = staging_dir / BACKUP_VECTOR_FILENAME
-    staged_env = staging_dir / "key.envelope"
-
-    shutil.copy2(backup_dir / BACKUP_PRIMARY_FILENAME, staged_prim)
-    shutil.copy2(backup_dir / BACKUP_VECTOR_FILENAME, staged_vec)
-    atomic_write_json(staged_env, new_env_payload)
-    restrict_envelope_permissions(staged_env)
-    _fsync_file(staged_prim)
-    _fsync_file(staged_vec)
-
-    if crash_hook is not None:
-        crash_hook("RESTORE_STAGED")
-
-    live_prim = db.db_path
-    live_vec = vectors.db_path
-    live_env = key_manager.envelope_path
-
-    prev_prim = base_dir / f"{PREV_RESTORE_PREFIX}memory.sqlite"
-    prev_vec = base_dir / f"{PREV_RESTORE_PREFIX}vector_index.sqlite"
-    prev_env = base_dir / f"{PREV_RESTORE_PREFIX}key.envelope"
-
-    targets = (
-        (live_prim, staged_prim, prev_prim),
-        (live_vec, staged_vec, prev_vec),
-        (live_env, staged_env, prev_env),
-    )
-
+    was_open = db.is_open
     vectors.close()
     db.close()
-    moved_live: list[tuple[Path, Path, Path]] = []
+    journal_path = base_dir / RESTORE_JOURNAL_FILENAME
 
     try:
-        for live, staged, prev in targets:
-            if prev.exists():
-                raise MemoryBackupError(
-                    "Existing restore recovery file present; manual inspection required."
-                )
+        absent = [name for name in _RESTORE_LIVE_FILES if not (base_dir / name).exists()]
+        atomic_write_json(journal_path, {"phase": "started", "absent": absent})
+        for name in _RESTORE_LIVE_FILES:
+            live = base_dir / name
+            prev = base_dir / f"{PREV_RESTORE_PREFIX}{name}"
+            live_wal, live_shm = _sidecar_paths(live)
+            # The WAL can hold committed rows after a crash, so it moves aside too, and first:
+            # a WAL without its aside DB still belongs to the untouched live DB.
+            if live_wal.exists():
+                os.replace(live_wal, _sidecar_paths(prev)[0])
+            live_shm.unlink(missing_ok=True)
             if live.exists():
                 os.replace(live, prev)
-                moved_live.append((live, staged, prev))
-                for sc in _sidecar_paths(live):
-                    _remove_file_if_exists(sc)
 
-        for live, staged, _ in targets:
-            os.replace(staged, live)
+        for name in _RESTORE_LIVE_FILES:
+            os.replace(staging_dir / name, base_dir / name)
 
         if crash_hook is not None:
             crash_hook("RESTORE_SWAPPED")
 
-        # Reopen & verify restored live state.
+        # Reopen & verify restored live state, including decryption of every record.
         key_manager.unlock()
         db.open()
         vectors.open()
@@ -923,39 +1065,40 @@ def restore_backup(
         v_chk = vectors.integrity_check()
         if not p_chk["ok"] or not v_chk["ok"]:
             raise MemoryBackupError("Restored live database failed integrity check.")
-        if db.list_id_hmac_pairs() != vectors.list_id_hmac_pairs():
+        pairs = db.list_id_hmac_pairs()
+        if pairs != vectors.list_id_hmac_pairs():
             raise MemoryBackupError("Restored primary/vector HMAC correspondence mismatch.")
+        for memory_id, payload_hmac in pairs.items():
+            db.get(memory_id)
+            vectors.get(memory_id, expected_payload_hmac=payload_hmac)
+        # From here an interruption finishes the restore instead of undoing it.
+        atomic_write_json(journal_path, {"phase": "committed"})
     except Exception as exc:
         vectors.close()
         db.close()
-        for live, staged, prev in reversed(moved_live):
-            for sc in _sidecar_paths(live):
-                _remove_file_if_exists(sc)
-            try:
-                if live.exists() and not staged.exists():
-                    os.replace(live, staged)
-                if prev.exists():
-                    os.replace(prev, live)
-            except OSError:
-                raise MemoryBackupError(
-                    "Restore failed AND rollback hit a file lock; recovery files preserved."
-                ) from exc
-        # Best-effort reopen of rolled-back live state.
-        if live_env.exists():
-            key_manager.unlock()
-        if live_prim.exists():
-            db.open()
-        if live_vec.exists():
-            vectors.open()
+        try:
+            _put_back_previous_files(base_dir)
+        except (OSError, MemoryBackupError):
+            raise MemoryBackupError(
+                "Restore failed AND rollback hit a file lock; recovery files preserved. "
+                "Close other SAM processes, then run 'sam memory restore-rollback'."
+            ) from exc
+        with contextlib.suppress(MemoryBackupError, OSError):
+            _clear_rolled_back_artifacts(base_dir)
+        key_manager.lock()
+        if was_open:
+            # Best effort: the previous store may itself be the damaged one being replaced.
+            with contextlib.suppress(MemoryKeyError, MemoryDatabaseError, MemoryValidationError):
+                key_manager.unlock()
+                db.open()
+                vectors.open()
         if isinstance(exc, MemoryBackupError):
             raise
         raise MemoryBackupError("Restore failed and rolled back to previous live DBs.") from exc
 
-    # Verified cleanly: safe to delete .prev.restore.* and restore_staging/.
-    for _, _, prev in moved_live:
-        _remove_file_if_exists(prev)
-    if staging_dir.exists():
-        safe_rmtree_validated(base_dir, staging_dir)
+    if crash_hook is not None:
+        crash_hook("RESTORE_COMMITTED")
+    finish_committed_restore(base_dir)
 
     logger.info(
         "Encrypted backup restored cleanly (primary=%d, vector=%d, kv=%d).",

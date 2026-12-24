@@ -6,7 +6,39 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation (Local Release Prep)
+## [0.3.1] — V3 (2026-12-24) — Recovery, Privacy & Hindi Fixes
+
+### Fixed
+- **A-01:** Rotating keys while another SAM process was open could lock every process out. Each operation now checks that its keys still match the envelope, a failed rotation closes the store so the next operation recovers it, and stores with mixed key versions recover when both keys still exist.
+- **A-02:** `sam memory restore` works when the live key, primary database, or vector index is corrupt or missing, and after a wipe.
+- **A-03:** A restore that fails (for example on a file lock) no longer blocks the next open. Rows still in the SQLite WAL survive a rollback.
+- **A-04:** A crash during the final cleanup of a restore no longer puts the old key over the restored data. A restore journal records whether to finish or roll back.
+- **A-05:** Config recovery keeps `memory.incognito`, and turns incognito on if the setting cannot be read. Files with a UTF-8 BOM now load.
+- **A-06:** Piped CLI input and output are UTF-8. Text that is not valid UTF-8, or that arrives as only `?` characters, is refused instead of saved.
+- **A-07:** `config/local_config*` and `export*.json` are git-ignored, and the README export example writes to the ignored `data` folder.
+- **A-08:** Backup verification works on a temporary copy, so it never changes a published backup.
+- **A-09:** A missing or empty `memory.sqlite` is reported by `status` and `health` and refused on open. It was silently replaced with an empty store.
+- **A-13:** Log redaction covers quoted JSON and dict keys, prefixed keys such as `db_password`, whole `Authorization` headers, multi-word passphrases, and multi-line private text.
+- **A-17:** New backups need a passphrase of at least 12 characters, 5 of them different, and interactive entry asks twice. The scrypt cost is now `N=2**17` (was `2**15`).
+- **A-18:** Backups keep the original dates of memories and their relations.
+- **A-19:** UTF-16 and other non-UTF-8 config files no longer crash startup.
+
+### Added
+- `sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"` to undo an interrupted restore.
+- `sam memory` commands print configuration warnings to stderr.
+
+### Changed
+- Corrected documents that still described the published `v0.3.0` release as pending.
+- [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V003_1_RELEASE_REPORT.md) — verification results, known open issues, upgrade and rollback steps.
+
+### Compatibility
+- Database, envelope, and backup formats are unchanged. Existing backups still open, including those with a short passphrase, but backups made by v0.3.0 already hold the backup date instead of the original dates.
+- Creating or opening a new backup briefly needs about 128 MiB of RAM.
+- A backup made with a **piped, non-ASCII** passphrase on v0.3.0 used the Windows codepage and may not unlock with the same piped passphrase now. ASCII and interactively typed passphrases are unaffected.
+
+---
+
+## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation
 
 ### Added
 - [docs/V3_MEMORY_DESIGN.md](docs/V3_MEMORY_DESIGN.md) — Canonical approved design covering SQLite primary store, encrypted rebuildable vector index, `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), DPAPI envelope, crash-safe key rotation, generation-locked authenticated backups, consent/incognito rules, and honest deletion guarantees.

@@ -377,7 +377,7 @@ def test_manager_lifecycle_sync_after_wipe_failures(
             mgr2._db,
             mgr2._vectors,
             mgr2._embedder,
-            "LC_PW_123!",
+            "LIFECYCLE_SYNC_PW",
             scrypt_n=SCRYPT_MIN_N,
         )
 
