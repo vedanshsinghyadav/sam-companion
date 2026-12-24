@@ -18,7 +18,7 @@ import argparse
 import codecs
 import getpass
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +213,16 @@ def _parse_tags(raw: str | None) -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
+def _warn_unreadable(memory_ids: Sequence[str]) -> list[str]:
+    if memory_ids:
+        print(
+            f"Warning: {len(memory_ids)} damaged memory record(s) were left out. An older "
+            "backup may still hold them; 'sam memory delete <ID>' removes them.",
+            file=sys.stderr,
+        )
+    return list(memory_ids)
+
+
 def _require_manager(app: SamApp) -> MemoryManager:
     if app.memory_manager is None:
         raise MemoryValidationError("Memory module is not available.")
@@ -303,6 +313,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "ok": True,
                     "memory_id": res.record.memory_id,
                     "tier": res.record.tier,
+                    "expires_at": res.record.expires_at,
                     "index_status": res.index_status,
                     "recovery_hint": res.recovery_hint,
                 },
@@ -326,6 +337,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "privacy_level": rec.privacy_level,
                     "created_at": rec.created_at,
                     "updated_at": rec.updated_at,
+                    "expires_at": rec.expires_at,
                 },
                 as_json=as_json,
                 title="Memory Record",
@@ -342,12 +354,18 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "importance": r.importance,
                     "privacy_level": r.privacy_level,
                     "created_at": r.created_at,
+                    "expires_at": r.expires_at,
                 }
                 if args.show_text:
                     entry["text"] = r.payload.text
                 items.append(entry)
             emit(
-                {"ok": True, "count": len(items), "memories": items},
+                {
+                    "ok": True,
+                    "count": len(items),
+                    "unreadable_memory_ids": _warn_unreadable(mgr.last_unreadable_ids),
+                    "memories": items,
+                },
                 as_json=as_json,
                 title="Active Memories",
             )
@@ -377,6 +395,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "ok": True,
                     "embedding_provider": "hashed_ngram_v1 (lexical/subword, not neural)",
                     "count": len(results),
+                    "unreadable_memory_ids": _warn_unreadable(mgr.last_unreadable_ids),
                     "results": results,
                 },
                 as_json=as_json,
@@ -436,9 +455,11 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
 
         if mcmd == "reconcile":
             rep = mgr.reconcile()
+            _warn_unreadable(mgr.last_unreadable_ids)
+            healthy = rep.pending_deletes_failed == 0 and rep.unreadable_records == 0
             emit(
                 {
-                    "ok": rep.pending_deletes_failed == 0,
+                    "ok": healthy,
                     "pending_deletes_finished": rep.pending_deletes_finished,
                     "pending_deletes_failed": rep.pending_deletes_failed,
                     "expired_purged": rep.expired_purged,
@@ -446,11 +467,12 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "stale_reindexed": rep.stale_reindexed,
                     "missing_reindexed": rep.missing_reindexed,
                     "corrupt_vectors_reindexed": rep.corrupt_vectors_reindexed,
+                    "unreadable_records": rep.unreadable_records,
                 },
                 as_json=as_json,
                 title="Memory Reconcile",
             )
-            return 0 if rep.pending_deletes_failed == 0 else 1
+            return 0 if healthy else 1
 
         if mcmd == "rotate":
             rot = mgr.rotate_keys()
@@ -478,6 +500,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                 confirm_plaintext=confirmed,
                 overwrite=bool(args.overwrite),
             )
+            _warn_unreadable(out["unreadable_memory_ids"])
             emit(out, as_json=as_json, title="Memory Plaintext Export")
             return 0
 
@@ -496,6 +519,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                     "primary_record_count": bk_res.primary_record_count,
                     "vector_record_count": bk_res.vector_record_count,
                     "pruned_backup_ids": list(bk_res.pruned_backup_ids),
+                    "skipped_unreadable_ids": _warn_unreadable(bk_res.skipped_unreadable_ids),
                 },
                 as_json=as_json,
                 title="Memory Backup Created",
