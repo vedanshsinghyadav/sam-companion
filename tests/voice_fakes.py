@@ -13,6 +13,12 @@ from sam.voice.interfaces import AudioClip, Transcript
 SPOKEN = "PRIVATE_SPOKEN_WORDS"
 
 
+QUIET = b"\x01\x00" * 1_600  # Each block is 0.1 s at 16 kHz.
+SPEECH = b"\x09\x00" * 1_600
+WAKE = b"\x07\x00" * 1_600
+NO_SIGNAL = bytes(3_200)
+
+
 def clip(seconds: float = 1.0, rate: int = 16_000) -> AudioClip:
     return AudioClip(b"\x01\x00" * int(seconds * rate), rate)
 
@@ -56,10 +62,90 @@ class FakeEngine:
         self.languages.append(language)
         return Transcript(self.text, language or "hi", 0.9, clip.duration_s, 0.1, self.model_name)
 
+    def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
+        """Report every 0.1 s block made of `SPEECH` as speech."""
+        size = len(SPEECH)
+        blocks = [clip.pcm[i : i + size] for i in range(0, len(clip.pcm), size)]
+        return [(i / 10, i / 10 + 0.1) for i, block in enumerate(blocks) if block == SPEECH]
+
     def synthesize(self, text: str) -> Iterator[AudioClip]:
         for _ in range(self.pieces):
             self._run()
             yield clip(self.piece_seconds)
+
+
+class FakeDetector:
+    """Hears a phrase in every `WAKE` block."""
+
+    model_name = "fake-wake"
+    required_ram_mb = 10
+
+    def __init__(self, phrase_id: str = "sam") -> None:
+        self.phrase_id = phrase_id
+        self.is_loaded = False
+        self.gaps: list[str] = []
+        self.resets = 0
+        self.error: Exception | None = None
+
+    def missing(self) -> list[str]:
+        return self.gaps
+
+    def load(self) -> None:
+        self.is_loaded = True
+
+    def unload(self) -> None:
+        self.is_loaded = False
+
+    def reset(self) -> None:
+        self.resets += 1
+
+    def process(self, pcm: bytes) -> str | None:
+        if self.error:
+            raise self.error
+        return self.phrase_id if WAKE in pcm else None
+
+
+class ScriptedMicrophone:
+    """Delivers blocks in order, runs functions found between them, then stays quiet."""
+
+    def __init__(self, script: list[Any]) -> None:
+        self.script = script
+        self.is_recording = False
+        self.is_full = False
+        self.opened = 0
+        self.after_script: Callable[[], None] = lambda: None
+        self.open_errors: list[Exception] = []
+
+    def start(self, *, rolling: bool = False) -> None:
+        assert rolling
+        assert not self.is_recording
+        if self.open_errors:
+            raise self.open_errors.pop(0)
+        self.is_recording = True
+        self.opened += 1
+
+    def read(self, timeout_s: float) -> bytes:
+        time.sleep(0.001)
+        while self.script:
+            item = self.script.pop(0)
+            if isinstance(item, Exception):
+                self.cancel()
+                raise item
+            if isinstance(item, bytes):
+                return item if self.is_recording else b""
+            item()
+        self.after_script()
+        return QUIET if self.is_recording else b""
+
+    def check(self) -> None:
+        pass
+
+    def stop(self) -> AudioClip:
+        self.is_recording = False
+        return clip()
+
+    def cancel(self) -> None:
+        self.is_recording = False
 
 
 class FakeSpeaker:

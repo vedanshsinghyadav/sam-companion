@@ -21,6 +21,7 @@ The second command lists each file and its size, waits for you to type `yes`, th
 | Model set | Size | Use |
 |---|---|---|
 | `whisper-small` | 486 MB | Speech recognition for Hindi and English (default) |
+| `whisper-hinglish` | 819 MB | Better for Hindi and Hinglish; writes them in English letters. Set `stt.model` to `hinglish` |
 | `whisper-base` | 148 MB | Speech recognition for **English only** |
 | `kokoro` | 354 MB | Speech output, Hindi and English (default) |
 | `piper-priyamvada` | 64 MB | Lighter Hindi voice; also needs `pip install "piper-tts>=1.9,<2"` |
@@ -51,7 +52,7 @@ Every key in the `voice` section is optional, so V1–V3 config files still work
 | `max_record_seconds` | `60` | 1–300 |
 | `press_enter_to_record` | `true` | `false` starts right after the model loads |
 | `stt.backend` | `faster_whisper` | `faster_whisper` |
-| `stt.model` | `small` | A folder name after `faster-whisper-` |
+| `stt.model` | `small` | A folder name after `faster-whisper-`, such as `hinglish` |
 | `stt.language` | `auto` | `auto`, `hi`, `en` |
 | `stt.device` | `cpu` | `cpu`, `cuda` (CUDA is untested) |
 | `stt.compute_type` | `int8` | `int8`, `int8_float16`, `float16`, `float32` |
@@ -107,6 +108,8 @@ Python cannot guarantee that freed RAM is wiped, and Windows may page memory to 
 | Engine | Licence | Result |
 |---|---|---|
 | faster-whisper `small` | MIT (code and model) | **Default.** Best tested option for Hindi |
+| [`hinglish-whisper-roman`](https://huggingface.co/VishalG4u/hinglish-whisper-roman) | Apache-2.0; training text was made with Gemini from YouTube audio | Optional, as `hinglish`. Best tested for Hinglish |
+| [`duolect-hinglish-turbo`](https://huggingface.co/Hamzakhan27/duolect-hinglish-turbo-ct2) | CC BY-SA 4.0 | Tested, not chosen: good text, but often adds a stray word at the end |
 | faster-whisper `base` | MIT | Good English, but writes Hindi in Urdu script |
 | Kokoro v1.0 | Apache-2.0 model; needs GPL espeak-ng and phonemizer | **Default.** Hindi and English with one voice |
 | Piper `priyamvada` | GPL-3.0 engine; voice trained on CC BY-NC-SA data | Fastest and lightest, but its English is poor |
@@ -139,6 +142,20 @@ Word errors count every spelling difference except a missing nukta dot. An Engli
 - Spoken: `मुझे आज अपना project complete करना है और फिर report submit करनी है।`
 - Recognized: `मुझे आज अज अपना प्रोजेक्त कमपीट करना है और फिर रिपोट सबमित करनी है`
 
+**Pauses inside a sentence.** Pieces cut at short pauses are now joined again unless their languages clearly differ. Letter errors on 28 synthetic sentences with a 0.35 s pause, before and after: Hindi 12% and 6%, English 2% and 0%, Hinglish 37% and 36%. Recordings that switch language kept their result (2–3%) but took about 40% longer.
+
+**Hinglish model.** 32 synthetic commands (4 voices, half with added hiss), 12 threads:
+
+| | `small` | `hinglish` |
+|---|---|---|
+| "मेरा laptop बहुत slow चल रहा है" | मेरा लाप्टाब बहुत स्लोग चल रहा है | Mera laptop bahut slow chal raha hai. |
+| Commands fully right | Not counted: many small spelling errors in Hindi | 24 of 32 |
+| Time for one command | 1.9–5.7 s | 3.3–3.6 s |
+| Memory, loaded and peak | 440 and 693 MB | 1,024 and 1,629 MB |
+| Silence or hiss | Nothing invented | Nothing invented |
+
+The eight errors were "meri meeting" heard as a name, and "jaga dena" (wake me) heard as "jagah dena" (give space). The model cannot report the spoken language, so SAM looks for common Hindi words to choose the language of her answer.
+
 ### Speech output
 
 | | Kokoro `hf_alpha` | Kokoro `hf_beta` | Piper `priyamvada` |
@@ -160,6 +177,7 @@ Repeat it with `python tools\voice_benchmark.py --out results.json --wav-dir dat
 
 ## Known limits
 
+- **Real Hinglish is not reliable yet.** In the first real test on 2026-12-24, one of three spoken commands kept its meaning. Hinglish is also weak with perfect synthetic sound, so the `small` model itself is the main suspect.
 - **English words in Hinglish come back in Devanagari** and are often misspelled. Review the text before using it.
 - **Hinglish typed in Latin letters** (`kaise ho`) is spoken with English pronunciation. Devanagari sounds better.
 - Only Devanagari and Latin letters can be spoken. Emoji are skipped, and other scripts are refused with a clear message.

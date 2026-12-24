@@ -12,6 +12,8 @@ from sam.voice.interfaces import BYTES_PER_SAMPLE, AudioClip, AudioDevice
 
 # A working microphone delivers audio many times a second, even in silence.
 STALL_TIMEOUT_S = 2.0
+ROLLING_S = 2.0  # The most audio standby may ever hold.
+_ROLLING_BLOCK_S = 0.1  # Wake up ten times a second, not a hundred.
 INSTALL_HINT = "Install it with: python -m pip install \"sam-companion[voice]\""
 
 
@@ -77,7 +79,10 @@ class Microphone:
         self._device = device
         self._sample_rate = sample_rate
         self._max_bytes = int(max_seconds * sample_rate) * BYTES_PER_SAMPLE
+        self._sample_rate_bytes = sample_rate * BYTES_PER_SAMPLE
         self._lock = threading.Lock()
+        self._arrived = threading.Condition()
+        self._rolling = False
         self._stream: Any = None
         self._buffer = bytearray()
         self._last_audio = 0.0
@@ -93,20 +98,28 @@ class Microphone:
         return len(self._buffer) >= self._max_bytes
 
     def _on_audio(self, indata: Any, _frames: int, _time: Any, _status: Any) -> None:
-        self._last_audio = time.monotonic()
-        room = self._max_bytes - len(self._buffer)
-        if room > 0:
-            self._buffer += bytes(indata)[:room]
+        with self._arrived:
+            self._last_audio = time.monotonic()
+            if self._rolling:
+                self._buffer += bytes(indata)
+                del self._buffer[: -int(ROLLING_S * self._sample_rate_bytes)]
+                self._arrived.notify_all()
+                return
+            room = self._max_bytes - len(self._buffer)
+            if room > 0:
+                self._buffer += bytes(indata)[:room]
 
-    def start(self) -> None:
+    def start(self, *, rolling: bool = False) -> None:
         sd = _sounddevice()
         with self._lock:
             if self._stream is not None:
                 raise VoiceBusyError("The microphone is already recording.")
             self._buffer = bytearray()
+            self._rolling = rolling
             stream = None
             try:
                 stream = sd.RawInputStream(
+                    blocksize=int(_ROLLING_BLOCK_S * self._sample_rate) if rolling else 0,
                     samplerate=self._sample_rate,
                     device=_find_device(sd, self._device, is_input=True),
                     channels=1,
@@ -128,12 +141,22 @@ class Microphone:
                 raise
             self._stream = stream
 
+    def read(self, timeout_s: float) -> bytes:
+        with self._arrived:
+            self._arrived.wait_for(lambda: self._buffer or self._stream is None, timeout_s)
+            taken, self._buffer = bytes(self._buffer), bytearray()
+            return taken
+
     def check(self) -> None:
         stream = self._stream
         if stream is None:
             return
         stalled = time.monotonic() - self._last_audio > STALL_TIMEOUT_S
-        if stalled or not stream.active:
+        try:
+            active = bool(stream.active)
+        except _sounddevice().PortAudioError:  # The device is gone.
+            active = False
+        if stalled or not active:
             self.cancel()
             raise AudioDeviceError("The microphone stopped responding; the recording was dropped.")
 
@@ -145,7 +168,9 @@ class Microphone:
                     stream.abort(ignore_errors=True)
                 finally:
                     stream.close(ignore_errors=True)
-            captured, self._buffer = bytes(self._buffer), bytearray()
+            with self._arrived:
+                captured, self._buffer = bytes(self._buffer), bytearray()
+                self._arrived.notify_all()
             return captured
 
     def stop(self) -> AudioClip:

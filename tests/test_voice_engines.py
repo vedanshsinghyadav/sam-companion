@@ -99,7 +99,9 @@ def whisper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FasterWhisperStt
     stt = FasterWhisperStt(tmp_path, model="base")
     stt.fake = fake  # type: ignore[attr-defined]
     stt.load()
-    monkeypatch.setattr(stt, "_speech_parts", lambda samples: [samples] if len(samples) else [])
+    monkeypatch.setattr(
+        stt, "_speech_parts", lambda samples, _lang: [samples] if len(samples) else []
+    )
     return stt
 
 
@@ -122,7 +124,7 @@ def test_each_part_gets_its_own_language(
 ) -> None:
     answers = {1_000: [("en", 0.9)], 3_000: [("hi", 0.8)]}
 
-    def parts(samples: Any) -> list[Any]:
+    def parts(samples: Any, _language: str | None) -> list[Any]:
         return [samples[:1_000], samples[1_000:4_000]]
 
     real_transcribe = whisper.fake.transcribe
@@ -138,8 +140,82 @@ def test_each_part_gets_its_own_language(
     assert (result.language, result.language_probability) == ("hi", 0.8)
 
 
+@pytest.mark.parametrize(
+    ("heard", "language"),
+    [
+        ("Mera laptop bahut slow chal raha hai.", "hi"),
+        ("Kal subah 7 baje, mujhe jaga dena.", "hi"),
+        ("Meeting ka time batao", "hi"),
+        ("Please remind me to call my mother tomorrow evening.", "en"),
+        ("Open the main door, then go to the bank.", "en"),
+        ("The band is here, a mere two of them, on par with us.", "en"),
+    ],
+)
+def test_the_hinglish_model_runs_as_english_and_reports_what_was_spoken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, heard: str, language: str
+) -> None:
+    pytest.importorskip("numpy")
+    calls: list[dict[str, Any]] = []
+
+    def transcribe(_samples: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return iter([SimpleNamespace(text=f" {heard}")]), None
+
+    stt = FasterWhisperStt(tmp_path, model="hinglish")
+    stt._model = SimpleNamespace(transcribe=transcribe)
+    monkeypatch.setattr(stt, "_speech_parts", lambda samples, _lang: [samples])
+    result = stt.transcribe(clip(1.0))
+    assert (result.text, result.language) == (heard, language)
+    assert calls[0]["language"] == "en"
+    assert calls[0]["without_timestamps"] is True
+    assert stt.transcribe(clip(1.0), language="hi").language == "hi"
+    assert calls[1]["language"] == "en"
+
+
+def test_the_hinglish_model_lists_its_own_files(tmp_path: Path) -> None:
+    gaps = FasterWhisperStt(tmp_path, model="hinglish").missing()
+    assert any("vocabulary.json" in gap for gap in gaps)
+    assert not any("vocabulary.txt" in gap for gap in gaps)
+
+
+@pytest.mark.parametrize(
+    ("spans", "heard", "language", "expected"),
+    [
+        ([(0, 2)], [], None, [(0, 2)]),
+        ([(0, 2), (2.4, 4)], ["hi", "hi"], None, [(0, 4)]),
+        ([(0, 2), (2.4, 4)], ["en", "hi"], None, [(0, 2), (2.4, 4)]),
+        ([(0, 2), (2.4, 4), (4.4, 6)], ["?", "hi", "en"], None, [(0, 4), (4.4, 6)]),
+        ([(0, 2), (3.5, 5)], ["hi", "hi"], None, [(0, 2), (3.5, 5)]),
+        ([(0, 6), (6.4, 11)], ["hi", "hi"], None, [(0, 6), (6.4, 11)]),
+        ([(0, 2), (2.4, 4)], [], "en", [(0, 4)]),
+    ],
+    ids=["one", "same", "different", "unsure", "long pause", "too long", "chosen"],
+)
+def test_pieces_of_one_sentence_are_joined(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    spans: list[tuple[float, float]],
+    heard: list[str],
+    language: str | None,
+    expected: list[tuple[float, float]],
+) -> None:
+    np = pytest.importorskip("numpy")
+    stamps = [{"start": int(a * 16_000), "end": int(b * 16_000)} for a, b in spans]
+    vad = SimpleNamespace(
+        VadOptions=lambda **_: None, get_speech_timestamps=lambda *_: stamps
+    )
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", vad)
+    probs = {"hi": [("ur", 0.5), ("hi", 0.3)], "en": [("en", 0.9)], "?": [("en", 0.4), ("hi", 0.2)]}
+    answers = iter(heard)
+    stt = FasterWhisperStt(tmp_path)
+    stt._model = SimpleNamespace(detect_language=lambda _part: ("", 0.0, probs[next(answers)]))
+    parts = stt._speech_parts(np.arange(12 * 16_000), language)
+    assert [(p[0] / 16_000, (p[-1] + 1) / 16_000) for p in parts] == expected
+    assert next(answers, None) is None
+
+
 def test_silence_is_empty(whisper: FasterWhisperStt, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(whisper, "_speech_parts", lambda _samples: [])
+    monkeypatch.setattr(whisper, "_speech_parts", lambda _samples, _lang: [])
     assert whisper.transcribe(clip(1.0)).is_empty
 
 
@@ -214,6 +290,25 @@ def test_real_voice_is_understood_by_real_recognition(engine: str) -> None:
     assert result.language == "hi"
     assert "आज" in result.text
     assert "अच्छा" in result.text
+
+
+@real
+def test_real_hinglish_is_written_in_english_letters() -> None:
+    models = Path(os.environ["SAM_VOICE_MODELS"])
+    tts, stt = KokoroTts(models / "tts"), FasterWhisperStt(models / "stt", model="hinglish")
+    if tts.missing() or stt.missing():
+        pytest.skip("voice packages or models are not installed")
+    tts.load()
+    clips = list(tts.synthesize("मेरा laptop बहुत slow चल रहा है"))
+    tts.unload()
+    stt.load()
+    result = stt.transcribe(AudioClip(b"".join(c.pcm for c in clips), clips[0].sample_rate))
+    quiet = stt.transcribe(AudioClip(bytes(64_000), 16_000))
+    stt.unload()
+    assert "laptop" in result.text.lower()
+    assert "slow" in result.text.lower()
+    assert result.language == "hi"
+    assert quiet.is_empty
 
 
 @real

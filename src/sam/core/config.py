@@ -37,6 +37,14 @@ ALLOWED_STT_COMPUTE_TYPES = frozenset({"int8", "int8_float16", "float16", "float
 ALLOWED_TTS_BACKENDS = frozenset({"kokoro", "piper"})
 # Model and voice names become file names, so they must not contain path separators.
 _VOICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_WAKE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}\Z")
+_WAKE_PHRASE_KEYS = {"enabled", "text", "sounds", "threshold", "boost", "language", "model"}
+_WAKE_RANGES = {
+    "cooldown_seconds": (0, 30),
+    "start_timeout_seconds": (1, 30),
+    "end_silence_seconds": (0.5, 5),
+    "max_command_seconds": (3, 60),
+}
 
 # Security rule: never allow secrets/credentials to be stored in config/.
 _FORBIDDEN_KEY_NAMES = frozenset(
@@ -48,8 +56,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.4.0",
-        "roadmap_version": "V4",
+        "version": "0.5.0",
+        "roadmap_version": "V5",
     },
     "modes": {
         "personality_mode": "companion",
@@ -110,6 +118,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "voice": "hf_alpha",
             "speed": 1.0,
         },
+        "wake": {
+            "enabled": False,
+            "cooldown_seconds": 1.0,
+            "start_timeout_seconds": 5.0,
+            "end_silence_seconds": 1.2,
+            "max_command_seconds": 20.0,
+            "return_to_standby": True,
+            "speak_reply": True,
+            "phrases": {},
+        },
     },
 }
 
@@ -148,6 +166,52 @@ def _is_number(value: Any, low: float, high: float) -> bool:
     return (
         not isinstance(value, bool) and isinstance(value, (int, float)) and low <= value <= high
     )
+
+
+def _validate_wake(wake: Any) -> list[str]:
+    """Check types and ranges. Whether a phrase can work is decided when it is used."""
+    if not isinstance(wake, dict):
+        return ["voice.wake must be an object."]
+    errors = [
+        f"voice.wake.{key} must be a boolean."
+        for key in ("enabled", "return_to_standby", "speak_reply")
+        if not isinstance(wake.get(key, False), bool)
+    ]
+    for key, (low, high) in _WAKE_RANGES.items():
+        if key in wake and not _is_number(wake[key], low, high):
+            errors.append(f"voice.wake.{key} must be between {low} and {high}.")
+    phrases = wake.get("phrases", {})
+    if not isinstance(phrases, dict) or len(phrases) > 50:
+        return [*errors, "voice.wake.phrases must be an object with at most 50 phrases."]
+    for phrase_id, item in phrases.items():
+        where = f"voice.wake.phrases.{str(phrase_id)[:40]}"
+        if not isinstance(phrase_id, str) or not _WAKE_ID_RE.match(phrase_id):
+            errors.append(f"{where}: the name must be lower-case letters, digits, underscores.")
+        if not isinstance(item, dict) or set(item) - _WAKE_PHRASE_KEYS:
+            errors.append(f"{where} may only contain {sorted(_WAKE_PHRASE_KEYS)}.")
+            continue
+        if not isinstance(item.get("enabled", False), bool):
+            errors.append(f"{where}.enabled must be a boolean.")
+        if not _is_number(item.get("threshold", 0.1), 0.01, 0.95):
+            errors.append(f"{where}.threshold must be between 0.01 and 0.95.")
+        if not _is_number(item.get("boost", 1.5), 0.5, 5):
+            errors.append(f"{where}.boost must be between 0.5 and 5.")
+        for key in ("text", "language", "model"):
+            if key in item and not _is_plain_text(item[key]):
+                errors.append(f"{where}.{key} must be text of 1 to 80 characters.")
+        sounds = item.get("sounds", ["x"])
+        if not (
+            isinstance(sounds, list)
+            and 1 <= len(sounds) <= 10
+            and all(_is_plain_text(s, 200) for s in sounds)
+        ):
+            errors.append(f"{where}.sounds must be a list of 1 to 10 pronunciations.")
+    return errors
+
+
+def _is_plain_text(value: Any, limit: int = 80) -> bool:
+    """One line of visible text."""
+    return isinstance(value, str) and 0 < len(value.strip()) <= limit and value.isprintable()
 
 
 def _validate_voice(voice: Any) -> list[str]:
@@ -189,7 +253,7 @@ def _validate_voice(voice: Any) -> list[str]:
             errors.append(f"voice.{section}.{name_key} must be a plain name without a path.")
         if section == "tts" and not _is_number(cfg.get("speed", 1.0), 0.5, 2.0):
             errors.append("voice.tts.speed must be between 0.5 and 2.0.")
-    return errors
+    return errors + _validate_wake(voice.get("wake", {}))
 
 
 def validate_config(data: Any) -> list[str]:

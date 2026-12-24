@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,24 @@ MIN_AUDIO_S = 0.3
 SUPPORTED_LANGUAGES = ("hi", "en")
 # All are required: faster-whisper would try to download a missing tokenizer.
 _MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
-_RAM_MB = {"base": 350, "small": 750}  # Measured peaks, rounded up.
+_RAM_MB = {"base": 350, "small": 750, "hinglish": 1_650}  # Measured peaks, rounded up.
+# This model writes Hindi, English, and mixed speech in English letters. It was trained
+# with the language always set to English, so it cannot tell which one was spoken.
+ROMAN_MODEL = "hinglish"
+_ROMAN_MODEL_FILES = (*_MODEL_FILES[:3], "vocabulary.json", "preprocessor_config.json")
+# Common Hindi words that are not also English words.
+_HINDI_WORD_LIST = (
+    "aaj aap aapka aapki aapko abhi accha achha agar aur bahut baje bata batao chahiye chal "
+    "dena diya gaya hai hain hoga hoon hu hun jaldi ka kab kahan kaisa kaise kaisi kal kar "
+    "karna karo kaun ke ki kitna kitne ko kya kyon kyu kyun laana mein mera meri mujhe mujhko "
+    "nahi nahin namaste raha rahe rahi sakta sakte sakti shaam shukriya subah suno tha thi "
+    "toh tum tumhara tumhari wala wali yaar yeh "
+)
+_HINDI_WORDS = frozenset(_HINDI_WORD_LIST.split())
 _DEFAULT_RAM_MB = 2_500
+_MAX_PART_S = 10.0
+_MAX_JOIN_GAP_S = 1.0
+_SURE = 0.5  # Below this, a short piece does not decide its own language.
 
 
 class FasterWhisperStt:
@@ -34,6 +51,7 @@ class FasterWhisperStt:
         self.model_name = f"faster-whisper-{model}"
         self.required_ram_mb = _RAM_MB.get(model, _DEFAULT_RAM_MB)
         self._dir = models_dir / self.model_name
+        self._roman = model == ROMAN_MODEL
         self._device = device
         self._compute_type = compute_type
         self._model: Any = None
@@ -48,7 +66,8 @@ class FasterWhisperStt:
             for name in ("numpy", "faster_whisper")
             if importlib.util.find_spec(name) is None
         ]
-        return gaps + [str(self._dir / f) for f in _MODEL_FILES if not (self._dir / f).is_file()]
+        files = _ROMAN_MODEL_FILES if self._roman else _MODEL_FILES
+        return gaps + [str(self._dir / f) for f in files if not (self._dir / f).is_file()]
 
     def load(self) -> None:
         if self._model is not None:
@@ -72,21 +91,56 @@ class FasterWhisperStt:
         self._model = None
         gc.collect()
 
-    def _speech_parts(self, samples: Any) -> list[Any]:
-        """Cut the recording at pauses and drop silence.
+    def _speech_parts(self, samples: Any, language: str | None = None) -> list[Any]:
+        """Cut the recording at pauses, drop silence, and join what belongs together.
 
         Whisper invents words in silence, cuts off or repeats long Hindi, and uses one
-        language per call. Short parts avoid all three.
+        language per call. Short parts avoid all three. But a sentence cut at every small
+        pause loses its context, so neighbours are joined unless their languages differ.
         """
         from faster_whisper.vad import VadOptions, get_speech_timestamps
 
         options = VadOptions(
             min_speech_duration_ms=250,
-            max_speech_duration_s=10,
+            max_speech_duration_s=_MAX_PART_S,
             min_silence_duration_ms=300,
             speech_pad_ms=150,
         )
-        return [samples[p["start"] : p["end"]] for p in get_speech_timestamps(samples, options)]
+        spans = [(p["start"], p["end"]) for p in get_speech_timestamps(samples, options)]
+        if len(spans) < 2:
+            return [samples[start:end] for start, end in spans]
+        joined: list[tuple[int, int, str | None]] = []
+        for start, end in spans:
+            spoken = language or self._sure_language(samples[start:end])
+            if joined:
+                first, last, before = joined[-1]
+                if (
+                    start - last <= _MAX_JOIN_GAP_S * WHISPER_RATE
+                    and end - first <= _MAX_PART_S * WHISPER_RATE
+                    and (spoken is None or before is None or spoken == before)
+                ):
+                    joined[-1] = (first, end, before or spoken)
+                    continue
+            joined.append((start, end, spoken))
+        return [samples[start:end] for start, end, _ in joined]
+
+    def _sure_language(self, samples: Any) -> str | None:
+        probs = dict(self._model.detect_language(samples)[2])
+        # Whisper often labels spoken Hindi as Urdu.
+        scores = {"en": probs.get("en", 0.0), "hi": probs.get("hi", 0.0) + probs.get("ur", 0.0)}
+        best = max(scores, key=lambda code: scores[code])
+        return best if scores[best] >= _SURE else None
+
+    def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        options = VadOptions(
+            min_speech_duration_ms=200, min_silence_duration_ms=300, speech_pad_ms=0
+        )
+        return [
+            (p["start"] / WHISPER_RATE, p["end"] / WHISPER_RATE)
+            for p in get_speech_timestamps(_samples(clip), options)
+        ]
 
     def _run(self, samples: Any, language: str | None) -> tuple[Any, Any]:
         return self._model.transcribe(
@@ -95,9 +149,14 @@ class FasterWhisperStt:
             condition_on_previous_text=False,
             beam_size=5,
             temperature=0.0,  # Retries took longer and did not improve Hindi.
+            without_timestamps=self._roman,
         )
 
     def _recognize(self, samples: Any, language: str | None) -> tuple[str, str, float]:
+        if self._roman:
+            segments, _ = self._run(samples, "en")
+            text = " ".join(s.text.strip() for s in segments).strip()
+            return text, language or _roman_language(text), 0.0  # No probability is known.
         segments, info = self._run(samples, language)
         chosen, probability = info.language, info.language_probability
         if language is None and chosen not in SUPPORTED_LANGUAGES:
@@ -118,17 +177,14 @@ class FasterWhisperStt:
         if self._model is None:
             raise VoiceBackendError("The speech model is not loaded.")
 
-        import numpy as np
-
         started = time.perf_counter()
-        samples = np.frombuffer(clip.pcm, dtype="<i2").astype(np.float32) / 32768.0
-        if clip.sample_rate != WHISPER_RATE:
-            samples = _resample(samples, clip.sample_rate, WHISPER_RATE)
+        samples = _samples(clip)
         texts: list[str] = []
         spoken = dict.fromkeys(SUPPORTED_LANGUAGES, 0)
         confidence = dict.fromkeys(SUPPORTED_LANGUAGES, 0.0)
         try:
-            for part in self._speech_parts(samples):
+            # The Hinglish model needs no cut between languages, so everything may be joined.
+            for part in self._speech_parts(samples, "en" if self._roman else language):
                 text, chosen, probability = self._recognize(part, language)
                 texts.append(text)
                 spoken[chosen] += len(part)
@@ -145,6 +201,21 @@ class FasterWhisperStt:
             elapsed_seconds=round(time.perf_counter() - started, 2),
             model=self.model_name,
         )
+
+
+def _roman_language(text: str) -> str:
+    """Guess whether text in English letters is Hindi, so that SAM can answer in kind."""
+    words = re.findall(r"[a-z]+", text.lower())
+    return "hi" if any(word in _HINDI_WORDS for word in words) else "en"
+
+
+def _samples(clip: AudioClip) -> Any:
+    import numpy as np
+
+    samples = np.frombuffer(clip.pcm, dtype="<i2").astype(np.float32) / 32768.0
+    if clip.sample_rate != WHISPER_RATE:
+        samples = _resample(samples, clip.sample_rate, WHISPER_RATE)
+    return samples
 
 
 def _resample(samples: Any, source_rate: int, target_rate: int) -> Any:

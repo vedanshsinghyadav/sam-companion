@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V4 (`v0.4.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). Avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V5 (`v0.5.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). Avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
 
 ---
 
@@ -114,12 +114,13 @@ Planned core interfaces:
 1. **`ModelProvider`** — Takes conversation context + personality instructions, returns text (or stream), reports local vs. cloud status and resource cost.
 2. **`SpeechToText`** *(built in V4)* — Converts recorded audio (only when user activates listening!) into text + language.
 3. **`TextToSpeech`** *(built in V4)* — Converts text into audio with a chosen voice and speed. Emotion, pitch, and style are planned.
-4. **`AvatarProvider`** — Receives mood/speaking state and displays lightweight 2D/3D visuals (or no-op when disabled).
-5. **`MemoryStore`** — Stores, searches, edits, exports, and deletes encrypted memory records with user consent tags.
-6. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await single-use hash-bound user approval token, `execute()`, and `verify()`.
-7. **`ResearchProvider`** — Performs consent-gated local document or web research queries, declares destination domains, returns structured summaries with source citations, and respects `network_mode = offline`.
-8. **`BrowserProvider`** — Provides strictly opt-in, permission-gated browser assistance (never silent background scraping or credential access) and respects `network_mode = offline`.
-9. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
+4. **`WakeDetector`** *(built in V5)* — Reports that a wake phrase was heard, without turning other speech into text. See [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md).
+5. **`AvatarProvider`** — Receives mood/speaking state and displays lightweight 2D/3D visuals (or no-op when disabled).
+6. **`MemoryStore`** — Stores, searches, edits, exports, and deletes encrypted memory records with user consent tags.
+7. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await single-use hash-bound user approval token, `execute()`, and `verify()`.
+8. **`ResearchProvider`** — Performs consent-gated local document or web research queries, declares destination domains, returns structured summaries with source citations, and respects `network_mode = offline`.
+9. **`BrowserProvider`** — Provides strictly opt-in, permission-gated browser assistance (never silent background scraping or credential access) and respects `network_mode = offline`.
+10. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
 
 > **Honest Scope Caveat:** If you want a totally new kind of feature (for example, controlling a brand-new smart-home device SAM has never supported), someone still has to write a compatible plugin for it. What this architecture guarantees is that once that plugin exists, you can install, enable, configure, update, or remove it without modifying SAM's core code.
 

@@ -1,5 +1,40 @@
 [
  {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/config.json",
+  "bytes": 3660,
+  "sha256": "6261e4e5c2bff7efa63884d7516da4521b83c25b1940dbdbe1dc04a4228a7d8f",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/config.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/model.bin",
+  "bytes": 814054531,
+  "sha256": "0264618ac07d77cb8116881a6bb2fed502b359a937ec679a6de4035e8f902bbe",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/model.bin"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/preprocessor_config.json",
+  "bytes": 357,
+  "sha256": "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/preprocessor_config.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/tokenizer.json",
+  "bytes": 3931381,
+  "sha256": "ade31527a978dfad3d929ed13091b97f672c7349bdbd0b42c44fb8b31502ae16",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/tokenizer.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/vocabulary.json",
+  "bytes": 1119981,
+  "sha256": "697ee5a65726e46b4d294d1a243d98e1878f5d81caba17891b1c5ebab7a912a9",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/vocabulary.json"
+ },
+ {
   "set": "whisper-base",
   "file": "stt/faster-whisper-base/config.json",
   "bytes": 2309,
@@ -89,5 +124,39 @@
   "bytes": 4973,
   "sha256": "5efc0ccf7529f3528996d46e0fac1f969f681d44a8e55bfa6236ff8841b5d52d",
   "url": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx.json"
+ },
+ {
+  "set": "wake-word",
+  "file": "wake/kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+  "bytes": 32885699,
+  "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+  "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+  "unpack": [
+   {
+    "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+    "file": "wake/kws-zipformer-zh-en-3M-2025-12-20/encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+    "sha256": "2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5"
+   },
+   {
+    "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/decoder-epoch-13-avg-2-chunk-8-left-64.onnx",
+    "file": "wake/kws-zipformer-zh-en-3M-2025-12-20/decoder-epoch-13-avg-2-chunk-8-left-64.onnx",
+    "sha256": "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21"
+   },
+   {
+    "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+    "file": "wake/kws-zipformer-zh-en-3M-2025-12-20/joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+    "sha256": "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1"
+   },
+   {
+    "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/tokens.txt",
+    "file": "wake/kws-zipformer-zh-en-3M-2025-12-20/tokens.txt",
+    "sha256": "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0"
+   },
+   {
+    "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/en.phone",
+    "file": "wake/kws-zipformer-zh-en-3M-2025-12-20/en.phone",
+    "sha256": "f7000ec3a90544c0c7c16090d8951779c2b322e14dad5006290f498567d439ea"
+   }
+  ]
  }
 ]

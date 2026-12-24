@@ -6,6 +6,30 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [0.5.0] — V5 (2026-12-25) — Wake Word & Voice Activation
+
+Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
+
+### Added
+- **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
+- **Optional `hinglish` speech model:** Recognizes Hindi and Hinglish better and writes them in English letters. The default stays `small`.
+- **One standby at a time:** A second `sam voice standby` in the same SAM folder is refused with an explanation.
+- **`sam voice wake`:** Turns the wake word on or off (off by default) and lists, adds, removes, enables, and disables phrases. Phrases that cannot work are refused with a reason.
+- **Built-in phrases that are off by default:** Samriddhi, Baby, Baccha, Sunna, and Sunooo. They wake up by mistake more often or are heard less reliably.
+- **`voice.wake` config section:** Older config files work unchanged.
+- **`wake-word` model** in `tools/get_voice_models.py`, and `sherpa-onnx` in the optional `voice` packages.
+- **`tools/wake_testset.py` and `tools/wake_benchmark.py`:** Repeatable accuracy measurements without recording anyone.
+
+### Fixed
+- **A-15:** A module that failed to start is now reported as unhealthy.
+- Recognized text made only of spaces now counts as "nothing heard".
+- Wake phrases are heard better with a quiet microphone.
+- A command with short pauses is recognized as one sentence instead of separate pieces.
+- A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
+- A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
+- An unplugged microphone is reported as a microphone fault, and one that was cancelled while opening is closed.
+- Loud calls are no longer distorted by the amplification for quiet microphones.
+
 ## [0.4.0] — V4 (2026-12-25) — Voice Foundation
 
 ### Added

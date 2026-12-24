@@ -42,7 +42,7 @@ class Transcript:
 
     @property
     def is_empty(self) -> bool:
-        return not self.text
+        return not self.text.strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +64,13 @@ class AudioInput(Protocol):
     @property
     def is_full(self) -> bool: ...
 
-    def start(self) -> None: ...
+    def start(self, *, rolling: bool = False) -> None:
+        """Open the microphone. `rolling` keeps only the newest audio, for standby."""
+        ...
+
+    def read(self, timeout_s: float) -> bytes:
+        """Wait for audio, then return it and forget it. Empty if none came or it is closed."""
+        ...
 
     def check(self) -> None:
         """Raise `AudioDeviceError` if the microphone stopped delivering audio."""
@@ -114,6 +120,30 @@ class SpeechModel(Protocol):
 class SpeechToText(SpeechModel, Protocol):
     def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
         """Transcribe `clip`; `language=None` chooses between Hindi and English."""
+        ...
+
+    def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
+        """Return `(start, end)` seconds of speech in `clip`. Needs no loaded model."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class WakeEvent:
+    """A wake phrase was heard. Carries no audio and no other words."""
+
+    phrase_id: str
+    detected_at: float
+    model: str
+
+
+@runtime_checkable
+class WakeDetector(SpeechModel, Protocol):
+    def process(self, pcm: bytes) -> str | None:
+        """Feed 16 kHz mono 16-bit audio; return a phrase id when one is heard."""
+        ...
+
+    def reset(self) -> None:
+        """Forget all audio heard so far."""
         ...
 
 

@@ -63,7 +63,8 @@ flowchart LR
 - Microphone or camera access is **off by default** and requires explicit permission **plus** a visible active indicator whenever capturing.
 - Audio/video must be processed locally by default and never saved to disk or transmitted remotely without explicit user opt-in.
 - Closing or switching to **Gaming/Focus Mode** immediately releases hardware devices.
-- Voice models are never downloaded by SAM. The separate setup script asks first and checks pinned SHA-256 values. Model files are data from third parties, so use only files that pass this check.
+- Voice models are never downloaded by SAM. The separate setup script asks first and checks pinned SHA-256 values. Model files are data from third parties, so use only files that pass this check. SAM checks the wake-word model again every time she loads it and refuses changed files.
+- A wake phrase only starts listening. It is not proof of who is speaking and must never approve an action.
 
 ---
 

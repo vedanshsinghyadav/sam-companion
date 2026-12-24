@@ -2,7 +2,8 @@
 
 Rules enforced here:
 - Creating the manager opens no device and loads no model.
-- One operation at a time, and only one speech model in memory at a time.
+- One operation at a time, and only one speech model in memory at a time. The small
+  wake-word model is the exception: standby keeps it loaded.
 - A model is loaded only if enough RAM is free.
 - Audio and text are never logged or written to disk.
 """
@@ -35,6 +36,7 @@ from sam.voice.interfaces import (
     SpeechToText,
     TextToSpeech,
     Transcript,
+    WakeDetector,
 )
 
 logger = logging.getLogger("sam.voice")
@@ -70,8 +72,11 @@ class VoiceManager:
         self.speaker: AudioOutput = speaker or Speaker()
         self._available_ram_mb = available_ram_mb
         self._busy = threading.Lock()
+        self._recording_end = threading.Lock()
+        self._models = threading.RLock()
         self._state = "idle"
         self._stop_speaking = threading.Event()
+        self._recording: object | None = None  # Identifies the recording in progress.
 
     @property
     def state(self) -> str:
@@ -97,17 +102,26 @@ class VoiceManager:
 
     def _load(self, engine: SpeechModel) -> None:
         """Load `engine` after unloading the other one and checking free RAM."""
-        if engine.is_loaded:
-            return
+        with self._models:
+            if engine.is_loaded:
+                return
+            self._check_files(engine)
+            if engine in (self.stt, self.tts):
+                other = self.tts if engine is self.stt else self.stt
+                if other.is_loaded:
+                    other.unload()
+            self._load_if_ram_allows(engine)
+
+    def _check_files(self, engine: SpeechModel) -> None:
         missing = engine.missing()
         if missing:
             raise VoiceModelMissingError(
                 f"'{engine.model_name}' is not ready. Missing: {', '.join(missing)}. "
-                "SAM never downloads models itself; see docs/V4_VOICE_DESIGN.md."
+                "SAM never downloads models itself; see docs/V4_VOICE_DESIGN.md, or "
+                "docs/V5_WAKE_WORD_DESIGN.md for the wake word."
             )
-        other = self.tts if engine is self.stt else self.stt
-        if other.is_loaded:
-            other.unload()
+
+    def _load_if_ram_allows(self, engine: SpeechModel) -> None:
         free = self._available_ram_mb()
         if free < engine.required_ram_mb:
             raise VoiceMemoryError(
@@ -128,14 +142,21 @@ class VoiceManager:
         with self._operation("loading"):
             self._load(self.stt)
 
-    def start_recording(self) -> None:
-        """Open the microphone. Only ever called for an explicit user action."""
+    def start_recording(self, *, rolling: bool = False) -> None:
+        """Open the microphone. Only ever called for an explicit user action.
+
+        `rolling` is for standby: only the newest seconds are kept, for `read_audio()`.
+        """
         self._begin("recording")
+        this = self._recording = object()
         try:
-            self.microphone.start()
+            self.microphone.start(rolling=rolling)
         except BaseException:
-            self._end()
+            self.cancel_recording()
             raise
+        if self._recording is not this:  # Cancelled while the microphone was opening.
+            self.microphone.cancel()
+            raise AudioDeviceError("The microphone was closed while it was opening.")
         logger.info("Microphone on.")
 
     def recording_active(self) -> bool:
@@ -148,6 +169,13 @@ class VoiceManager:
             self.cancel_recording()
             raise
         return not self.microphone.is_full
+
+    def read_audio(self, timeout_s: float) -> bytes:
+        """Take the newest audio out of memory. Raises once the microphone is closed."""
+        pcm = self.microphone.read(timeout_s)
+        if not pcm and not self.recording_active():
+            raise AudioDeviceError("The microphone is closed.")
+        return pcm
 
     def stop_recording(self) -> AudioClip:
         """Close the microphone and return what was captured."""
@@ -165,8 +193,30 @@ class VoiceManager:
         try:
             self.microphone.cancel()
         finally:
-            if self._state == "recording":
-                self._end()
+            with self._recording_end:  # Mute and the session may both get here at once.
+                if self._recording is not None:
+                    self._recording = None
+                    self._end()
+
+    # Wake-word standby
+
+    def load_wake_detector(self, detector: WakeDetector) -> None:
+        with self._operation("loading"):
+            self._load(detector)
+
+    def prepare_recognition(self) -> None:
+        """Load the speech-to-text model while the microphone stays open."""
+        self._load(self.stt)
+
+    def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
+        """Return the start and end, in seconds, of each stretch of speech."""
+        return self.stt.find_speech(clip)
+
+    def release_models(self) -> None:
+        """Free the large speech models; standby does not need them."""
+        with self._busy, self._models:
+            self.stt.unload()
+            self.tts.unload()
 
     def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
         with self._operation("transcribing"):
@@ -274,7 +324,7 @@ class VoiceManager:
         """Turn the microphone off, stop speech, and free all models."""
         self.stop_speaking()
         self.cancel_recording()
-        with self._busy:  # Wait for a running operation to let go of its model.
+        with self._busy, self._models:  # Wait until a running operation lets go of its model.
             self.speaker.stop()
             self.stt.unload()
             self.tts.unload()
