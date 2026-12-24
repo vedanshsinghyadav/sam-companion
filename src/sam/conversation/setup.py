@@ -28,6 +28,7 @@ def create_engine(
     cfg = config.get("conversation", {})
     context_tokens = int(cfg.get("context_tokens", 4096))
     models: list[ChatModel] = []
+    gaming = config.get("modes", {}).get("resource_mode") == "gaming_focus"
     server = cfg.get("own_server")
     if server:
         models.append(LocalServerModel(str(server["url"]), str(server["model"])))
@@ -39,6 +40,7 @@ def create_engine(
             keep_loaded_s=float(cfg.get("keep_loaded_minutes", 5)) * 60,
             free_gpu_mb=free_gpu_mb,
             free_ram_mb=free_ram_mb,
+            paused="Gaming mode is on, so SAM starts no AI model." if gaming else "",
         )
         for name in cfg.get("models", [])
     ]
