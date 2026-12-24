@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from sam.core.paths import ProjectPaths
 from sam.memory.manager import MemoryManager
 from sam.monitoring.resources import ResourceMonitor
 from sam.personality.loader import PersonalityConstitution, PersonalityLoader
+from sam.voice import VoiceManager, create_voice_manager
 
 
 class SamApp:
@@ -41,6 +43,9 @@ class SamApp:
         self._custom_resource_monitor = resource_monitor
         self.resource_monitor: ResourceMonitor | None = None
         self.memory_manager: MemoryManager | None = None
+        self._voice_manager: VoiceManager | None = None
+        # Set by the future conversation engine; receives `(text, source)`, returns a reply.
+        self.text_handler: Callable[[str, str], str] | None = None
         self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
         self.config: dict[str, Any] = {}
         self.config_source: str = "unloaded"
@@ -99,6 +104,11 @@ class SamApp:
                 mem_cfg.get("allow_short_term_persistence", False)
             ),
             vector_dim=int(mem_cfg.get("vector_dim", 256)),
+        )
+
+        # 3c. Construct voice (opens no microphone or speaker, loads no model)
+        self._voice_manager = create_voice_manager(
+            self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
         )
 
         # 4. Load read-only Personality Constitution (fail closed on mismatch!)
@@ -186,6 +196,16 @@ class SamApp:
                 health_fn=self._memory_health_check,
                 shutdown_fn=self._shutdown_memory,
             ),
+            BuiltinModule(
+                module_id="voice",
+                name="Push-to-Talk Voice",
+                version=__version__,
+                description=(
+                    "Offline speech input and output; the microphone opens only on request."
+                ),
+                health_fn=self._voice_health_check,
+                shutdown_fn=self._shutdown_voice,
+            ),
         ]
 
     def _memory_health_check(self) -> dict[str, object]:
@@ -208,6 +228,39 @@ class SamApp:
     def _shutdown_memory(self) -> None:
         if self.memory_manager is not None:
             self.memory_manager.close()
+
+    @property
+    def voice_manager(self) -> VoiceManager | None:
+        """The voice manager, or None before start and while the voice module is off."""
+        if self._voice_manager is None or not self.registry.get("voice").enabled:
+            return None
+        return self._voice_manager
+
+    def _voice_health_check(self) -> dict[str, object]:
+        """Missing optional voice files are reported but do not make SAM unhealthy."""
+        if self.voice_manager is None:
+            return {"ok": True, "status": "disabled"}
+        st = self.voice_manager.status()
+        return {
+            "ok": True,
+            "state": st["state"],
+            "microphone_on": st["microphone_on"],
+            "speech_to_text_ready": st["speech_to_text"]["ready"],
+            "text_to_speech_ready": st["text_to_speech"]["ready"],
+        }
+
+    def _shutdown_voice(self) -> None:
+        if self._voice_manager is not None:
+            self._voice_manager.close()
+
+    def submit_text(self, text: str, *, source: str) -> str | None:
+        """Hand approved user text to the conversation engine; None if there is none yet.
+
+        Text is neither logged nor written to memory here.
+        """
+        if self.text_handler is None:
+            return None
+        return self.text_handler(text, source)
 
     def _resource_health_check(self) -> dict[str, object]:
         if self.resource_monitor is None:

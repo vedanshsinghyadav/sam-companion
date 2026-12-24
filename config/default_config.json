@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.3.2",
-    "roadmap_version": "V3"
+    "version": "0.4.0",
+    "roadmap_version": "V4"
   },
   "modes": {
     "personality_mode": "companion",
@@ -36,7 +36,8 @@
     "personality": { "enabled": true },
     "resources": { "enabled": true },
     "diagnostics": { "enabled": true },
-    "memory": { "enabled": true }
+    "memory": { "enabled": true },
+    "voice": { "enabled": true }
   },
   "memory": {
     "required": false,
@@ -44,5 +45,24 @@
     "allow_short_term_persistence": false,
     "vector_dim": 256,
     "backup_retention": 5
+  },
+  "voice": {
+    "input_device": null,
+    "output_device": null,
+    "sample_rate": 16000,
+    "max_record_seconds": 60,
+    "press_enter_to_record": true,
+    "stt": {
+      "backend": "faster_whisper",
+      "model": "small",
+      "language": "auto",
+      "device": "cpu",
+      "compute_type": "int8"
+    },
+    "tts": {
+      "backend": "kokoro",
+      "voice": "hf_alpha",
+      "speed": 1.0
+    }
   }
 }

@@ -83,7 +83,7 @@ def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert "0.3.2" in capsys.readouterr().out
+    assert "0.4.0" in capsys.readouterr().out
 
 
 def test_cli_modules_graph_succeeds(
@@ -93,5 +93,11 @@ def test_cli_modules_graph_succeeds(
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
-    assert set(payload["start_order"]) == {"diagnostics", "memory", "personality", "resources"}
-    assert len(payload["shutdown_order"]) == 4
+    assert set(payload["start_order"]) == {
+        "diagnostics",
+        "memory",
+        "personality",
+        "resources",
+        "voice",
+    }
+    assert len(payload["shutdown_order"]) == 5

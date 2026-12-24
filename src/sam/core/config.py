@@ -30,6 +30,14 @@ ALLOWED_PLAYFULNESS = frozenset({"off", "light", "moderate"})
 ALLOWED_RESPONSE_LENGTH = frozenset({"concise", "adaptive", "expressive"})
 ALLOWED_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
+ALLOWED_STT_BACKENDS = frozenset({"faster_whisper"})
+ALLOWED_STT_LANGUAGES = frozenset({"auto", "hi", "en"})
+ALLOWED_STT_DEVICES = frozenset({"cpu", "cuda"})
+ALLOWED_STT_COMPUTE_TYPES = frozenset({"int8", "int8_float16", "float16", "float32"})
+ALLOWED_TTS_BACKENDS = frozenset({"kokoro", "piper"})
+# Model and voice names become file names, so they must not contain path separators.
+_VOICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
 # Security rule: never allow secrets/credentials to be stored in config/.
 _FORBIDDEN_KEY_NAMES = frozenset(
     {"password", "passwd", "api_key", "apikey", "secret", "token", "private_key", "credential"}
@@ -40,8 +48,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.3.2",
-        "roadmap_version": "V3",
+        "version": "0.4.0",
+        "roadmap_version": "V4",
     },
     "modes": {
         "personality_mode": "companion",
@@ -75,6 +83,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "resources": {"enabled": True},
         "diagnostics": {"enabled": True},
         "memory": {"enabled": True},
+        "voice": {"enabled": True},
     },
     "memory": {
         "required": False,
@@ -82,6 +91,25 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "allow_short_term_persistence": False,
         "vector_dim": 256,
         "backup_retention": 5,
+    },
+    "voice": {
+        "input_device": None,
+        "output_device": None,
+        "sample_rate": 16000,
+        "max_record_seconds": 60,
+        "press_enter_to_record": True,
+        "stt": {
+            "backend": "faster_whisper",
+            "model": "small",
+            "language": "auto",
+            "device": "cpu",
+            "compute_type": "int8",
+        },
+        "tts": {
+            "backend": "kokoro",
+            "voice": "hf_alpha",
+            "speed": 1.0,
+        },
     },
 }
 
@@ -114,6 +142,54 @@ def _scan_forbidden_keys(data: Any, path: str = "") -> list[str]:
         for idx, item in enumerate(data):
             violations.extend(_scan_forbidden_keys(item, f"{path}[{idx}]"))
     return violations
+
+
+def _is_number(value: Any, low: float, high: float) -> bool:
+    return (
+        not isinstance(value, bool) and isinstance(value, (int, float)) and low <= value <= high
+    )
+
+
+def _validate_voice(voice: Any) -> list[str]:
+    """Validate the optional `voice` section; every key may be left out."""
+    if not isinstance(voice, dict):
+        return ["voice section must be an object."]
+    errors: list[str] = []
+    for key in ("input_device", "output_device"):
+        name = voice.get(key)
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            errors.append(f"voice.{key} must be null or a device name.")
+    rate = voice.get("sample_rate", 16000)
+    if not isinstance(rate, int) or not _is_number(rate, 8000, 48000):
+        errors.append("voice.sample_rate must be an integer between 8000 and 48000.")
+    if not _is_number(voice.get("max_record_seconds", 60), 1, 300):
+        errors.append("voice.max_record_seconds must be between 1 and 300.")
+    if not isinstance(voice.get("press_enter_to_record", True), bool):
+        errors.append("voice.press_enter_to_record must be a boolean.")
+
+    choices = {
+        "stt": {
+            "backend": ALLOWED_STT_BACKENDS,
+            "language": ALLOWED_STT_LANGUAGES,
+            "device": ALLOWED_STT_DEVICES,
+            "compute_type": ALLOWED_STT_COMPUTE_TYPES,
+        },
+        "tts": {"backend": ALLOWED_TTS_BACKENDS},
+    }
+    for section, name_key in (("stt", "model"), ("tts", "voice")):
+        cfg = voice.get(section, {})
+        if not isinstance(cfg, dict):
+            errors.append(f"voice.{section} must be an object.")
+            continue
+        for key, allowed in choices[section].items():
+            if key in cfg and (not isinstance(cfg[key], str) or cfg[key] not in allowed):
+                errors.append(f"voice.{section}.{key} must be one of {sorted(allowed)}.")
+        name = cfg.get(name_key)
+        if name_key in cfg and (not isinstance(name, str) or not _VOICE_NAME_RE.match(name)):
+            errors.append(f"voice.{section}.{name_key} must be a plain name without a path.")
+        if section == "tts" and not _is_number(cfg.get("speed", 1.0), 0.5, 2.0):
+            errors.append("voice.tts.speed must be between 0.5 and 2.0.")
+    return errors
 
 
 def validate_config(data: Any) -> list[str]:
@@ -246,6 +322,10 @@ def validate_config(data: Any) -> list[str]:
                 or not (1 <= retention <= 100)
             ):
                 errors.append("memory.backup_retention must be an integer between 1 and 100.")
+
+    # Optional, so V1-V3 configs stay valid.
+    if "voice" in data:
+        errors.extend(_validate_voice(data["voice"]))
 
     return errors
 

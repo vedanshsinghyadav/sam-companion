@@ -12,6 +12,7 @@ from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
 from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
+from sam.cli.voice_cli import add_voice_subparser, handle_voice_command
 from sam.core.app import SamApp
 from sam.core.config import validate_config
 from sam.core.errors import ResourceMonitorError, SamError
@@ -81,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("shutdown", help="Record clean shutdown state (V1 runs no background daemon).")
     add_memory_subparser(sub)
+    add_voice_subparser(sub)
     return parser
 
 
@@ -230,6 +232,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if cmd == "memory":
             return handle_memory_command(app, args, emit=_emit)
+
+        if cmd == "voice":
+            return handle_voice_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2

@@ -1,0 +1,124 @@
+"""Replaceable voice interfaces. Audio is plain PCM bytes, so no engine is needed here."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
+
+from sam.voice.errors import VoiceInputError
+
+BYTES_PER_SAMPLE = 2
+
+
+@dataclass(frozen=True, slots=True)
+class AudioClip:
+    """Mono 16-bit little-endian PCM held only in memory."""
+
+    pcm: bytes = field(repr=False)
+    sample_rate: int
+
+    def __post_init__(self) -> None:
+        if len(self.pcm) % BYTES_PER_SAMPLE:
+            raise VoiceInputError("Audio data is not valid 16-bit PCM.")
+        if not 8_000 <= self.sample_rate <= 192_000:
+            raise VoiceInputError("Audio sample rate must be between 8000 and 192000 Hz.")
+
+    @property
+    def duration_s(self) -> float:
+        return len(self.pcm) / BYTES_PER_SAMPLE / self.sample_rate
+
+
+@dataclass(frozen=True, slots=True)
+class Transcript:
+    """Recognized speech plus details that are safe to show and log (except `text`)."""
+
+    text: str = field(repr=False)
+    language: str
+    language_probability: float
+    audio_seconds: float
+    elapsed_seconds: float
+    model: str
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.text
+
+
+@dataclass(frozen=True, slots=True)
+class AudioDevice:
+    """One microphone or speaker reported by the operating system."""
+
+    name: str
+    is_input: bool
+    is_default: bool
+
+
+@runtime_checkable
+class AudioInput(Protocol):
+    """Microphone capture. Nothing is captured before `start()` or after `stop()`."""
+
+    @property
+    def is_recording(self) -> bool: ...
+
+    @property
+    def is_full(self) -> bool: ...
+
+    def start(self) -> None: ...
+
+    def check(self) -> None:
+        """Raise `AudioDeviceError` if the microphone stopped delivering audio."""
+        ...
+
+    def stop(self) -> AudioClip: ...
+
+    def cancel(self) -> None:
+        """Release the microphone and drop anything captured. Always safe to call."""
+        ...
+
+
+@runtime_checkable
+class AudioOutput(Protocol):
+    """Speaker playback."""
+
+    @property
+    def is_playing(self) -> bool: ...
+
+    def play(self, clip: AudioClip) -> None:
+        """Start playing `clip` and return immediately."""
+        ...
+
+    def stop(self) -> None: ...
+
+
+@runtime_checkable
+class SpeechModel(Protocol):
+    """Lifecycle shared by every speech engine."""
+
+    model_name: str
+    required_ram_mb: int
+
+    @property
+    def is_loaded(self) -> bool: ...
+
+    def missing(self) -> list[str]:
+        """Name missing packages and model files without loading anything."""
+        ...
+
+    def load(self) -> None: ...
+
+    def unload(self) -> None: ...
+
+
+@runtime_checkable
+class SpeechToText(SpeechModel, Protocol):
+    def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
+        """Transcribe `clip`; `language=None` chooses between Hindi and English."""
+        ...
+
+
+@runtime_checkable
+class TextToSpeech(SpeechModel, Protocol):
+    def synthesize(self, text: str) -> Iterator[AudioClip]:
+        """Yield audio piece by piece, so playback can start early and stop quickly."""
+        ...

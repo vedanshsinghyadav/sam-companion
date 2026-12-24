@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.3.2%20(V3)-blue)
+![Version](https://img.shields.io/badge/version-v0.4.0%20(V4)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -40,7 +40,7 @@ Extends the released **V2 (`v0.2.0`)** module reliability foundation with the en
 | **Privacy-Safe Logging** | `sam.core.logging_setup` | Rotating local logs with automatic secret, token, password & private-field redaction |
 | **Diagnostic CLI** | `sam.cli.main` | `version`, `start`, `health`, `config`, `modules` (`--graph`), `resources`, `personality`, `diagnose`, `shutdown` |
 
-> **Out of Scope in V2/V3 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, automatic conversation capture, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
+> **Out of Scope in V2/V3 (by design):** No AI/LLM model downloads, voice cloning, avatar, automatic conversation capture, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
 
 ### V3 — Encrypted Memory Highlights (`src/sam/memory/` + `sam memory` CLI)
 
@@ -73,6 +73,10 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam diagnose
 ```
 
+### V4 — Push-to-Talk Voice (released in `v0.4.0`)
+
+Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, audio is never saved, and SAM cannot reply yet because her AI brain comes later. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
+
 ### Everyday CLI Commands
 
 ```powershell
@@ -102,6 +106,11 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam memory restore <BACKUP_DIR> --confirm "RESTORE SAM MEMORY" --passphrase-stdin
 .\.venv\Scripts\python.exe -m sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"  # Undo an interrupted restore
 .\.venv\Scripts\python.exe -m sam memory wipe --confirm "WIPE SAM MEMORY"
+
+# V4 voice (optional setup needed)
+.\.venv\Scripts\python.exe -m sam voice status   # Are voice packages and models ready?
+.\.venv\Scripts\python.exe -m sam voice listen   # Enter to start and stop, then review the text
+.\.venv\Scripts\python.exe -m sam voice say      # Speak typed text; Enter stops
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -128,7 +137,9 @@ sam-companion/
 │   ├── personality/           # constitution.json (Rev 2.0) + SHA-256 loader
 │   ├── monitoring/            # Lazy CPU/RAM/disk/battery/GPU monitor
 │   ├── memory/                # V3 encrypted SQLite + vector store, rotation, backup, wipe, fs_safety
-│   └── cli/                   # main.py + memory_cli.py
+│   ├── voice/                 # V4 microphone, speaker, speech engines, VoiceManager
+│   └── cli/                   # main.py, memory_cli.py, voice_cli.py
+├── tools/                     # Opt-in voice model setup + voice benchmark
 ├── tests/                     # Unit, integration, fuzz & CLI tests
 └── docs/                      # Architecture, Constitution, policies, roadmap & release reports
 ```
@@ -164,6 +175,7 @@ See release reports in [docs/releases/V003_2_RELEASE_REPORT.md](docs/releases/V0
 | [Testing Strategy](docs/TESTING_STRATEGY.md) | 15 mandatory release gates & rollback drill rules |
 | [GitHub Workflow](docs/GITHUB_WORKFLOW.md) | `V1`–`V100` ↔ SemVer mapping, branching, release artifacts & rollback |
 | [Version Roadmap](docs/VERSION_ROADMAP.md) | 11-era roadmap (`V1` / `v0.1.0` through `V100` / `v10.0.0`) |
+| [V4 Voice Design](docs/V4_VOICE_DESIGN.md) | Voice setup, commands, config, benchmarks, limits, troubleshooting |
 | [Changelog](CHANGELOG.md) | Full chronological history |
 
 ---

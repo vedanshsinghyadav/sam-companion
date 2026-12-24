@@ -54,6 +54,7 @@ On modern SSDs/NVMe drives (like the target 1 TB laptop SSD), **wear-leveling** 
 - **Off by default.**
 - **Zero covert recording.**
 - **Clear visual indicator** whenever the microphone or camera is actively listening/watching.
+- **V4 push-to-talk:** The microphone opens only during `sam voice listen`, after you press Enter. Audio stays in RAM and is dropped after recognition, and the text is never logged or added to memory (see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md#privacy)).
 - **Instant stop button / hotkey** plus automatic release when switching to Gaming/Focus Mode or closing SAM.
 - **No silent screenshots or keylogging.** Screen inspection only happens if you explicitly trigger it and approve it through the safety gate.
 

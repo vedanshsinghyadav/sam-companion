@@ -1,0 +1,159 @@
+"""Offline speech-to-text with faster-whisper, loaded only when needed."""
+
+from __future__ import annotations
+
+import gc
+import importlib.util
+import time
+from pathlib import Path
+from typing import Any
+
+from sam.voice.errors import VoiceBackendError, VoiceInputError
+from sam.voice.interfaces import AudioClip, Transcript
+
+WHISPER_RATE = 16_000
+MIN_AUDIO_S = 0.3
+SUPPORTED_LANGUAGES = ("hi", "en")
+# All are required: faster-whisper would try to download a missing tokenizer.
+_MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
+_RAM_MB = {"base": 350, "small": 750}  # Measured peaks, rounded up.
+_DEFAULT_RAM_MB = 2_500
+
+
+class FasterWhisperStt:
+    """Whisper speech recognition for Hindi and English, on the CPU by default."""
+
+    def __init__(
+        self,
+        models_dir: Path,
+        *,
+        model: str = "small",
+        device: str = "cpu",
+        compute_type: str = "int8",
+    ) -> None:
+        self.model_name = f"faster-whisper-{model}"
+        self.required_ram_mb = _RAM_MB.get(model, _DEFAULT_RAM_MB)
+        self._dir = models_dir / self.model_name
+        self._device = device
+        self._compute_type = compute_type
+        self._model: Any = None
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def missing(self) -> list[str]:
+        gaps = [
+            f"Python package {name}"
+            for name in ("numpy", "faster_whisper")
+            if importlib.util.find_spec(name) is None
+        ]
+        return gaps + [str(self._dir / f) for f in _MODEL_FILES if not (self._dir / f).is_file()]
+
+    def load(self) -> None:
+        if self._model is not None:
+            return
+        try:
+            from faster_whisper import WhisperModel
+
+            self._model = WhisperModel(
+                str(self._dir),
+                device=self._device,
+                compute_type=self._compute_type,
+                local_files_only=True,
+            )
+        except Exception as exc:
+            raise VoiceBackendError(
+                f"The speech model '{self.model_name}' could not be loaded "
+                f"({type(exc).__name__}). Check voice.stt.device and voice.stt.compute_type."
+            ) from exc
+
+    def unload(self) -> None:
+        self._model = None
+        gc.collect()
+
+    def _speech_parts(self, samples: Any) -> list[Any]:
+        """Cut the recording at pauses and drop silence.
+
+        Whisper invents words in silence, cuts off or repeats long Hindi, and uses one
+        language per call. Short parts avoid all three.
+        """
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        options = VadOptions(
+            min_speech_duration_ms=250,
+            max_speech_duration_s=10,
+            min_silence_duration_ms=300,
+            speech_pad_ms=150,
+        )
+        return [samples[p["start"] : p["end"]] for p in get_speech_timestamps(samples, options)]
+
+    def _run(self, samples: Any, language: str | None) -> tuple[Any, Any]:
+        return self._model.transcribe(
+            samples,
+            language=language,
+            condition_on_previous_text=False,
+            beam_size=5,
+            temperature=0.0,  # Retries took longer and did not improve Hindi.
+        )
+
+    def _recognize(self, samples: Any, language: str | None) -> tuple[str, str, float]:
+        segments, info = self._run(samples, language)
+        chosen, probability = info.language, info.language_probability
+        if language is None and chosen not in SUPPORTED_LANGUAGES:
+            # Whisper often labels spoken Hindi as Urdu. Nothing is decoded until
+            # `segments` is read, so starting again costs little.
+            probs = dict(info.all_language_probs or [])
+            chosen = max(SUPPORTED_LANGUAGES, key=lambda code: probs.get(code, 0.0))
+            probability = probs.get(chosen, 0.0)
+            segments, _ = self._run(samples, chosen)
+        return " ".join(s.text.strip() for s in segments).strip(), chosen, float(probability)
+
+    def transcribe(self, clip: AudioClip, *, language: str | None = None) -> Transcript:
+        """Recognize speech. `language` in the result is the one spoken for longest."""
+        if language is not None and language not in SUPPORTED_LANGUAGES:
+            raise VoiceInputError(f"Unsupported speech language '{language}'.")
+        if clip.duration_s < MIN_AUDIO_S:
+            raise VoiceInputError("The recording is too short.")
+        if self._model is None:
+            raise VoiceBackendError("The speech model is not loaded.")
+
+        import numpy as np
+
+        started = time.perf_counter()
+        samples = np.frombuffer(clip.pcm, dtype="<i2").astype(np.float32) / 32768.0
+        if clip.sample_rate != WHISPER_RATE:
+            samples = _resample(samples, clip.sample_rate, WHISPER_RATE)
+        texts: list[str] = []
+        spoken = dict.fromkeys(SUPPORTED_LANGUAGES, 0)
+        confidence = dict.fromkeys(SUPPORTED_LANGUAGES, 0.0)
+        try:
+            for part in self._speech_parts(samples):
+                text, chosen, probability = self._recognize(part, language)
+                texts.append(text)
+                spoken[chosen] += len(part)
+                confidence[chosen] += probability * len(part)
+        except Exception as exc:
+            # `from None`: engine errors may hold parts of what was said.
+            raise VoiceBackendError(f"Speech recognition failed ({type(exc).__name__}).") from None
+        main = max(SUPPORTED_LANGUAGES, key=lambda code: spoken[code])
+        return Transcript(
+            text=" ".join(text for text in texts if text),
+            language=language or main,
+            language_probability=round(confidence[main] / spoken[main], 3) if spoken[main] else 0.0,
+            audio_seconds=round(clip.duration_s, 2),
+            elapsed_seconds=round(time.perf_counter() - started, 2),
+            model=self.model_name,
+        )
+
+
+def _resample(samples: Any, source_rate: int, target_rate: int) -> Any:
+    """Linear resampling; averages first when shrinking so high tones do not fold back."""
+    import numpy as np
+
+    if source_rate > target_rate:
+        width = max(1, round(source_rate / target_rate))
+        samples = np.convolve(samples, np.ones(width, dtype=np.float32) / width, mode="same")
+    count = int(len(samples) * target_rate / source_rate)
+    positions = np.arange(count) * (source_rate / target_rate)
+    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
