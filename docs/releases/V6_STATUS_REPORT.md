@@ -1,6 +1,6 @@
 # V6 Conversation Engine — Status Report
 
-**Not released.** Branch `feature/v6-conversation`, built on the V5 branch at `d7f5209`. State on 2026-12-25.
+Released in `v0.6.0` ([notes](V006_RELEASE_NOTES.md)). Built on the V5 branch at `d7f5209`. State on 2026-12-25.
 
 ## Result per milestone
 
@@ -27,11 +27,11 @@
 - **Security scans:** Bandit reports 1 medium and 2 low known findings in `tools/`, none new. pip-audit found no known vulnerabilities. The secret scan reports only checksums and made-up test values.
 - **Measurements and limits:** see the [V6 design](../V6_CONVERSATION_DESIGN.md#measured-results).
 
-## Before a release
+## Still open at the release
 
 1. Judge longer Hindi, Hinglish, and English answers.
 2. Interrupt SAM with a real voice, on speakers and on headphones.
-3. Finish the open checks of [V5](../V5_WAKE_WORD_DESIGN.md#open-checks). The V6 branch contains fixes that a V5 release needs too.
+3. Finish the open checks of [V5](../V5_WAKE_WORD_DESIGN.md#open-checks).
 
 ## Files and commits
 
