@@ -419,6 +419,26 @@ def test_mute_and_stop_interrupt_a_retry_wait(monkeypatch: pytest.MonkeyPatch) -
     assert rig.mic.opened == 1
 
 
+@pytest.mark.parametrize("keys", [["cancel"], ["mute", "unmute"]])
+def test_keys_during_a_retry_wait_do_not_cause_hurried_retries(
+    monkeypatch: pytest.MonkeyPatch, keys: list[str]
+) -> None:
+    monkeypatch.setattr(standby, "_RETRY_DELAYS_S", (0.2, 0.2, 0.2))
+    rig = Rig([])
+    tries: list[float] = []
+
+    def refuse(*, rolling: bool = False) -> None:
+        tries.append(time.monotonic())
+        raise AudioDeviceError("Gone.")
+
+    rig.mic.start = refuse  # type: ignore[method-assign]
+    threading.Timer(0.1, lambda: [getattr(rig.session, key)() for key in keys]).start()
+    with pytest.raises(AudioDeviceError):
+        rig.session.run()
+    assert len(tries) <= 5
+    assert len(rig.problems) >= 3, "every failure is explained"
+
+
 def test_low_memory_is_explained_and_standby_goes_on() -> None:
     rig = Rig([*COMMAND], free_mb=100)
     rig.run()
