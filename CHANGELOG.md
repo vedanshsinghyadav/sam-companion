@@ -6,6 +6,22 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — V5 Wake Word & Voice Activation
+
+Tested with synthetic voices and simulated devices only. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md) for measured results.
+
+### Added
+- **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
+- **`sam voice wake`:** Turns the wake word on or off (off by default) and lists, adds, removes, enables, and disables phrases. Phrases that cannot work are refused with a reason.
+- **Built-in phrases that are off by default:** Samriddhi, Baby, Baccha, Sunna, and Sunooo. They wake up by mistake more often or are heard less reliably.
+- **`voice.wake` config section:** Older config files work unchanged.
+- **`wake-word` model** in `tools/get_voice_models.py`, and `sherpa-onnx` in the optional `voice` packages.
+- **`tools/wake_testset.py` and `tools/wake_benchmark.py`:** Repeatable accuracy measurements without recording anyone.
+
+### Fixed
+- **A-15:** A module that failed to start is now reported as unhealthy.
+- Recognized text made only of spaces now counts as "nothing heard".
+
 ## [Unreleased] — V4 Voice Foundation
 
 ### Added
