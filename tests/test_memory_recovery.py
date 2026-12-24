@@ -1,27 +1,42 @@
-"""Regression tests for restore and backup recovery (audit A-02, A-03, A-04, A-08)."""
+"""Regression tests for restore and backup recovery (audit A-02 to A-04, A-08, A-09, A-17, A-18)."""
 
 from __future__ import annotations
 
 import hashlib
 import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 
 import sam.memory.database as database_module
 from sam.cli.main import main
+from sam.cli.memory_cli import _read_passphrase
 from sam.memory.backup import (
     PREV_RESTORE_PREFIX,
     RESTORE_CONFIRMATION_PHRASE,
     RESTORE_JOURNAL_FILENAME,
     ROLLBACK_RESTORE_CONFIRMATION_PHRASE,
+    create_backup,
     detect_interrupted_restore,
     restore_backup,
     verify_backup,
 )
-from sam.memory.crypto import KeyManager
-from sam.memory.errors import MemoryBackupError, MemoryConsentError, MemoryKeyError
+from sam.memory.crypto import (
+    SCRYPT_DEFAULT_N,
+    SCRYPT_MIN_N,
+    KeyManager,
+    create_backup_key_envelope,
+    unwrap_backup_dek,
+)
+from sam.memory.errors import (
+    MemoryBackupError,
+    MemoryConsentError,
+    MemoryDatabaseError,
+    MemoryKeyError,
+    MemoryValidationError,
+)
 from sam.memory.manager import (
     KEY_ENVELOPE_FILENAME,
     PRIMARY_DB_FILENAME,
@@ -66,6 +81,12 @@ def _texts(base: Path) -> set[str]:
 
 def _remember(mgr: MemoryManager, text: str) -> None:
     mgr.create(MemoryPayload(text=text), tier="long_term", user_approved=True)
+
+
+@pytest.fixture(autouse=True)
+def _fast_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the cheapest allowed KDF cost; the real default has its own test."""
+    monkeypatch.setitem(create_backup.__kwdefaults__, "scrypt_n", SCRYPT_MIN_N)
 
 
 @pytest.fixture
@@ -273,3 +294,106 @@ def test_cli_restore_rollback_requires_exact_phrase(
     assert main([*args, "nope"]) == 1
     assert main([*args, ROLLBACK_RESTORE_CONFIRMATION_PHRASE]) == 0
     assert '"files_rolled_back": []' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty"])
+@pytest.mark.parametrize("vector_too", [True, False])
+@pytest.mark.parametrize("allow_init", [True, False])
+def test_lost_primary_database_is_reported_not_replaced(
+    store: tuple[Path, Path], damage: str, vector_too: bool, allow_init: bool
+) -> None:
+    base, backup = store
+    primary = base / PRIMARY_DB_FILENAME
+    primary.unlink()
+    if damage == "empty":
+        primary.touch()
+    if vector_too:
+        (base / VECTOR_DB_FILENAME).unlink()
+
+    mgr = _manager(base, allow_init=allow_init)
+    for verify in (False, True):
+        status = mgr.inspect_status(verify=verify)
+        assert status["ok"] is False
+        assert status["recovery_artifacts"]["recovery_required"] is True
+    for operation in (mgr.open, mgr.list_active, mgr.reconcile):
+        with pytest.raises(MemoryDatabaseError, match="missing or empty"):
+            operation()
+    assert not primary.exists() or primary.stat().st_size == 0
+    assert (base / VECTOR_DB_FILENAME).exists() is not vector_too
+
+    _restore(mgr, backup)
+    mgr.close()
+    assert _texts(base) == {"old"}
+
+
+def test_lost_primary_database_can_be_wiped_and_started_over(store: tuple[Path, Path]) -> None:
+    base, _ = store
+    (base / PRIMARY_DB_FILENAME).unlink()
+    _manager(base).wipe(confirmation=WIPE_LIVE_CONFIRMATION_PHRASE)
+    with _manager(base, allow_init=True) as mgr:
+        assert mgr.list_active() == []
+
+
+def test_backup_and_restore_keep_original_dates(tmp_path: Path) -> None:
+    base = tmp_path / "live"
+
+    def snapshot(mgr: MemoryManager) -> tuple[dict[str, tuple[str, str]], list[dict[str, str]]]:
+        records = {r.memory_id: (r.created_at, r.updated_at) for r in mgr.list_active()}
+        return records, mgr._db.get_relations(first)
+
+    with _manager(base, allow_init=True) as mgr:
+        ids = [
+            mgr.create(MemoryPayload(text=t), tier="long_term", user_approved=True).record.memory_id
+            for t in ("one", "two")
+        ]
+        first = ids[0]
+        mgr._db.add_relation(first, ids[1], "relates_to")
+        time.sleep(0.02)
+        mgr.update(first, MemoryPayload(text="one edited"))
+        before = snapshot(mgr)
+        assert before[0][first][0] < before[0][first][1]
+        time.sleep(0.02)
+        backup = mgr.create_backup(tmp_path / "backups", PASSPHRASE).backup_dir
+        _restore(mgr, backup)
+        assert snapshot(mgr) == before
+
+
+@pytest.mark.parametrize("weak", ["", "x", "short phrase"[:11], "a" * 40, " " * 20 + "abcde"])
+def test_new_backup_refuses_weak_passphrase(store: tuple[Path, Path], weak: str) -> None:
+    base, backup = store
+    existing = set(backup.parent.iterdir())
+    with _manager(base) as mgr, pytest.raises(MemoryBackupError, match="(?i)passphrase"):
+        mgr.create_backup(backup.parent, weak)
+    assert set(backup.parent.iterdir()) == existing
+
+
+def test_old_backup_with_weak_passphrase_and_kdf_still_restores(
+    store: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _ = store
+    with _manager(base) as mgr:
+        with monkeypatch.context() as patch:
+            patch.setattr("sam.memory.backup.validate_new_backup_passphrase", lambda _: None)
+            old = create_backup(
+                base.parent / "old", mgr._db, mgr._vectors, mgr._embedder, "x", scrypt_n=32_768
+            ).backup_dir
+        assert mgr.verify_backup(old, "x").ok
+        mgr.restore_backup(old, "x", confirmation=RESTORE_CONFIRMATION_PHRASE)
+    assert _texts(base) == {"old", "new"}
+
+
+def test_default_kdf_cost_is_strong_and_usable() -> None:
+    assert SCRYPT_DEFAULT_N == 2**17
+    envelope = create_backup_key_envelope(b"k" * 32, PASSPHRASE, backup_id="default-cost")
+    assert envelope["kdf_params"]["n"] == SCRYPT_DEFAULT_N  # type: ignore[index]
+    assert unwrap_backup_dek(envelope, PASSPHRASE) == b"k" * 32
+
+
+def test_interactive_backup_passphrase_must_be_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    answers = iter(["same phrase 1", "same phrase 1", "first phrase", "typo phrase", "only once"])
+    monkeypatch.setattr("getpass.getpass", lambda _: next(answers))
+    assert _read_passphrase(from_stdin=False, confirm=True) == "same phrase 1"
+    with pytest.raises(MemoryValidationError, match="do not match"):
+        _read_passphrase(from_stdin=False, confirm=True)
+    assert _read_passphrase(from_stdin=False) == "only once"
