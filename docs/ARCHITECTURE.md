@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V2 (`v0.2.0`) released** (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`). **V3 (`v0.3.0`) Memory Foundation M1–M7b implemented on `version/v003-memory`** (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI; M8 release gate pending). Voice, avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V3 (`v0.3.1`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). Voice, avatar, AI models, PC control, research, browser, plugins, and updater remain planned for later eras.
 
 ---
 
