@@ -555,3 +555,44 @@ def test_the_first_words_are_spoken_before_the_sentence_is_complete() -> None:
         assert list(reply.sentences()) == [
             "Well my friend,", "this is a long story, really.", "Yes."
         ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("first", "turns", "style"),
+    [("Reply in Hindi please", 1, "mirror"), ("Hello SAM", 1, "hinglish"),
+     ("Tell me about the sea", 25, "mirror")],
+)  # fmt: skip
+def test_the_warm_up_reads_what_the_next_request_begins_with(
+    first: str, turns: int, style: str
+) -> None:
+    model = FakeModel("word " * 60)
+    engine = _engine(model)
+    engine.settings.style["language_mix"] = style
+    session = engine.new_session()
+    for text in [first, *["And what else is there?"] * (turns - 1)]:
+        with engine.ask(session, text, spoken=True) as reply:
+            list(reply)
+    count = len(model.seen)
+    engine.warm_up(session)
+    _wait_for(lambda: len(model.seen) > count and model.ended > count)
+    with engine.ask(session, "What is energy?", spoken=True) as reply:
+        list(reply)
+    warm, real = model.seen[-2], model.seen[-1]
+    clock = "It is "  # The minute may change between the two.
+    assert warm[0].text.split(clock)[0] == real[0].text.split(clock)[0]
+    assert warm[0].text.splitlines()[-1] == real[0].text.splitlines()[-1]
+    assert [m.text for m in warm[1:4]] == [m.text for m in real[1:4]] or turns == 1
+
+
+def test_a_request_ends_the_warm_up() -> None:
+    model = FakeModel(["a", "b"])
+    model.hold = threading.Event()
+    engine = _engine(model)
+    session = engine.new_session()
+    engine.warm_up(session)
+    assert model.waiting.wait(5)
+    started = time.monotonic()
+    with engine.ask(session, "Tell me a joke") as reply:
+        assert model.hold.wait(1), "cancelled at once"
+        list(reply)
+    assert time.monotonic() - started < 2

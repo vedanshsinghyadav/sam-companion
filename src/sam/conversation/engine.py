@@ -65,6 +65,7 @@ class EngineSettings:
     )
 
 _WARM_UP_S = 10.0
+_NEXT_MESSAGE_TOKENS = 100  # Room for a usual message and the language rule.
 
 
 class ConversationEngine:
@@ -127,15 +128,24 @@ class ConversationEngine:
             if self._stopped or busy or self._active is not None:
                 return
             session.touch()
+            # The same text as in the coming request, or the model would have to read it twice.
+            choice = session.chosen_language
+            language = reply_language(
+                choice,
+                session.language,
+                "mirror" if choice else str(self.settings.style["language_mix"]),
+                spoken=True,
+            )
             system = build_system_prompt(
                 self._constitution,
                 mode=self.settings.mode,
                 style=self.settings.style,
-                language=session.language or Language("english"),
+                language=language,
                 spoken=True,
             )
-            budget = self.settings.context_tokens // 2 - estimate_tokens(system)
-            messages = [Message("system", system), *(session.window(budget) or [])]
+            budget = self.settings.context_tokens - self.settings.max_reply_tokens
+            budget -= estimate_tokens(system) + _NEXT_MESSAGE_TOKENS
+            messages = [Message("system", system), *session.window(budget)]
             if messages[-1].role != "user":
                 messages.append(Message("user", "…"))
             cancelled = Cancellation()
@@ -144,7 +154,8 @@ class ConversationEngine:
                 limits = GenerationLimits(1, 0.0, self.settings.context_tokens, _WARM_UP_S)
                 with suppress(ConversationError):  # The real request reports it.
                     model = next((m for m in self.models if m.problem() is None), None)
-                    if model is not None and not cancelled:
+                    stays = getattr(model, "stays_loaded", True)
+                    if model is not None and stays and not cancelled:
                         for _ in model.stream(messages, limits, cancelled):
                             pass
 
@@ -179,6 +190,8 @@ class ConversationEngine:
                     session, text, language, lambda _r, _c: iter([answer]), delivered=delivered
                 )
             else:
+                if self._warming is not None:
+                    self._warming[1].cancel()  # The model does one thing at a time.
                 reply = self._start_model(session, text, understood, language, spoken=spoken)
             self._active = reply
             return reply
