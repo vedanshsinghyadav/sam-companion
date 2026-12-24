@@ -138,7 +138,9 @@ def test_restore_works_when_live_store_is_damaged(
     else:
         (base / damaged).unlink()
     mgr = _manager(base)
-    if damage == "corrupt":
+    if damage == "corrupt" and damaged == VECTOR_DB_FILENAME:
+        assert _texts(base) == {"old", "new"}  # The index is rebuilt from the primary DB.
+    elif damage == "corrupt":
         with pytest.raises(Exception, match=r"(?i)corrupt|failed"):
             mgr.open()
     _restore(mgr, backup)

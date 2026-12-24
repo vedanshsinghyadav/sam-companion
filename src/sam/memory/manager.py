@@ -26,12 +26,14 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -54,6 +56,7 @@ from sam.memory.crypto import (
     restrict_directory_permissions,
     restrict_envelope_permissions,
 )
+from sam.memory.database import UNREADABLE_RECORD_ERRORS
 from sam.memory.embeddings import EmbeddingProvider, HashedNgramEmbedder
 from sam.memory.errors import (
     MemoryBackupError,
@@ -65,9 +68,11 @@ from sam.memory.errors import (
     MemoryIntegrityError,
     MemoryKeyError,
     MemoryNotFoundError,
+    MemoryRotationError,
     MemoryValidationError,
     MemoryWipeError,
 )
+from sam.memory.errors import MemoryError as SamMemoryError
 from sam.memory.fs_safety import assert_no_reparse_point
 from sam.memory.models import MemoryPayload, MemoryRecord, utc_now_iso
 from sam.memory.rotation import (
@@ -95,6 +100,7 @@ PRIMARY_DB_FILENAME = "memory.sqlite"
 VECTOR_DB_FILENAME = "vector_index.sqlite"
 LOCK_FILENAME = ".write.lock"
 DEFAULT_LOCK_TIMEOUT_S = 5.0
+SHORT_TERM_DEFAULT_TTL = timedelta(hours=24)
 _LOCK_RETRY_INTERVAL_S = 0.02
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
@@ -154,6 +160,7 @@ class ReconcileReport:
     missing_reindexed: int
     corrupt_vectors_reindexed: int
     index_rebuilt: bool
+    unreadable_records: int = 0
 
 
 class AdvisoryFileLock:
@@ -221,6 +228,10 @@ class AdvisoryFileLock:
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self.release()
+
+
+def _default_expiry() -> str:
+    return (datetime.now(tz=UTC) + SHORT_TERM_DEFAULT_TTL).isoformat()
 
 
 def _tokenize(text: str) -> set[str]:
@@ -308,6 +319,9 @@ class MemoryManager:
         self._file_lock = AdvisoryFileLock(self.lock_path, timeout_s=self.lock_timeout_s)
         self._file_lock_depth = 0
         self._is_open = False
+        self._session_ids: set[str] = set()
+        # IDs that the last list, search, or export had to leave out.
+        self.last_unreadable_ids: tuple[str, ...] = ()
 
     @property
     def is_open(self) -> bool:
@@ -339,9 +353,58 @@ class MemoryManager:
             # Another process rotated or replaced the store. Writing with the old key would
             # leave rows that no surviving key can decrypt, so reopen with the current keys.
             logger.warning("Memory keys changed on disk; reopening the store.")
-            self.close()
+            self._close_stores()
         if not self._is_open:
             self.open()
+
+    def _purge_expired(self) -> list[str]:
+        """Delete expired short-term memories and their vectors; return their IDs."""
+        expired_ids = self._db.purge_expired()
+        for mid in expired_ids:
+            self._safe_delete_vector(mid)
+        return expired_ids
+
+    def _ensure_open_for_access(self, operation: str) -> None:
+        """Open the store and drop expired memories, so no operation can return one."""
+        self._ensure_open(operation)
+        self._purge_expired()
+
+    def _note_unreadable(self, unreadable_ids: list[str]) -> None:
+        self.last_unreadable_ids = tuple(unreadable_ids)
+        if unreadable_ids:
+            logger.warning("Skipped %d unreadable memory record(s).", len(unreadable_ids))
+
+    def _open_vector_index(self) -> None:
+        """Open the vector index, replacing it if it is damaged or has another dimension.
+
+        It only holds data derived from the primary DB, so nothing is lost.
+        """
+        try:
+            self._vectors.open()
+            return
+        except (MemoryDatabaseError, MemoryValidationError, sqlite3.Error) as exc:
+            logger.warning("Vector index unusable (%s); rebuilding it.", type(exc).__name__)
+            path = self.vector_db_path
+            try:
+                # Main file first: if another process holds it, nothing has been removed.
+                for part in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+                    part.unlink(missing_ok=True)
+            except OSError:
+                raise MemoryDatabaseError(
+                    "The search index needs a rebuild but another process is using it; "
+                    "close other SAM processes and try again."
+                ) from exc
+        self._vectors.open()
+
+    def _fill_empty_index(self) -> None:
+        """Rebuild an index that lost everything (new file, or a crash during rotation)."""
+        if self._vectors.list_id_hmac_pairs() or not self._db.list_id_hmac_pairs():
+            return
+        records, unreadable = self._db.read_active()
+        for record in records:
+            self._index_record(record)
+        self._note_unreadable(unreadable)
+        logger.info("Vector index rebuilt (count=%d).", len(records))
 
     def _enforce_write_consent(self, *, tier: str, user_approved: bool) -> None:
         if tier == "long_term" and not user_approved:
@@ -385,7 +448,7 @@ class MemoryManager:
 
             self._db.open()
             try:
-                self._vectors.open()
+                self._open_vector_index()
                 if self._needs_rotation_recovery():
                     _recover_rotation(
                         self.base_dir,
@@ -393,6 +456,7 @@ class MemoryManager:
                         self._db,
                         self._vectors,
                     )
+                self._fill_empty_index()
             except Exception:
                 self._vectors.close()
                 self._db.close()
@@ -423,6 +487,13 @@ class MemoryManager:
         self._reject_incognito("rotate_keys")
         with self._locked_operation():
             self._ensure_open("rotate_keys")
+            _, unreadable = self._db.read_active()
+            if unreadable:
+                # Rotation deletes the old key, which would end any chance of recovery.
+                raise MemoryRotationError(
+                    f"Cannot rotate keys: {len(unreadable)} memory record(s) are unreadable "
+                    f"({', '.join(unreadable[:5])}). Restore a backup or delete them first."
+                )
             try:
                 return _rotate_keys(
                     self.base_dir,
@@ -433,7 +504,7 @@ class MemoryManager:
             except Exception:
                 # The store may be half rotated: the next operation must reopen and recover
                 # before it writes. Closing also releases files another process may need.
-                self.close()
+                self._close_stores()
                 raise
 
     def recover_rotation(self) -> RecoveryResult:
@@ -521,7 +592,7 @@ class MemoryManager:
         """Undo a restore interrupted midway (requires exact confirmation phrase)."""
         self._reject_incognito("rollback_interrupted_restore")
         with self._locked_operation():
-            self.close()
+            self._close_stores()
             return _rollback_interrupted_restore(
                 self.base_dir,
                 confirmation=confirmation,
@@ -552,6 +623,7 @@ class MemoryManager:
                 self._is_open = self._db.is_open and self._vectors.is_open
                 raise
             self._is_open = False
+            self._session_ids.clear()
             return res
 
     def inspect_status(self, *, verify: bool = False) -> dict[str, Any]:
@@ -634,31 +706,31 @@ class MemoryManager:
             opened_here = False
             try:
                 if not self._is_open:
+                    opened_here = True
                     self._key_manager.unlock()
                     self._db.open()
                     self._vectors.open()
-                    opened_here = True
                 p_chk = self._db.integrity_check()
                 v_chk = self._vectors.integrity_check()
                 pending = self._db.pending_delete_ids()
                 active_pairs = self._db.list_id_hmac_pairs()
                 vec_pairs = self._vectors.list_id_hmac_pairs()
-                decrypt_ok = True
-                for mid in active_pairs:
-                    self._db.get(mid)
+                _, unreadable = self._db.read_active()
                 consistency_ok = (
                     p_chk["ok"]
                     and v_chk["ok"]
                     and not pending
+                    and not unreadable
                     and active_pairs == vec_pairs
                 )
                 verification = {
                     "status": "verified" if consistency_ok else "degraded",
                     "integrity": "ok" if (p_chk["ok"] and v_chk["ok"]) else "failed",
-                    "decryption": "ok" if decrypt_ok else "failed",
+                    "decryption": "failed" if unreadable else "ok",
                     "consistency_ok": consistency_ok,
                     "active_record_count": len(active_pairs),
                     "pending_delete_count": len(pending),
+                    "unreadable_record_count": len(unreadable),
                 }
             except (
                 MemoryKeyError,
@@ -666,6 +738,7 @@ class MemoryManager:
                 MemoryDecryptionError,
                 MemoryIntegrityError,
                 MemoryValidationError,
+                sqlite3.Error,
             ):
                 verification = {
                     "status": "failed",
@@ -742,8 +815,9 @@ class MemoryManager:
             )
 
         with self._locked_operation():
-            self._ensure_open("export_memories")
-            records = self._db.list_active(limit=1_000_000)
+            self._ensure_open_for_access("export_memories")
+            records, unreadable = self._db.read_active()
+            self._note_unreadable(unreadable)
             export_items = [
                 {
                     "memory_id": rec.memory_id,
@@ -768,6 +842,7 @@ class MemoryManager:
                 "exported_at": utc_now_iso(),
                 "warning": "PLAINTEXT UNENCRYPTED EXPORT — store securely.",
                 "record_count": len(export_items),
+                "unreadable_memory_ids": unreadable,
                 "memories": export_items,
             }
             try:
@@ -781,11 +856,33 @@ class MemoryManager:
             "ok": True,
             "path": str(target),
             "record_count": len(export_items),
+            "complete": not unreadable,
+            "unreadable_memory_ids": unreadable,
             "plaintext_warning": "Exported file is unencrypted plaintext.",
         }
 
     def close(self) -> None:
-        """Close both databases cleanly (never creates files in incognito mode)."""
+        """End the session and close both databases (creates no files in incognito mode)."""
+        with self._lock:
+            self._delete_session_memories()
+            self._close_stores()
+
+    def _delete_session_memories(self) -> None:
+        """Delete `session` memories written by this manager; other processes keep theirs."""
+        ids, self._session_ids = self._session_ids, set()
+        if not ids or not self.envelope_path.exists():
+            return
+        try:
+            with self._locked_operation():
+                self._ensure_open("close")
+                for meta in self._db.list_metadata():
+                    if meta.memory_id in ids and meta.retention_policy == "session":
+                        self.delete(meta.memory_id)
+        except (SamMemoryError, OSError, sqlite3.Error) as exc:
+            # Closing must not fail; the default expiry still removes them later.
+            logger.warning("Session memories not deleted at close (%s).", type(exc).__name__)
+
+    def _close_stores(self) -> None:
         with self._lock:
             if not self._is_open and not self._db.is_open:
                 return
@@ -844,9 +941,15 @@ class MemoryManager:
         privacy_level: str = "private",
         memory_id: str | None = None,
     ) -> CreateResult:
-        """Persist a memory record after consent checks; report degraded indexing explicitly."""
+        """Persist a memory record after consent checks; report degraded indexing explicitly.
+
+        Short-term memories expire after 24 hours unless `expires_at` is given or
+        `retention_policy="keep"`. `session` memories are also deleted by `close()`.
+        """
         self._reject_incognito("create")
         self._enforce_write_consent(tier=tier, user_approved=user_approved)
+        if tier == "short_term" and retention_policy != "keep" and expires_at is None:
+            expires_at = _default_expiry()
         with self._locked_operation():
             self._ensure_open("create")
             record = self._db.create(
@@ -859,6 +962,8 @@ class MemoryManager:
                 privacy_level=privacy_level,
                 memory_id=memory_id,
             )
+            if record.retention_policy == "session":
+                self._session_ids.add(record.memory_id)
             status, hint = self._index_record(record)
             return CreateResult(record=record, index_status=status, recovery_hint=hint)
 
@@ -866,15 +971,17 @@ class MemoryManager:
         """Fetch an active, decrypted, integrity-verified record from authoritative DB."""
         self._reject_incognito("get")
         with self._locked_operation():
-            self._ensure_open("get")
+            self._ensure_open_for_access("get")
             return self._db.get(memory_id)
 
     def list_active(self, *, tier: str | None = None, limit: int = 100) -> list[MemoryRecord]:
-        """List active records from the authoritative primary database."""
+        """List readable active records; `last_unreadable_ids` names any damaged ones."""
         self._reject_incognito("list_active")
         with self._locked_operation():
-            self._ensure_open("list_active")
-            return self._db.list_active(tier=tier, limit=limit)
+            self._ensure_open_for_access("list_active")
+            records, unreadable = self._db.read_active(tier=tier, limit=limit)
+            self._note_unreadable(unreadable)
+            return records
 
     def update(
         self,
@@ -887,10 +994,20 @@ class MemoryManager:
         expires_at: str | None = None,
         update_expires_at: bool = False,
     ) -> UpdateResult:
-        """Update authoritative primary record and refresh its vector entry."""
+        """Update authoritative primary record and refresh its vector entry.
+
+        Changing `retention_policy` also resets the expiry unless `update_expires_at` is
+        set: `keep` removes it, and `ttl` / `session` start a new 24 hours.
+        """
         self._reject_incognito("update")
         with self._locked_operation():
-            self._ensure_open("update")
+            self._ensure_open_for_access("update")
+            if retention_policy is not None and not update_expires_at:
+                update_expires_at = True
+                is_short_term = self._db.get(memory_id).tier == "short_term"
+                expires_at = (
+                    _default_expiry() if is_short_term and retention_policy != "keep" else None
+                )
             record = self._db.update(
                 memory_id,
                 payload,
@@ -900,6 +1017,8 @@ class MemoryManager:
                 expires_at=expires_at,
                 update_expires_at=update_expires_at,
             )
+            if retention_policy == "session":
+                self._session_ids.add(record.memory_id)
             status, hint = self._index_record(record)
             return UpdateResult(record=record, index_status=status, recovery_hint=hint)
 
@@ -1008,7 +1127,8 @@ class MemoryManager:
             return []
 
         with self._locked_operation():
-            self._ensure_open("search")
+            self._ensure_open_for_access("search")
+            self.last_unreadable_ids = ()
             active_hmacs = self._db.list_id_hmac_pairs()
             if not active_hmacs:
                 return []
@@ -1052,10 +1172,14 @@ class MemoryManager:
             else:
                 candidate_ids = set(active_hmacs.keys())
 
-            for mid in candidate_ids:
+            unreadable: list[str] = []
+            for mid in sorted(candidate_ids):
                 try:
                     record = self._db.get(mid)
                 except MemoryNotFoundError:
+                    continue
+                except UNREADABLE_RECORD_ERRORS:
+                    unreadable.append(mid)
                     continue
                 if tier is not None and record.tier != tier:
                     continue
@@ -1082,6 +1206,7 @@ class MemoryManager:
                         )
                     )
 
+            self._note_unreadable(unreadable)
             results.sort(key=lambda r: (-r.score, r.record.memory_id))
             return results[: int(top_k)]
 
@@ -1100,17 +1225,18 @@ class MemoryManager:
                 else:
                     pending_failed += 1
 
-            expired_ids = self._db.purge_expired()
-            expired_purged = len(expired_ids)
-            for mid in expired_ids:
-                self._safe_delete_vector(mid)
+            expired_purged = len(self._purge_expired())
 
-            primary_pairs = self._db.list_id_hmac_pairs()
+            _, unreadable = self._db.read_active()
+            self._note_unreadable(unreadable)
+            all_pairs = self._db.list_id_hmac_pairs()
+            # An unreadable record cannot be re-indexed, but its vector is not an orphan.
+            primary_pairs = {k: v for k, v in all_pairs.items() if k not in unreadable}
             vector_pairs = self._vectors.list_id_hmac_pairs()
 
             orphans_removed = 0
             for mid in list(vector_pairs.keys()):
-                if mid not in primary_pairs:
+                if mid not in all_pairs:
                     _, absent = self._safe_delete_vector(mid)
                     if absent:
                         orphans_removed += 1
@@ -1153,6 +1279,7 @@ class MemoryManager:
                 missing_reindexed=missing_reindexed,
                 corrupt_vectors_reindexed=corrupt_reindexed,
                 index_rebuilt=False,
+                unreadable_records=len(unreadable),
             )
 
     def rebuild_index(self) -> int:
@@ -1168,8 +1295,9 @@ class MemoryManager:
                     self._safe_delete_vector(mid)
 
             rebuilt = 0
-            for mid in sorted(primary_pairs.keys()):
-                rec = self._db.get(mid)
+            records, unreadable = self._db.read_active()
+            self._note_unreadable(unreadable)
+            for rec in sorted(records, key=lambda r: r.memory_id):
                 vec = self._embedder.embed(_embed_text_for_payload(rec.payload))
                 self._vectors.upsert(
                     rec.memory_id,
@@ -1197,6 +1325,7 @@ class MemoryManager:
                 for mid, ph in primary_pairs.items()
                 if mid in vector_pairs and vector_pairs[mid] != ph
             )
+            _, unreadable = self._db.read_active()
             corrupt_count = 0
             for mid, ph in primary_pairs.items():
                 if mid in vector_pairs and vector_pairs[mid] == ph:
@@ -1219,6 +1348,7 @@ class MemoryManager:
                 and missing_count == 0
                 and stale_count == 0
                 and corrupt_count == 0
+                and not unreadable
             )
             return {
                 "ok": ok,
@@ -1227,6 +1357,7 @@ class MemoryManager:
                 "missing_vector_count": missing_count,
                 "stale_vector_count": stale_count,
                 "corrupt_vector_count": corrupt_count,
+                "unreadable_record_count": len(unreadable),
                 "primary_integrity": p_chk["ok"],
                 "vector_integrity": v_chk["ok"],
                 "primary_generation_id": p_chk["generation_id"],
