@@ -2,7 +2,7 @@
 
 SAM understands a message in its context, answers in the user's language, and can hold a spoken conversation. Everything runs on this computer.
 
-> **Status:** in development, not released.
+> **Status:** Released in `v0.6.0` ([notes](releases/V006_RELEASE_NOTES.md)).
 > **Partly verified:** one short conversation with a real voice worked. Interruptions by a real voice and longer use are not verified. See [Open checks](#open-checks).
 
 | | |
