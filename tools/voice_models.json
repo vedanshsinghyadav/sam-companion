@@ -1,0 +1,93 @@
+[
+ {
+  "set": "whisper-base",
+  "file": "stt/faster-whisper-base/config.json",
+  "bytes": 2309,
+  "sha256": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a",
+  "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/config.json"
+ },
+ {
+  "set": "whisper-base",
+  "file": "stt/faster-whisper-base/model.bin",
+  "bytes": 145217532,
+  "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9",
+  "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/model.bin"
+ },
+ {
+  "set": "whisper-base",
+  "file": "stt/faster-whisper-base/tokenizer.json",
+  "bytes": 2203239,
+  "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+  "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/tokenizer.json"
+ },
+ {
+  "set": "whisper-base",
+  "file": "stt/faster-whisper-base/vocabulary.txt",
+  "bytes": 459861,
+  "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+  "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/vocabulary.txt"
+ },
+ {
+  "set": "whisper-small",
+  "file": "stt/faster-whisper-small/config.json",
+  "bytes": 2370,
+  "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+  "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json"
+ },
+ {
+  "set": "whisper-small",
+  "file": "stt/faster-whisper-small/model.bin",
+  "bytes": 483546902,
+  "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+  "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin"
+ },
+ {
+  "set": "whisper-small",
+  "file": "stt/faster-whisper-small/tokenizer.json",
+  "bytes": 2203239,
+  "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+  "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json"
+ },
+ {
+  "set": "whisper-small",
+  "file": "stt/faster-whisper-small/vocabulary.txt",
+  "bytes": 459861,
+  "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+  "url": "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt"
+ },
+ {
+  "set": "kokoro",
+  "file": "tts/kokoro/kokoro-v1.0.onnx",
+  "bytes": 325532387,
+  "sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+  "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
+ },
+ {
+  "set": "kokoro",
+  "file": "tts/kokoro/voices-v1.0.bin",
+  "bytes": 28214398,
+  "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+  "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+ },
+ {
+  "set": "piper-priyamvada",
+  "file": "tts/piper/MODEL_CARD",
+  "bytes": 307,
+  "sha256": "8ce0324466010a59127fe8cab16416befcca136abf4b57ebd8ad5a2033c2021e",
+  "url": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/hi/hi_IN/priyamvada/medium/MODEL_CARD"
+ },
+ {
+  "set": "piper-priyamvada",
+  "file": "tts/piper/hi_IN-priyamvada-medium.onnx",
+  "bytes": 63516050,
+  "sha256": "aa63bcf2cd493b55a450f280e23cf77f03afc9af7015e6e5acd43b652f166c88",
+  "url": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx"
+ },
+ {
+  "set": "piper-priyamvada",
+  "file": "tts/piper/hi_IN-priyamvada-medium.onnx.json",
+  "bytes": 4973,
+  "sha256": "5efc0ccf7529f3528996d46e0fac1f969f681d44a8e55bfa6236ff8841b5d52d",
+  "url": "https://huggingface.co/rhasspy/piper-voices/resolve/97f2183611472245675bc257b5849a85ad0e853e/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx.json"
+ }
+]
