@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V5 Wake Word & Voice Activation
+## [0.5.0] — V5 (2026-12-25) — Wake Word & Voice Activation
 
 Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
 
@@ -30,7 +30,7 @@ Tested mostly with synthetic voices and simulated devices. See the [V5 design](d
 - An unplugged microphone is reported as a microphone fault, and one that was cancelled while opening is closed.
 - Loud calls are no longer distorted by the amplification for quiet microphones.
 
-## [Unreleased] — V4 Voice Foundation
+## [0.4.0] — V4 (2026-12-25) — Voice Foundation
 
 ### Added
 - **`sam voice listen`:** Records only between two presses of Enter, recognizes Hindi or English offline, then lets you accept, edit, or discard the text. Audio is never saved.
