@@ -17,6 +17,10 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - **A-06:** Piped CLI input and output are UTF-8. Text that is not valid UTF-8, or that arrives as only `?` characters, is refused instead of saved.
 - **A-07:** `config/local_config*` and `export*.json` are git-ignored, and the README export example writes to the ignored `data` folder.
 - **A-08:** Backup verification works on a temporary copy, so it never changes a published backup.
+- **A-09:** A missing or empty `memory.sqlite` is reported by `status` and `health` and refused on open. It was silently replaced with an empty store.
+- **A-13:** Log redaction covers quoted JSON and dict keys, prefixed keys such as `db_password`, whole `Authorization` headers, multi-word passphrases, and multi-line private text.
+- **A-17:** New backups need a passphrase of at least 12 characters, 5 of them different, and interactive entry asks twice. The scrypt cost is now `N=2**17` (was `2**15`).
+- **A-18:** Backups keep the original dates of memories and their relations.
 - **A-19:** UTF-16 and other non-UTF-8 config files no longer crash startup.
 
 ### Added
@@ -24,7 +28,8 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - `sam memory` commands print configuration warnings to stderr.
 
 ### Compatibility
-- Database, envelope, and backup formats are unchanged.
+- Database, envelope, and backup formats are unchanged. Existing backups still open, including those with a short passphrase, but backups made by v0.3.0 already hold the backup date instead of the original dates.
+- Creating or opening a new backup briefly needs about 128 MiB of RAM.
 - A backup made with a **piped, non-ASCII** passphrase on v0.3.0 used the Windows codepage and may not unlock with the same piped passphrase now. ASCII and interactively typed passphrases are unaffected.
 
 ---
