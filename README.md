@@ -79,7 +79,7 @@ Speak and listen offline with `sam voice`. The microphone opens only after you p
 
 ### V5 — Wake Word (in development, not released)
 
-After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens to one command, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested with synthetic voices only; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
+After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens to one command, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. Accuracy was measured with synthetic voices, and one person checked it with a real microphone; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
 
 ### Everyday CLI Commands
 
