@@ -149,6 +149,7 @@ class ModuleRecord:
     trusted_builtin: bool = True
     enabled: bool = True
     initialized: bool = False
+    init_failed: bool = False
     status: str = "enabled"
     last_error: str | None = None
     recovery_hint: str | None = None
@@ -587,6 +588,7 @@ class ModuleRegistry:
                 if callable(init_fn):
                     init_fn()
                 rec.initialized = True
+                rec.init_failed = False
                 rec.status = "initialized"
                 rec.last_error = None
                 rec.recovery_hint = None
@@ -596,6 +598,7 @@ class ModuleRegistry:
             except Exception as exc:
                 err_msg = str(exc)
                 rec.initialized = False
+                rec.init_failed = True
                 rec.status = "error"
                 rec.last_error = err_msg
                 rec.recovery_hint = f"Inspect logs for '{mid}' or disable it via config."
@@ -768,7 +771,8 @@ class ModuleRegistry:
                     "recovery_hint": record.recovery_hint,
                 }
                 continue
-            if record.status == "blocked_dependency":
+            # A module that never started is not healthy, whatever its own check says.
+            if record.status == "blocked_dependency" or record.init_failed:
                 results[module_id] = {
                     "ok": False,
                     "status": record.status,
