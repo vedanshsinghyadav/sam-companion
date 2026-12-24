@@ -183,11 +183,14 @@ def _read_memory_text(*, from_stdin: bool, prompt: str) -> str:
     return text
 
 
-def _read_passphrase(*, from_stdin: bool) -> str:
+def _read_passphrase(*, from_stdin: bool, confirm: bool = False) -> str:
+    """Read a passphrase; `confirm` asks twice, since a typo would make a backup useless."""
     if from_stdin:
         pw = _read_stdin_utf8().rstrip("\r\n")
     elif sys.stdin.isatty():
         pw = getpass.getpass("Backup passphrase: ")
+        if confirm and getpass.getpass("Repeat backup passphrase: ") != pw:
+            raise MemoryValidationError("Passphrases do not match; no backup was created.")
     else:
         raise MemoryValidationError(
             "Non-interactive mode requires --passphrase-stdin (passphrases never allowed in argv)."
@@ -479,7 +482,7 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
             return 0
 
         if mcmd == "backup":
-            pw = _read_passphrase(from_stdin=bool(args.passphrase_stdin))
+            pw = _read_passphrase(from_stdin=bool(args.passphrase_stdin), confirm=True)
             bk_res = mgr.create_backup(
                 app.paths.backups_dir / "memory",
                 pw,
