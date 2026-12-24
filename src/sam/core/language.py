@@ -60,11 +60,16 @@ def has_roman_hindi(text: str) -> bool:
 def detect_language(text: str) -> Language | None:
     """Return the language of `text`, or None when it could be any, such as "ok" or "Python"."""
     latin = _latin_words(text)
-    if _DEVANAGARI_WORD_RE.search(text):
+    english = sum(word in _ENGLISH for word in latin)
+    if devanagari := len(_DEVANAGARI_WORD_RE.findall(text)):
+        if devanagari == 1 and english >= 2:  # "What does नमस्ते mean?"
+            return Language("english")
         return Language("hinglish" if latin else "hindi", devanagari=True)
     hindi = sum(word in _ROMAN_HINDI for word in latin)
+    if hindi == 1 and english >= 3:  # "What is the meaning of namaste?"
+        return Language("english")
     if hindi:
         return Language("hindi" if hindi == len(latin) else "hinglish")
-    if len(latin) >= 4 or any(word in _ENGLISH for word in latin):
+    if len(latin) >= 4 or english:
         return Language("english")
     return None

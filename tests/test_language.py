@@ -21,6 +21,9 @@ from sam.core.language import Language, detect_language, has_roman_hindi
         ("Turn on the band in my room", "english", False),
         ("Call Abhi please", "english", False),
         ("Abhi call karo", "hinglish", False),
+        ("What does नमस्ते mean in English?", "english", False),
+        ("What is the meaning of namaste?", "english", False),
+        ("What is mausam ka haal?", "hinglish", False),
     ],
 )
 def test_detection(text: str, name: str, devanagari: bool) -> None:
