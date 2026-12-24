@@ -6,6 +6,19 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — V4 Voice Foundation
+
+### Added
+- **`sam voice listen`:** Records only between two presses of Enter, recognizes Hindi or English offline, then lets you accept, edit, or discard the text. Audio is never saved.
+- **`sam voice say`:** Speaks Hindi, English, or mixed text offline. Enter stops it at once.
+- **`sam voice status` and `sam voice devices`:** Show readiness and audio devices without opening a microphone.
+- **Voice module and `voice` config section:** Replaceable speech engines (faster-whisper, Kokoro, Piper), one model in memory at a time, and a free-memory check before loading.
+- **Optional setup:** `pip install -e ".[voice]"` and `tools/get_voice_models.py`, which asks before downloading and verifies checksums.
+- **`tools/voice_benchmark.py`:** Repeatable speed, memory, and accuracy measurements.
+
+### Compatibility
+- V1–V3 config files work unchanged. Without the optional packages, SAM behaves as before and voice reports that it is not ready.
+
 ## [0.3.2] — V3 (2026-12-24) — Expiry & Damage Tolerance
 
 ### Fixed
