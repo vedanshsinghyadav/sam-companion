@@ -473,15 +473,19 @@ class MemoryManager:
         """Execute consent-gated crash-safe wipe (requires exact confirmation phrase)."""
         self._reject_incognito("wipe")
         with self._locked_operation():
-            res = _wipe_memory(
-                self.base_dir,
-                confirmation=confirmation,
-                include_backups=include_backups,
-                backups_dir=Path(backups_dir) if backups_dir is not None else None,
-                key_manager=self._key_manager,
-                db=self._db,
-                vectors=self._vectors,
-            )
+            try:
+                res = _wipe_memory(
+                    self.base_dir,
+                    confirmation=confirmation,
+                    include_backups=include_backups,
+                    backups_dir=Path(backups_dir) if backups_dir is not None else None,
+                    key_manager=self._key_manager,
+                    db=self._db,
+                    vectors=self._vectors,
+                )
+            except Exception:
+                self._is_open = self._db.is_open and self._vectors._conn is not None
+                raise
             self._is_open = False
             return res
 

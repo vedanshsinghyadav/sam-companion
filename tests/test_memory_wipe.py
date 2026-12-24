@@ -338,3 +338,85 @@ def test_corrupt_wipe_journal_overlap_junction_and_incognito_refused(tmp_path: P
                         check=False,
                         shell=False,
                     )
+
+
+def test_manager_lifecycle_sync_after_wipe_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sam.memory.wipe as wipe_mod
+
+    # 1. Failure during live-memory deletion -> is_open becomes False & reads fail closed.
+    base_live = tmp_path / "lc_live"
+    with _make_manager(base_live) as mgr:
+        rec = mgr.create(MemoryPayload(text="live fail lifecycle")).record
+        orig_unlink = Path.unlink
+
+        def _fail_live_unlink(self: Path, *args: object, **kwargs: object) -> None:
+            if self.name == PRIMARY_DB_FILENAME:
+                raise OSError("simulated live lock")
+            orig_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", _fail_live_unlink)
+        with pytest.raises(MemoryWipeError, match="Failed removing live"):
+            mgr.wipe(confirmation=WIPE_LIVE_CONFIRMATION_PHRASE)
+        monkeypatch.undo()
+
+        assert mgr.is_open is False
+        assert (base_live / WIPE_JOURNAL_FILENAME).exists()
+        with pytest.raises(MemoryWipeError, match="Interrupted wipe"):
+            mgr.get(rec.memory_id)
+
+    # 2. Failure during backup-inclusive deletion -> is_open becomes False & journal retained.
+    base_bk = tmp_path / "lc_bk"
+    bk_dir = tmp_path / "lc_bk_store"
+    with _make_manager(base_bk) as mgr2:
+        rec2 = mgr2.create(MemoryPayload(text="bk fail lifecycle")).record
+        create_backup(
+            bk_dir,
+            mgr2._db,
+            mgr2._vectors,
+            mgr2._embedder,
+            "LC_PW_123!",
+            scrypt_n=SCRYPT_MIN_N,
+        )
+
+        def _fail_rm(root: Path, target: Path) -> None:
+            raise OSError("simulated backup lock")
+
+        monkeypatch.setattr(wipe_mod, "safe_rmtree_validated", _fail_rm)
+        with pytest.raises(MemoryWipeError, match="Failed removing a SAM-managed backup"):
+            mgr2.wipe(
+                confirmation=WIPE_ALL_CONFIRMATION_PHRASE,
+                include_backups=True,
+                backups_dir=bk_dir,
+            )
+        monkeypatch.undo()
+
+        assert mgr2.is_open is False
+        assert (base_bk / WIPE_JOURNAL_FILENAME).exists()
+        with pytest.raises(MemoryWipeError, match="Interrupted wipe"):
+            mgr2.get(rec2.memory_id)
+
+    # 3. Failure during final journal cleanup -> is_open becomes False & journal retained.
+    base_j = tmp_path / "lc_journal"
+    with _make_manager(base_j) as mgr3:
+        rec3 = mgr3.create(MemoryPayload(text="journal cleanup fail")).record
+        orig_unlink3 = Path.unlink
+
+        def _fail_journal_unlink(self: Path, *args: object, **kwargs: object) -> None:
+            if self.name == WIPE_JOURNAL_FILENAME:
+                raise OSError("simulated journal lock")
+            orig_unlink3(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", _fail_journal_unlink)
+        with pytest.raises(MemoryWipeError, match="journal remains"):
+            mgr3.wipe(confirmation=WIPE_LIVE_CONFIRMATION_PHRASE)
+        monkeypatch.undo()
+
+        assert mgr3.is_open is False
+        assert (base_j / WIPE_JOURNAL_FILENAME).exists()
+        with pytest.raises(MemoryWipeError, match="Interrupted wipe"):
+            mgr3.create(MemoryPayload(text="must not proceed"))
+        with pytest.raises(MemoryWipeError, match="Interrupted wipe"):
+            mgr3.get(rec3.memory_id)
