@@ -27,6 +27,7 @@ class FakeModel:
         self.hold: threading.Event | None = None  # Blocks after the first piece.
         self.waiting = threading.Event()
         self.unloads = 0
+        self.prepared = 0
         self.ended = 0
 
     def problem(self) -> str | None:
@@ -54,6 +55,9 @@ class FakeModel:
                     return
         finally:
             self.ended += 1
+
+    def prepare(self) -> None:
+        self.prepared += 1
 
     def unload(self) -> None:
         self.unloads += 1
