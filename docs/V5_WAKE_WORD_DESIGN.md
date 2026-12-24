@@ -102,7 +102,7 @@ The voices, noises, and echo are computer-made, and the same 43 minutes were reu
 1. **Pause rule.** People pause before calling a name. The 0.3 s before the phrase must be under 40% as loud as the phrase. In the quiet test this cut false "SAM" wake-ups from 30 to 2 and cost one real call. It helped the long phrase little (12 to 11).
 2. **Consecutive sounds.** The model must hear every sound of the phrase in order.
 3. **One event per phrase,** then a cooldown of 1 s after SAM returns to standby.
-4. **Closed microphone** while SAM thinks or speaks, so she cannot wake herself.
+4. **Closed microphone** while SAM thinks. While she speaks it is closed too, unless V6 interruptions are on, which ignore phrases that she says herself.
 
 A stricter threshold was tried and rejected: for "SAM", going from 0.05 to 0.3 lost 3 of 28 calls in quiet and 9 of 28 with a fan, and removed none of the false ones in quiet. The engine reports no confidence value, so SAM shows none.
 
@@ -158,7 +158,9 @@ Microphone ──► SherpaWakeDetector ──► WakeEvent ──► Activation
 DISABLED ─► STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING ─► SPEAKING ─► RETURNING ─► STANDBY
 ```
 
-Every active state can go to `MUTED`, `ERROR`, or `DISABLED`. `MUTED` leads only to `STANDBY` or `DISABLED`. The microphone is open only in `STANDBY`, `WAKE_DETECTED`, and `LISTENING`.
+Every active state can go to `MUTED`, `ERROR`, or `DISABLED`. `MUTED` leads only to `STANDBY` or `DISABLED`. The microphone is open only in `STANDBY`, `WAKE_DETECTED`, `LISTENING`, and V6's `INTERRUPTIBLE`, in which SAM speaks and may be interrupted.
+
+V6 adds follow-up messages, unfinished sentences, and interruptions; see the [V6 design](V6_CONVERSATION_DESIGN.md#a-spoken-conversation).
 
 - Listening ends after 1.2 s of silence, after 20 s, or after 5 s if nobody speaks.
 - Only one standby can run per SAM folder. A second one is refused before it opens the microphone, because two would answer together and could wake each other. The lock (`data/standby.lock`) is freed even if SAM crashes.
@@ -211,7 +213,7 @@ Measured on the target laptop (Core Ultra 9 275HX, 15.4 GB RAM), CPU only.
 | RAM growth over 43 min of talk | 0.2 MB | None |
 | Shutdown | 37 ms | 500 ms |
 
-After a wake phrase, speech recognition loads while you speak. In the full test, recognition took 2.3–2.5 s for one short sentence. Recognition and speech models are unloaded again after each command, because this laptop often has little free RAM.
+After a wake phrase, speech recognition loads while you speak. In the full test, recognition took 2.3–2.5 s for one short sentence. Recognition and speech models are unloaded again after each conversation, because this laptop often has little free RAM.
 
 The GPU is not used: one CPU core is already mostly idle.
 
@@ -219,7 +221,7 @@ The GPU is not used: one CPU core is already mostly idle.
 
 - Loud noise defeats it, and distance hurts. Use a headset or sit close.
 - Anyone, or a video, can wake SAM by saying a phrase.
-- You cannot interrupt SAM by voice while she speaks. Press `C` or `M`.
+- Interrupting SAM by voice needs V6 and a voice clearly louder than her echo. `C` and `M` always work.
 - If a USB microphone is plugged in after standby started, restart standby.
 - Hindi and Hinglish recognition has the accuracy limits listed in the [V4 design](V4_VOICE_DESIGN.md).
 
