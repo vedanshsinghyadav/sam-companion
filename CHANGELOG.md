@@ -6,6 +6,24 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — planned 0.3.2 — Expiry & Damage Tolerance
+
+### Fixed
+- **Expiry (A-10):** Short-term memories now expire after 24 hours unless an expiry or `retention_policy="keep"` is set. Expired memories are deleted before any read, search, update, or export. `session` memories are deleted when the SAM process that wrote them closes memory.
+- **Search index (A-11):** A damaged index, a missing index, or a changed `memory.vector_dim` no longer blocks memory. The index is rebuilt from the primary database, and is left alone if another SAM process is using it.
+- **Damaged records (A-12):** One unreadable record no longer breaks list, search, export, or backup. Healthy memories are returned and the damaged IDs are reported. SAM never deletes a damaged record on its own.
+
+### Changed
+- Key rotation refuses to start while a record is unreadable, because it would delete the old key.
+- A backup that had to leave out a damaged record does not prune older backups, which may still hold it.
+- `sam memory reconcile` exits with code `1` while damaged records remain.
+- `sam memory create`, `get`, and `list` show `expires_at`.
+
+### Compatibility
+- Database, envelope, and backup formats are unchanged.
+- Short-term memories saved by v0.3.1 or earlier without an expiry are kept, not expired retroactively.
+- A backup can only be restored with the `memory.vector_dim` it was made with.
+
 ## [0.3.1] — V3 (2026-12-24) — Recovery, Privacy & Hindi Fixes
 
 ### Fixed
