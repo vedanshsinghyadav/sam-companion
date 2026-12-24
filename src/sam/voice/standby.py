@@ -1,9 +1,11 @@
-"""Wake-word standby: one microphone stream, from "Hey Samriddhi" to a finished command.
+"""Wake-word standby: one microphone stream, from "Hey Samriddhi" to a whole conversation.
 
 Microphone rules enforced here:
 - `mute()` and `stop()` close the microphone at once, from any thread, and nothing can
   open it again until `unmute()`. One lock covers both the check and the opening.
-- The microphone is closed while SAM is thinking or speaking, so she cannot wake herself.
+- The microphone is closed while SAM is thinking. While she speaks it is open only if
+  interruptions are allowed; that is its own state, so the user can always see it.
+- After an answer SAM listens for `follow_up_s` without a wake phrase, then stands by.
 - Standby holds at most two seconds of audio in RAM and forgets it continuously.
 """
 
@@ -12,13 +14,21 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sam.voice.activation import ActivationController, ActivationState
+from sam.voice.barge_in import BargeIn
 from sam.voice.errors import AudioDeviceError, VoiceBusyError, VoiceError
-from sam.voice.interfaces import BYTES_PER_SAMPLE, AudioClip, Transcript, WakeDetector, WakeEvent
+from sam.voice.interfaces import (
+    BYTES_PER_SAMPLE,
+    AudioClip,
+    SpokenAnswer,
+    Transcript,
+    WakeDetector,
+    WakeEvent,
+)
 from sam.voice.manager import VoiceManager
 
 logger = logging.getLogger("sam.voice")
@@ -28,6 +38,7 @@ _PREROLL_S = 0.5  # Keeps the first word when a command follows the phrase witho
 # Measured with 4 voices: the phrase ends at most 0.11 s after it is reported, and the
 # shortest command that follows without a pause ends at least 0.30 s after it.
 _PHRASE_TAIL_S = 0.2
+_ECHO_TAIL_S = 0.15  # A sound this early after an answer is SAM's own voice fading out.
 _SPEECH_CHECK_S = 0.3
 _RETRY_DELAYS_S = (1.0, 2.0, 5.0, 10.0, 30.0)
 _NO_SIGNAL_S = 3.0
@@ -41,10 +52,13 @@ class StandbySettings:
     max_command_s: float = 20.0
     return_to_standby: bool = True
     language: str | None = None
+    follow_up_s: float = 0.0  # Listen this long for a follow-up; 0 returns to standby.
+    unfinished_wait_s: float = 3.0  # Wait this long after a sentence that stops midway.
+    barge_in: str = "off"  # `off`, `wake_word`, or `speech`; see `barge_in.py`.
 
 
 class StandbySession:
-    """Runs until `stop()`. `reply` turns a transcript into text to speak, or None."""
+    """Runs until `stop()`. `reply` turns a transcript into an answer to speak, or None."""
 
     def __init__(
         self,
@@ -53,8 +67,9 @@ class StandbySession:
         controller: ActivationController,
         settings: StandbySettings,
         *,
-        reply: Callable[[Transcript], str | None],
+        reply: Callable[[Transcript], str | SpokenAnswer | None],
         on_problem: Callable[[str], None] = lambda _message: None,
+        is_unfinished: Callable[[str], bool] = lambda _text: False,
         guard: Callable[[], AbstractContextManager[object]] = nullcontext,
     ) -> None:
         self.manager = manager
@@ -63,6 +78,7 @@ class StandbySession:
         self.settings = settings
         self._reply = reply
         self._on_problem = on_problem
+        self._is_unfinished = is_unfinished
         self._guard = guard  # Held while running; raises if another session is active.
         self._gate = threading.RLock()
         self._muted = False
@@ -210,26 +226,28 @@ class StandbySession:
                 "switch or key on the computer."
             )
 
+    # Conversation
+
     def _command(self) -> None:
+        """Hear, answer, and go on listening until the user has nothing more to say."""
+        self.manager.keep_both_loaded = True
         try:
-            clip = self._capture()
-            with self._gate:
-                self.manager.cancel_recording()  # Closed before thinking or speaking.
-            if clip is None or not self.controller.try_to(ActivationState.PROCESSING):
+            listening: _Listening | None = _Listening(
+                self._recent,
+                self.settings.start_timeout_s,
+                self._seconds(self._recent) + _PHRASE_TAIL_S,
+            )
+            if not self.controller.try_to(ActivationState.LISTENING):
                 return
-            transcript = self.manager.transcribe(clip, language=self.settings.language)
-            if transcript.is_empty or self._interrupted():
-                return
-            answer = self._reply(transcript)
-            if (
-                answer
-                and not self._interrupted()
-                and self.controller.try_to(ActivationState.SPEAKING)
-            ):
-                try:
-                    self.manager.speak(answer, should_stop=self._interrupted)
-                except AudioDeviceError as exc:  # The speaker, so the microphone is fine.
-                    self._on_problem(str(exc))
+            first = True
+            while listening is not None:
+                heard = self._hear(listening)
+                if heard is None:
+                    if first and not self._interrupted():
+                        self._on_problem("Nothing was heard after the wake phrase.")
+                    return
+                first = False
+                listening = self._listen_on(self._answer(heard))
         except (AudioDeviceError, VoiceBusyError):
             raise
         except VoiceError as exc:  # For example low memory: say so, keep standby alive.
@@ -238,18 +256,135 @@ class StandbySession:
             with self._gate:
                 self.manager.cancel_recording()
             self._forget()
+            self.manager.keep_both_loaded = False
             self.manager.release_models()
             self.controller.try_to(ActivationState.RETURNING)
 
-    def _capture(self) -> AudioClip | None:
-        """Record until the speaker pauses. None if nobody spoke or it was interrupted."""
-        if not self.controller.try_to(ActivationState.LISTENING):
+    def _hear(self, listening: _Listening) -> Transcript | None:
+        """Record and recognize one message, waiting once more if it stops in the middle."""
+        heard = self._recognize(listening)
+        if heard is None or not self._is_unfinished(heard.text):
+            return heard
+        if not self._open(ActivationState.LISTENING):
             return None
+        rest = self._recognize(_Listening(bytearray(), self.settings.unfinished_wait_s, 0.0))
+        if rest is None:  # Nothing more came, so answer what there is.
+            going_on = not self._interrupted()
+            if going_on and self.controller.state is not ActivationState.PROCESSING:
+                going_on = self.controller.try_to(ActivationState.PROCESSING)
+            return heard if going_on else None
+        return replace(
+            rest,
+            text=f"{heard.text.rstrip(' .…,')} {rest.text}",
+            audio_seconds=heard.audio_seconds + rest.audio_seconds,
+            elapsed_seconds=heard.elapsed_seconds + rest.elapsed_seconds,
+        )
+
+    def _recognize(self, listening: _Listening) -> Transcript | None:
+        clip = self._capture(listening)
+        with self._gate:
+            self.manager.cancel_recording()  # Closed before thinking.
+        if clip is None or self._interrupted():
+            return None
+        if not self.controller.try_to(ActivationState.PROCESSING):
+            return None
+        transcript = self.manager.transcribe(clip, language=self.settings.language)
+        return None if transcript.is_empty or self._interrupted() else transcript
+
+    def _open(self, state: ActivationState) -> bool:
+        """Open the microphone and enter `state` in one step, unless muted or cancelled."""
+        with self._gate:
+            if self._interrupted():
+                return False
+            if state is ActivationState.INTERRUPTIBLE:
+                self.manager.open_for_interruption()
+            elif self.manager.microphone.is_recording:
+                self.manager.continue_recording()
+            else:
+                self.manager.start_recording(rolling=True)
+            if not self.controller.try_to(state, announce=False):
+                self.manager.cancel_recording()
+                return False
+        self.controller.announce()
+        return True
+
+    def _answer(self, heard: Transcript) -> BargeIn | None:
+        """Speak the answer. Returns the interruption if the user spoke over it."""
+        answer = self._reply(heard)
+        del heard
+        if not answer:
+            return None
+        spoken = _FixedAnswer(answer) if isinstance(answer, str) else answer
+        started: list[str] = []
+        complete = False
+        barge_in: BargeIn | None = None
+        interrupted = False
+
+        def should_stop() -> bool:
+            nonlocal barge_in, interrupted
+            if self._interrupted():
+                return True
+            if barge_in is not None:
+                try:
+                    interrupted = barge_in.hear(self.manager.hear_interruption())
+                except AudioDeviceError as exc:  # Finish the answer without listening.
+                    self._on_problem(str(exc))
+                    barge_in = None
+            return interrupted
+
+        def on_clip(text: str, clip: AudioClip) -> None:
+            if not started or started[-1] is not text:
+                started.append(text)
+            if barge_in is not None:
+                barge_in.playing(clip)
+
+        try:
+            if self.settings.barge_in != "off":
+                try:
+                    if self._open(ActivationState.INTERRUPTIBLE):
+                        barge_in = BargeIn(
+                            self.settings.barge_in,
+                            sample_rate=self.settings.sample_rate,
+                            detector=self.detector,
+                            find_speech=self.manager.find_speech,
+                        )
+                except AudioDeviceError as exc:
+                    self._on_problem(str(exc))
+            if barge_in is None and not self.controller.try_to(ActivationState.SPEAKING):
+                return None
+            complete = self.manager.speak_pieces(
+                spoken.sentences(),
+                should_stop=should_stop,
+                on_clip=on_clip,
+                on_stop=spoken.cancel,
+            )
+        except AudioDeviceError as exc:  # The speaker, so the microphone is fine.
+            self._on_problem(str(exc))
+        finally:
+            spoken.close(started, complete=complete)
+        return barge_in if interrupted else None
+
+    def _listen_on(self, interruption: BargeIn | None) -> _Listening | None:
+        """Decide how to go on after an answer, with the microphone open again, or stop."""
+        if interruption is None and self.settings.follow_up_s <= 0:
+            return None
+        if not self._open(ActivationState.LISTENING):
+            return None
+        if interruption is None:
+            self.manager.microphone.read(0)  # Forget the end of SAM's own voice.
+            return _Listening(bytearray(), self.settings.follow_up_s, _ECHO_TAIL_S)
+        audio = interruption.start_of_speech()
+        by_phrase = self.settings.barge_in == "wake_word"
+        skip = self._seconds(audio) + _PHRASE_TAIL_S if by_phrase else 0.0
+        return _Listening(audio, self.settings.start_timeout_s, skip)
+
+    def _capture(self, listening: _Listening) -> AudioClip | None:
+        """Record until the speaker pauses. None if nobody spoke or it was interrupted."""
         # Loading takes about a second, so it happens while the user is speaking.
         loader = _Loader(self.manager.prepare_recognition)
-        audio = self._recent
+        audio = listening.audio
+        wait_s = self._seconds(audio) + listening.start_timeout_s
         checked = 0
-        tail = len(audio) / self._bytes(1.0) + _PHRASE_TAIL_S
         limit = self._bytes(self.settings.max_command_s)
         try:
             while not self._interrupted():
@@ -259,9 +394,9 @@ class StandbySession:
                     checked = len(audio)
                     clip = AudioClip(bytes(audio), self.settings.sample_rate)
                     # Speech that ends right away is only the end of the wake phrase.
-                    spans = [s for s in self.manager.find_speech(clip) if s[1] > tail]
+                    spans = [s for s in self.manager.find_speech(clip) if s[1] > listening.skip_s]
                     if not spans:
-                        if clip.duration_s >= self.settings.start_timeout_s + _PREROLL_S:
+                        if clip.duration_s >= wait_s:
                             return None
                     elif clip.duration_s - spans[-1][1] >= self.settings.end_silence_s:
                         return self._cut(clip, spans[0][0])
@@ -277,6 +412,34 @@ class StandbySession:
 
     def _bytes(self, seconds: float) -> int:
         return int(seconds * self.settings.sample_rate) * BYTES_PER_SAMPLE
+
+    def _seconds(self, audio: bytearray) -> float:
+        return len(audio) / self._bytes(1.0)
+
+
+@dataclass(slots=True)
+class _Listening:
+    """How to record the next message."""
+
+    audio: bytearray  # What was recorded already.
+    start_timeout_s: float
+    skip_s: float  # Speech that ends before this is not part of the message.
+
+
+class _FixedAnswer:
+    """A text that is complete from the start."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def sentences(self) -> Iterator[str]:
+        yield self._text
+
+    def cancel(self) -> None:
+        pass
+
+    def close(self, spoken: Sequence[str], *, complete: bool) -> None:
+        pass
 
 
 class _Loader:
