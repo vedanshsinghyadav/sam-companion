@@ -154,6 +154,7 @@ def test_sentences_for_speech(text: str, spoken: list[str]) -> None:
 @pytest.mark.parametrize(
     ("text", "spoken"),
     [
+        ("See [Python, the docs](https://python.org/x) now.", ["See Python, the docs now."]),
         ("Hi, I can help. Bye.", ["Hi, I can help.", "Bye."]),
         ("It costs 1,500 rupees today.", ["It costs 1,500 rupees today."]),
         ("Imagine you have a sorted list and you look for one.",

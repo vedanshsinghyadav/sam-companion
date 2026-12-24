@@ -106,8 +106,10 @@ def sentences(
 
 def _first_pause(text: str) -> int | None:
     for pattern, at_least in ((_FIRST_PAUSE_RE, _FIRST_PAUSE_AT), (_FIRST_JOIN_RE, _FIRST_JOIN_AT)):
-        if found := pattern.search(text, at_least):
-            return found.end()
+        for found in pattern.finditer(text, at_least):
+            before = text[: found.start()]
+            if before.count("[") <= before.count("]"):  # Not inside the name of a link.
+                return found.end()
     return None
 
 
