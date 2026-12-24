@@ -12,9 +12,9 @@
 | V6.4 Follow-ups | PASS | Tests, and the real model used the context correctly in the conversations tried |
 | V6.5 Interruptions | WARNING | Works in simulation; does not work when SAM's echo is as loud as the user |
 | V6.6 Encrypted memory | PASS | Tested with a real temporary encrypted store |
-| V6.7 Hindi, English, Hinglish | WARNING | The real model answers in the right language and script; a person must judge how natural it is |
+| V6.7 Hindi, English, Hinglish | WARNING | The real model answers in the right language and script, and the user finds that it sounds good after a few short answers |
 | V6.8 Speed and models | PASS | Measured with Gemma 4 E4B on the target laptop |
-| V6.9 Full voice conversation | WARNING | Simulated with the real model; not yet held with a real voice in a real room |
+| V6.9 Full voice conversation | WARNING | A short conversation with a real voice worked; interruptions by a real voice are not verified |
 | V6.10 Stabilization | WARNING | Audit, tests, and scans are done; checks by a person are missing |
 
 ## Evidence
@@ -29,8 +29,8 @@
 
 ## Before a release
 
-1. Let a person judge the model's Hindi, Hinglish, and English.
-2. Hold a real spoken conversation, on speakers and on headphones.
+1. Judge longer Hindi, Hinglish, and English answers.
+2. Interrupt SAM with a real voice, on speakers and on headphones.
 3. Finish the open checks of [V5](../V5_WAKE_WORD_DESIGN.md#open-checks). The V6 branch contains fixes that a V5 release needs too.
 
 ## Files and commits
