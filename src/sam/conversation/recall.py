@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -13,7 +14,25 @@ from sam.memory.models import MemoryPayload, MemoryRecord, contains_secret_like_
 logger = logging.getLogger("sam.conversation")
 
 MAX_NOTE_CHARS = 300
-_MIN_SCORE = 0.2
+# Measured with 10 notes: 9 of 10 questions found their note, and most other talk found none.
+_MIN_SCORE = 0.21
+# Notes are repeated aloud and given to the language model, so logins and card numbers do not
+# belong there. V3 itself refuses only machine-made keys.
+_LOGIN_RE = re.compile(
+    r"\b(?:password|passcode|passwd|pin|otp|cvv|upi pin)\b|पासवर्ड|पासकोड|ओटीपी|(?:^|\s)पिन(?=\s|$)",
+    re.IGNORECASE,
+)
+_VALUE_RE = re.compile(r"\d|[=:]\s*\S|\b(?:is|hai)\s+(?!not\b|hard\b|easy\b|long\b|weak\b)\S", re.I)
+_LONG_NUMBER_RE = re.compile(r"(?:\d[ -]?){12,}")
+
+
+def is_secret(text: str) -> bool:
+    """True for a login with its value, a card-like number, or a machine-made key."""
+    return bool(
+        contains_secret_like_material(text)
+        or _LONG_NUMBER_RE.search(text)
+        or (_LOGIN_RE.search(text) and _VALUE_RE.search(text))
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +86,7 @@ class MemoryLink:
         state = self.available()
         if state != "ready" or self._manager is None:
             return Saved(False, state)
-        if contains_secret_like_material(text):
+        if is_secret(text):
             return Saved(False, "secret")
         try:
             self._manager.create(
