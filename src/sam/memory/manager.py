@@ -668,10 +668,9 @@ class MemoryManager:
             )
 
         target = Path(out_path)
+        anchor = Path(target.resolve().anchor) if target.resolve().anchor else None
         try:
-            assert_no_reparse_point(target)
-            if target.parent.exists():
-                assert_no_reparse_point(target.parent)
+            assert_no_reparse_point(target, check_parents_up_to=anchor)
         except MemoryBackupError as exc:
             raise MemoryValidationError(str(exc)) from exc
 
