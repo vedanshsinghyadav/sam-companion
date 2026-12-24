@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V4 Voice Foundation
+## [0.4.0] — V4 (2026-12-25) — Voice Foundation
 
 ### Added
 - **`sam voice listen`:** Records only between two presses of Enter, recognizes Hindi or English offline, then lets you accept, edit, or discard the text. Audio is never saved.
