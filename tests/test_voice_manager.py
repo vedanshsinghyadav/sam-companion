@@ -90,6 +90,39 @@ def test_failed_start_does_not_leave_voice_busy(voice: VoiceManager, sd: FakeSou
     assert voice.state == "idle"
 
 
+def test_closing_while_the_microphone_opens_leaves_it_closed(
+    voice: VoiceManager, sd: FakeSoundDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = voice.microphone.start
+
+    def slow_start(*, rolling: bool = False) -> None:
+        voice.cancel_recording()  # From another thread in real life.
+        start(rolling=rolling)
+
+    monkeypatch.setattr(voice.microphone, "start", slow_start)
+    with pytest.raises(AudioDeviceError, match="while it was opening"):
+        voice.start_recording()
+    assert sd.open_streams == []
+    assert voice.state == "idle"
+
+
+def test_a_device_that_disappears_is_a_microphone_fault(
+    voice: VoiceManager, sd: FakeSoundDevice
+) -> None:
+    voice.start_recording()
+
+    def gone(_stream: object) -> bool:
+        raise sd.PortAudioError("unplugged")
+
+    stream = sd.open_streams[0]
+    active = property(gone, lambda _stream, _value: None)
+    stream.__class__ = type("GoneStream", (type(stream),), {"active": active})
+    with pytest.raises(AudioDeviceError, match="stopped responding"):
+        voice.recording_active()
+    assert not voice.microphone.is_recording
+    assert voice.state == "idle"
+
+
 def test_only_one_operation_at_a_time(voice: VoiceManager) -> None:
     voice.start_recording()
     for action in (
