@@ -11,6 +11,15 @@ _SENTENCE_END_RE = re.compile(r"[.!?।॥…]+[\"')\]*_]*\s+|\n+")
 _LIST_MARK_RE = re.compile(r"^\s*[-*•#>]+\s+")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MAX_SPOKEN = 200
+# Where the first sentence may be cut, so that speech can start before all of it is ready.
+_FIRST_PAUSE_RE = re.compile(r"(?<=\S)[,;:]\s+")
+_FIRST_JOIN_RE = re.compile(
+    r"\s+(?=(?:and|but|because|which|while|so that|aur|lekin|kyunki|और|लेकिन|क्योंकि|ताकि)\s)",
+    re.IGNORECASE,
+)
+_FIRST_PAUSE_AT, _FIRST_JOIN_AT = 5, 30
+# After an opener as short as "Sure," the next piece may be cut early too.
+_FIRST_CHARS = 12
 _KEPT_MARKS = set(".,!?;:'\"()-%/&+=।॥ ")
 _MONEY_RE = re.compile(r"([₹$€£])\s?(\d(?:[\d,.]*\d)?)")
 # English and Hindi names of symbols that the voices would leave out.
@@ -72,20 +81,34 @@ def _pronounced(char: str) -> bool:
     return char.isalpha() and unicodedata.name(char, "").startswith("LATIN")
 
 
-def sentences(pieces: Iterable[str], *, hindi: bool = False) -> Iterator[str]:
-    """Group streamed text into speakable sentences as soon as each one is complete."""
-    waiting = ""
+def sentences(
+    pieces: Iterable[str], *, hindi: bool = False, quick_start: bool = False
+) -> Iterator[str]:
+    """Group streamed text into speakable sentences as soon as each one is complete.
+
+    With `quick_start` the first one may end at a natural pause inside a sentence.
+    """
+    waiting, first, said = "", quick_start, 0
     for piece in pieces:
         waiting += piece
         while True:
-            end = _sentence_end(waiting)
+            end = _sentence_end(waiting) or (_first_pause(waiting) if first else None)
             if end is None:
                 break
             ready, waiting = waiting[:end], waiting[end:]
             if spoken := speakable(ready, hindi=hindi):
+                said += len(spoken)
+                first = first and said < _FIRST_CHARS
                 yield spoken
     if spoken := speakable(waiting, hindi=hindi):
         yield spoken
+
+
+def _first_pause(text: str) -> int | None:
+    for pattern, at_least in ((_FIRST_PAUSE_RE, _FIRST_PAUSE_AT), (_FIRST_JOIN_RE, _FIRST_JOIN_AT)):
+        if found := pattern.search(text, at_least):
+            return found.end()
+    return None
 
 
 def _sentence_end(text: str) -> int | None:
