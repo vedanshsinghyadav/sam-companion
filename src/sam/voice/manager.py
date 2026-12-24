@@ -116,7 +116,8 @@ class VoiceManager:
         if missing:
             raise VoiceModelMissingError(
                 f"'{engine.model_name}' is not ready. Missing: {', '.join(missing)}. "
-                "SAM never downloads models itself; see docs/V4_VOICE_DESIGN.md."
+                "SAM never downloads models itself; see docs/V4_VOICE_DESIGN.md, or "
+                "docs/V5_WAKE_WORD_DESIGN.md for the wake word."
             )
 
     def _load_if_ram_allows(self, engine: SpeechModel) -> None:
