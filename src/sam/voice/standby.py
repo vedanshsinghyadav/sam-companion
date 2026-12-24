@@ -25,7 +25,9 @@ logger = logging.getLogger("sam.voice")
 
 _READ_S = 0.5
 _PREROLL_S = 0.5  # Keeps the first word when a command follows the phrase without a pause.
-_PHRASE_TAIL_S = 0.3
+# Measured with 4 voices: the phrase ends at most 0.11 s after it is reported, and the
+# shortest command that follows without a pause ends at least 0.30 s after it.
+_PHRASE_TAIL_S = 0.2
 _SPEECH_CHECK_S = 0.3
 _RETRY_DELAYS_S = (1.0, 2.0, 5.0, 10.0, 30.0)
 _NO_SIGNAL_S = 3.0
@@ -86,7 +88,8 @@ class StandbySession:
             self._muted = True
             self._cancelled.set()  # A command from before the mute must not run after it.
             self.manager.cancel_recording()
-            self.controller.try_to(ActivationState.MUTED)
+            self.controller.try_to(ActivationState.MUTED, announce=False)
+        self.controller.announce()  # Outside the gate: a slow listener must not hold it.
         self.manager.stop_speaking()
         self._notify()
 
@@ -161,14 +164,16 @@ class StandbySession:
 
     def _standby(self) -> bool:
         """Wait for a wake phrase. True leaves the microphone open for the command."""
-        self._cancelled.clear()
         with self._gate:
             if self._blocked():
                 return False
             self.manager.start_recording(rolling=True)
-            if not self.controller.try_to(ActivationState.STANDBY):
+            if not self.controller.try_to(ActivationState.STANDBY, announce=False):
                 self.manager.cancel_recording()
                 return False
+            # Only now: a late cancel of the last command must not drop the next one.
+            self._cancelled.clear()
+        self.controller.announce()
         self._forget()
         self._silent_s = 0.0
         keep = self._bytes(_PREROLL_S)
@@ -221,7 +226,10 @@ class StandbySession:
                 and not self._interrupted()
                 and self.controller.try_to(ActivationState.SPEAKING)
             ):
-                self.manager.speak(answer, should_stop=self._interrupted)
+                try:
+                    self.manager.speak(answer, should_stop=self._interrupted)
+                except AudioDeviceError as exc:  # The speaker, so the microphone is fine.
+                    self._on_problem(str(exc))
         except (AudioDeviceError, VoiceBusyError):
             raise
         except VoiceError as exc:  # For example low memory: say so, keep standby alive.
@@ -241,7 +249,7 @@ class StandbySession:
         loader = _Loader(self.manager.prepare_recognition)
         audio = self._recent
         checked = 0
-        tail = _PREROLL_S + _PHRASE_TAIL_S
+        tail = len(audio) / self._bytes(1.0) + _PHRASE_TAIL_S
         limit = self._bytes(self.settings.max_command_s)
         try:
             while not self._interrupted():
