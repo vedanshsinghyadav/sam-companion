@@ -6,6 +6,11 @@ from sam.core.language import Language
 
 # English, Hindi in Devanagari, Hindi in English letters.
 _PHRASES = {
+    "cannot_answer": (
+        "I heard you, but I can't answer right now.",
+        "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
+        "Maine sun liya, lekin main abhi jawab nahi de sakti.",
+    ),
     "about_what": (
         "About what? Tell me the topic and I'll go on from there.",
         "किस बारे में? विषय बताओ, फिर मैं आगे बताती हूँ।",
@@ -62,9 +67,9 @@ _PHRASES = {
         "Meri memory mein abhi dikkat hai. Ise sam memory status se dekh sakte ho.",
     ),
     "secret": (
-        "That looks like a password or key, so I won't store it.",
-        "यह पासवर्ड या की जैसा लगता है, इसलिए मैं इसे नहीं रखूँगी।",
-        "Yeh password ya key jaisa lagta hai, isliye main ise nahi rakhungi.",
+        "That looks like a password or a secret number, so I won't store it.",
+        "यह पासवर्ड या गुप्त नंबर जैसा लगता है, इसलिए मैं इसे नहीं रखूँगी।",
+        "Yeh password ya secret number jaisa lagta hai, isliye main ise nahi rakhungi.",
     ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",
