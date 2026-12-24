@@ -76,6 +76,10 @@ class ChatModel(Protocol):
         """
         ...
 
+    def prepare(self) -> None:
+        """Begin loading in the background because a request is likely soon. Never raises."""
+        ...
+
     def unload(self) -> None:
         """Free the model's memory. Safe to call at any time."""
         ...
