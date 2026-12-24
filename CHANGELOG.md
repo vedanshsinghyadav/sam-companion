@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — planned 0.3.2 — Expiry & Damage Tolerance
+## [0.3.2] — V3 (2026-12-24) — Expiry & Damage Tolerance
 
 ### Fixed
 - **Expiry (A-10):** Short-term memories now expire after 24 hours unless an expiry or `retention_policy="keep"` is set. Expired memories are deleted before any read, search, update, or export. `session` memories are deleted when the SAM process that wrote them closes memory.
