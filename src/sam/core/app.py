@@ -13,14 +13,25 @@ from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
 from sam.core.config import ConfigManager, atomic_write_json
-from sam.core.errors import PersonalityIntegrityError, ResourceMonitorError, SamError
+from sam.core.errors import (
+    ConfigError,
+    PersonalityIntegrityError,
+    ResourceMonitorError,
+    SamError,
+)
 from sam.core.logging_setup import close_logging, configure_logging
 from sam.core.modules import BuiltinModule, ModuleRegistry
 from sam.core.paths import ProjectPaths
 from sam.memory.manager import MemoryManager
 from sam.monitoring.resources import ResourceMonitor
 from sam.personality.loader import PersonalityConstitution, PersonalityLoader
-from sam.voice import VoiceManager, create_voice_manager
+from sam.voice import VoiceManager, create_standby, create_voice_manager
+from sam.voice.activation import ActivationState
+from sam.voice.errors import VoiceError
+from sam.voice.interfaces import Transcript
+from sam.voice.phrases import phrases_from_config
+from sam.voice.standby import StandbySession
+from sam.voice.wake import SherpaWakeDetector
 
 
 class SamApp:
@@ -44,6 +55,8 @@ class SamApp:
         self.resource_monitor: ResourceMonitor | None = None
         self.memory_manager: MemoryManager | None = None
         self._voice_manager: VoiceManager | None = None
+        self._standby: StandbySession | None = None
+        self._config_recovered = False
         # Set by the future conversation engine; receives `(text, source)`, returns a reply.
         self.text_handler: Callable[[str, str], str] | None = None
         self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
@@ -73,6 +86,7 @@ class SamApp:
         load_result = self.config_manager.load(recover=True)
         self.config = load_result.config
         self.config_source = load_result.source
+        self._config_recovered = load_result.recovered
         if load_result.warnings:
             self.startup_warnings.extend(load_result.warnings)
 
@@ -249,7 +263,70 @@ class SamApp:
             "text_to_speech_ready": st["text_to_speech"]["ready"],
         }
 
+    def create_standby(
+        self,
+        *,
+        reply: Callable[[Transcript], str | None],
+        on_change: Callable[[ActivationState], None],
+        on_problem: Callable[[str], None],
+    ) -> StandbySession:
+        """Prepare wake-word standby. The microphone stays closed until the session runs."""
+        manager = self.voice_manager
+        if manager is None:
+            raise VoiceError("Voice is turned off. Turn it on with: sam modules --enable voice")
+        config = self.config.get("voice", {})
+        if not config.get("wake", {}).get("enabled", False):
+            raise VoiceError("Wake word is turned off. Turn it on with: sam voice wake on")
+        if self._standby is not None:
+            self._standby.stop()  # Never two sessions.
+        self._standby = create_standby(
+            config,
+            self.paths.data_dir / "models" / "voice",
+            manager,
+            reply=reply,
+            on_change=on_change,
+            on_problem=on_problem,
+        )
+        return self._standby
+
+    def wake_status(self) -> dict[str, Any]:
+        """Describe wake-word settings and phrases. Loads no model and opens no microphone."""
+        wake = self.config.get("voice", {}).get("wake", {})
+        phrases = phrases_from_config(wake.get("phrases", {}))
+        detector = SherpaWakeDetector(self.paths.data_dir / "models" / "voice" / "wake", phrases)
+        return {
+            "enabled": bool(wake.get("enabled", False)),
+            "ready": not detector.missing() and bool(detector.phrases),
+            "missing": detector.missing(),
+            "phrases": [
+                {
+                    "name": p.phrase_id,
+                    "say": p.text,
+                    "enabled": p.enabled,
+                    "problem": detector.problems.get(p.phrase_id),
+                    "note": p.note or None,
+                }
+                for p in phrases
+            ],
+        }
+
+    def save_wake_config(self, changes: dict[str, Any]) -> None:
+        """Change the `voice.wake` section: checked, backed up, and written atomically."""
+        if self._config_recovered:
+            raise ConfigError(
+                "The settings file is damaged, so SAM did not change it. "
+                "Fix it, or start fresh with: sam config --reset"
+            )
+        voice = dict(self.config.get("voice", {}))
+        voice["wake"] = dict(voice.get("wake", {})) | changes
+        updated = self.config | {"voice": voice}
+        self.config_manager.save(updated)
+        self.config = updated
+
     def _shutdown_voice(self) -> None:
+        if self._standby is not None:
+            self._standby.stop()
+            self._standby = None
         if self._voice_manager is not None:
             self._voice_manager.close()
 
