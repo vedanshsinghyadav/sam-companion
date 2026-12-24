@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
+from sam.companion.adapt import Mood
 from sam.conversation.interfaces import Message
 from sam.core.language import Language
 
@@ -32,18 +33,34 @@ class Session:
         self.has_answers = False  # Something was said that "why?" could refer to.
         self.chosen_language: Language | None = None  # "Reply in Hindi", until changed.
         self.language: Language | None = None
+        self.mode = ""  # Chosen in this conversation; empty means the one from the settings.
+        self.mood = Mood()
         self._to_remember = ""
+        self._to_forget = ("", "")
         self._asked_at = 0.0
 
     def clear(self) -> None:
         self.messages.clear()
-        self.topic = self._to_remember = ""
+        self.topic = self._to_remember = self.mode = ""
+        self._to_forget = ("", "")
+        self.mood.clear()
         self.has_answers = False
         self.language = self.chosen_language = None
 
     def ask_to_remember(self, note: str) -> None:
         """Note that the user was asked, and has heard, whether to keep `note`."""
         self._to_remember, self._asked_at = note, self._clock()
+        self._to_forget = ("", "")
+
+    def ask_to_forget(self, memory_id: str, note: str) -> None:
+        """Note that the user was asked, and has heard, whether to delete this saved note."""
+        self._to_forget, self._asked_at = (memory_id, note), self._clock()
+        self._to_remember = ""
+
+    def take_to_forget(self) -> tuple[str, str]:
+        """Return the id and text of the note that waits for a yes, once."""
+        waiting, self._to_forget = self._to_forget, ("", "")
+        return waiting if self._clock() - self._asked_at <= _YES_WITHIN_S else ("", "")
 
     def take_to_remember(self) -> str:
         """Return the note that waits for a yes, once, and only for a short time."""
@@ -78,25 +95,30 @@ class Session:
         del self.messages[:-MAX_STORED]
 
     def window(self, budget: int) -> list[Message]:
-        """Return the newest messages that fit in `budget` tokens, starting with the user.
+        """Return the newest messages that fit in `budget` tokens. See `window()` below."""
+        return window(self.messages, budget)
 
-        Neighbours of the same role are joined, because many models need strict turns. The
-        newest message is always included; the caller limits its length.
-        """
-        chosen: list[Message] = []
-        for message in reversed(self.messages):
-            budget -= estimate_tokens(message.text)
-            if chosen and budget < 0:
-                break
-            chosen.append(message)
-        chosen.reverse()
-        while len(chosen) > 1 and chosen[0].role != "user":
-            chosen.pop(0)
-        turns: list[Message] = []
-        for message in chosen:
-            text = f"{message.text} …".strip() if message.interrupted else message.text
-            if turns and turns[-1].role == message.role:
-                turns[-1] = Message(message.role, f"{turns[-1].text}\n{text}")
-            else:
-                turns.append(Message(message.role, text))
-        return turns
+
+def window(messages: Sequence[Message], budget: int) -> list[Message]:
+    """Return the newest messages that fit in `budget` tokens, starting with the user.
+
+    Neighbours of the same role are joined, because many models need strict turns. The
+    newest message is always included; the caller limits its length.
+    """
+    chosen: list[Message] = []
+    for message in reversed(messages):
+        budget -= estimate_tokens(message.text)
+        if chosen and budget < 0:
+            break
+        chosen.append(message)
+    chosen.reverse()
+    while len(chosen) > 1 and chosen[0].role != "user":
+        chosen.pop(0)
+    turns: list[Message] = []
+    for message in chosen:
+        text = f"{message.text} …".strip() if message.interrupted else message.text
+        if turns and turns[-1].role == message.role:
+            turns[-1] = Message(message.role, f"{turns[-1].text}\n{text}")
+        else:
+            turns.append(Message(message.role, text))
+    return turns

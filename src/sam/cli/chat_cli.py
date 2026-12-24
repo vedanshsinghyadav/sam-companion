@@ -18,7 +18,10 @@ from sam.conversation.session import Session
 from sam.core.app import SamApp
 
 EmitFn = Callable[..., None]
-_HELP = "Type a message. /new starts over, /quit ends, Ctrl+C stops an answer."
+_HELP = (
+    "Type a message. /new starts over, /mode NAME changes the mode, /mood shows what I "
+    "noticed, /quit ends, Ctrl+C stops an answer."
+)
 
 
 def add_chat_subparser(sub: argparse._SubParsersAction[Any]) -> None:
@@ -51,6 +54,29 @@ def _answer(engine: ConversationEngine, session: Session, text: str, *, show: bo
     return reply
 
 
+def _change_mode(engine: ConversationEngine, session: Session, name: str) -> str:
+    """Change the mode of this conversation, or list the modes."""
+    wanted = "_".join(name.lower().split())
+    if wanted in engine.modes:
+        session.mode = wanted
+        return f"Mode: {engine.modes[wanted].title}, for this conversation."
+    return f"Mode: {engine.mode_of(session).title}. You can choose: {', '.join(engine.modes)}."
+
+
+def _describe_mood(engine: ConversationEngine, session: Session) -> str:
+    """Say what was noticed in the newest message, so that it is never hidden."""
+    if not engine.settings.companion.notice_feelings:
+        return "Noticing feelings is turned off."
+    cues = session.mood.reading.cues
+    if not cues:
+        return "I noticed no special mood in your last message."
+    heard = " and ".join(
+        f"{cue.feeling.value} ({'you said so' if cue.confidence == 3 else 'only a guess'})"
+        for cue in cues
+    )
+    return f"In your last message I noticed: {heard}. It is not saved."
+
+
 def _talk(engine: ConversationEngine) -> None:
     session = engine.new_session()
     engine.prepare()  # The model loads while the user reads and types.
@@ -66,6 +92,10 @@ def _talk(engine: ConversationEngine) -> None:
         if text == "/new":
             session.clear()
             _notice("A new conversation.")
+        elif text.split(" ")[0] == "/mode":
+            _notice(_change_mode(engine, session, text[5:].strip()))
+        elif text == "/mood":
+            _notice(_describe_mood(engine, session))
         elif text in ("/help", "/?"):
             _notice(_HELP)
         elif text:

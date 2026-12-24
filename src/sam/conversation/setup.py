@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from sam.companion.adapt import CompanionSettings
 from sam.conversation.engine import ConversationEngine, EngineSettings
 from sam.conversation.interfaces import ChatModel
 from sam.conversation.local_server import LocalServerModel
@@ -47,6 +48,7 @@ def create_engine(
     ]
     personality = config.get("personality", {})
     defaults = EngineSettings()
+    companion = CompanionSettings(**config.get("companion", {}))
     return ConversationEngine(
         models,
         constitution,
@@ -60,7 +62,9 @@ def create_engine(
             first_wait_s=float(cfg.get("first_wait_seconds", 60)),
             next_wait_s=float(cfg.get("next_wait_seconds", 20)),
             idle_s=float(cfg.get("session_idle_minutes", 30)) * 60,
-            mode=str(config.get("modes", {}).get("personality_mode", defaults.mode)),
+            mode=companion.custom_mode
+            or str(config.get("modes", {}).get("personality_mode", defaults.mode)),
+            companion=companion,
             style={k: personality.get(k, v) for k, v in defaults.style.items()},
         ),
     )

@@ -76,6 +76,74 @@ _PHRASES = {
         "मैं पासवर्ड, पिन या कार्ड नंबर की बातें याद नहीं रखती। यही सुरक्षित है।",
         "Main password, PIN ya card number ki baatein yaad nahi rakhti. Yahi safe hai.",
     ),
+    "confirm_feeling": (
+        "That's how you feel now, and it may change. Should I still remember: {note}? Say yes "
+        "or no.",
+        "अभी तुम्हें ऐसा लग रहा है, और यह बदल सकता है। फिर भी याद रखूँ: {note}? हाँ या नहीं बोलो।",
+        "Abhi tumhe aisa lag raha hai, aur yeh badal sakta hai. Phir bhi yaad rakhun: {note}? "
+        "Haan ya nahi bolo.",
+    ),
+    "confirm_forget": (
+        "Should I delete this note for good: {note}? Say yes or no.",
+        "क्या मैं यह बात हमेशा के लिए मिटा दूँ: {note}? हाँ या नहीं बोलो।",
+        "Kya main yeh baat hamesha ke liye mita doon: {note}? Haan ya nahi bolo.",
+    ),
+    "forgotten": (
+        "Done, I deleted it from my memory.",
+        "ठीक है, मैंने इसे अपनी मेमोरी से मिटा दिया।",
+        "Theek hai, maine ise apni memory se mita diya.",
+    ),
+    "not_forgotten": (
+        "Okay, I'll keep it.",
+        "ठीक है, मैं इसे याद रखूँगी।",
+        "Theek hai, main ise yaad rakhungi.",
+    ),
+    "nothing_to_forget": (
+        "I have no saved note about that.",
+        "इस बारे में मेरे पास कोई सेव की हुई बात नहीं है।",
+        "Is baare mein mere paas koi save ki hui baat nahi hai.",
+    ),
+    "forget_all": (
+        "Deleting everything is a big step, so I don't do it by voice. You can do it with: sam "
+        "memory wipe",
+        "सब कुछ मिटाना बड़ा कदम है, इसलिए मैं इसे बोलकर नहीं करती। इसके लिए sam memory wipe है।",
+        "Sab kuch mitana bada kadam hai, isliye main ise bolkar nahi karti. Iske liye sam memory "
+        "wipe hai.",
+    ),
+    "identity": (
+        "I'm SAM, short for Samriddhi. I'm an AI companion, not a human, and I run on your own "
+        "computer.",
+        "मैं SAM हूँ, यानी समृद्धि। मैं एक AI companion हूँ, इंसान नहीं, और तुम्हारे ही कंप्यूटर पर चलती हूँ।",
+        "Main SAM hoon, yaani Samriddhi. Main ek AI companion hoon, insaan nahi, aur tumhare hi "
+        "computer par chalti hoon.",
+    ),
+    "model": (
+        "I'm SAM, an independent project on your own computer. The language model behind my "
+        "words comes from others and can be exchanged. Right now it is {note}.",
+        "मैं SAM हूँ, तुम्हारे अपने कंप्यूटर पर एक स्वतंत्र प्रोजेक्ट। मेरे शब्दों के पीछे का language model "
+        "किसी और ने बनाया है और बदला जा सकता है। अभी वह {note} है।",
+        "Main SAM hoon, tumhare apne computer par ek independent project. Mere shabdon ke peeche "
+        "ka language model kisi aur ne banaya hai aur badla ja sakta hai. Abhi woh {note} hai.",
+    ),
+    "mode": (
+        "Okay, {note} mode is on for this conversation.",
+        "ठीक है, इस बातचीत के लिए {note} mode चालू है।",
+        "Theek hai, is baatcheet ke liye {note} mode on hai.",
+    ),
+    # Fixed, so that it never depends on a model. Numbers: Government of India.
+    "crisis": (
+        "I'm glad you told me, and I take it seriously. I'm an AI, so please don't stay alone "
+        "with this: talk to someone you trust right now. If you are in danger, call {emergency}. "
+        "In India, Tele-MANAS listens day and night, free of charge, on {helpline}. You can also "
+        "tell me what happened.",
+        "अच्छा किया कि तुमने मुझे बताया। मैं इसे गंभीरता से लेती हूँ। मैं एक AI हूँ, इसलिए इसके साथ अकेले "
+        "मत रहो: अभी किसी अपने से बात करो। अगर खतरा है, तो {emergency} पर कॉल करो। भारत में "
+        "Tele-MANAS दिन-रात मुफ़्त सुनता है, नंबर है {helpline}। तुम मुझे भी बता सकते हो कि क्या हुआ।",
+        "Accha kiya ki tumne mujhe bataya. Main ise seriously leti hoon. Main ek AI hoon, isliye "
+        "iske saath akele mat raho: abhi kisi apne se baat karo. Agar khatra hai, to {emergency} "
+        "par call karo. India mein Tele-MANAS din-raat free sunta hai, number hai {helpline}. "
+        "Tum mujhe bhi bata sakte ho ki kya hua.",
+    ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",
         "यह याद रखने के लिए बहुत लंबा है। एक छोटी बात बताओ।",

@@ -90,7 +90,7 @@ class _LocalTts:
     def _create(self) -> Any:
         raise NotImplementedError
 
-    def _speak(self, runs: list[tuple[str, str]]) -> AudioClip:
+    def _speak(self, runs: list[tuple[str, str]], speed: float) -> AudioClip:
         raise NotImplementedError
 
     def load(self) -> None:
@@ -109,12 +109,13 @@ class _LocalTts:
         self._engine = None
         gc.collect()
 
-    def synthesize(self, text: str) -> Iterator[AudioClip]:
+    def synthesize(self, text: str, *, pace: float = 1.0) -> Iterator[AudioClip]:
         if self._engine is None:
             raise VoiceBackendError("The voice model is not loaded.")
+        speed = min(2.0, max(0.5, self._speed * pace))  # What the engines can do.
         for runs in split_text(text):
             try:
-                clip = self._speak(runs)
+                clip = self._speak(runs, speed)
             except Exception as exc:
                 # `from None`: engine errors can repeat the private text.
                 raise VoiceBackendError(
@@ -147,13 +148,13 @@ class KokoroTts(_LocalTts):
             raise VoiceInputError(f"Kokoro has no voice named '{self._voice}'.")
         return engine
 
-    def _speak(self, runs: list[tuple[str, str]]) -> AudioClip:
+    def _speak(self, runs: list[tuple[str, str]], speed: float) -> AudioClip:
         phonemes = " ".join(
             self._engine.tokenizer.phonemize(words, self._LANGUAGES[language])
             for language, words in runs
         )
         samples, rate = self._engine.create(
-            phonemes, voice=self._voice, speed=self._speed, is_phonemes=True
+            phonemes, voice=self._voice, speed=speed, is_phonemes=True
         )
         return AudioClip(_to_pcm(samples), int(rate))
 
@@ -176,12 +177,12 @@ class PiperTts(_LocalTts):
 
         return PiperVoice.load(str(self._files[0]), config_path=str(self._files[1]))
 
-    def _speak(self, runs: list[tuple[str, str]]) -> AudioClip:
+    def _speak(self, runs: list[tuple[str, str]], speed: float) -> AudioClip:
         from piper_tts import SynthesisConfig
 
         text = " ".join(words for _, words in runs)
         chunks = list(
-            self._engine.synthesize(text, SynthesisConfig(length_scale=1.0 / self._speed))
+            self._engine.synthesize(text, SynthesisConfig(length_scale=1.0 / speed))
         )
         return AudioClip(
             b"".join(c.audio_int16_bytes for c in chunks), int(chunks[0].sample_rate)

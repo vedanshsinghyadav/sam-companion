@@ -6,6 +6,25 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [0.7.0] — V7 (2026-12-25) — Emotional Intelligence & Adaptive Personality
+
+Measured with typed messages and computer-made voices, not yet systematically with real people. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
+
+### Added
+- **Answers that fit the mood:** SAM notices clear signs of joy, sadness, frustration, worry, confusion, uncertainty, and tiredness in Hindi, English, and Hinglish. She treats them as guesses and stores nothing.
+- **A fixed, model-free answer if somebody is in danger,** with the helplines 14416 (India) and 112. It finds clear wording, not every hint.
+- **Modes that differ audibly, and modes of your own:** `sam companion`, "teacher mode" in a conversation, or `/mode` in `sam chat`. A mode cannot change SAM's identity or rules.
+- **`sam companion` and the `companion` config section:** Turn reactions off, choose their intensity, and set how SAM addresses you in Hindi. Older config files work unchanged.
+- **Preferences you asked SAM to remember are known in every conversation.** Saved moods are never brought up unasked.
+- **"Forget that …" / "… bhool jao":** Deletes one note after a yes.
+- **Slightly slower or livelier speech** that fits the mood, with the installed voices.
+- **`/mood` in `sam chat`** shows what SAM noticed.
+
+### Changed
+- "Who are you?", "Are you human?", and "Which AI model are you?" have fixed, honest answers.
+- SAM no longer says that she misses you or is sad without you, and disagrees more clearly.
+- Typed Hinglish is answered in Hinglish more reliably.
+
 ## [0.6.0] — V6 (2026-12-25) — Conversation Engine
 
 Measured with a real model in simulated conversations. One short conversation with a real voice worked; interruptions by a real voice have not been tested. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).

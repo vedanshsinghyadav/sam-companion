@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.6.0",
-    "roadmap_version": "V6"
+    "version": "0.7.0",
+    "roadmap_version": "V7"
   },
   "modes": {
     "personality_mode": "companion",
@@ -89,5 +89,14 @@
     "use_memory": true,
     "follow_up_seconds": 8,
     "barge_in": "wake_word"
+  },
+  "companion": {
+    "notice_feelings": true,
+    "adapt_answers": true,
+    "adapt_voice": true,
+    "intensity": "balanced",
+    "address": "neutral",
+    "custom_mode": null,
+    "custom_modes": {}
   }
 }

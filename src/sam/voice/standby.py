@@ -391,6 +391,8 @@ class StandbySession:
                 on_start=on_start,
                 on_clip=on_clip,
                 on_stop=spoken.cancel,
+                pace=getattr(spoken, "pace", 1.0),
+                pause_s=getattr(spoken, "pause_s", 0.0),
             )
         except AudioDeviceError as exc:  # The speaker, so the microphone is fine.
             self._on_problem(str(exc))
