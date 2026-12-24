@@ -185,4 +185,4 @@ These need a person, so V4 is not marked complete:
 
 1. **Real speech accuracy.** The benchmark used computer-generated speech, which is cleaner than a real voice in a real room.
 2. **Listening check.** Nobody has yet judged whether the voices sound natural, feminine, or right for Hindi.
-3. **Push-to-talk with a real microphone.** `sam voice listen` is tested against a simulated device only. V5 standby, which uses the same microphone code, [worked with a real one](V5_WAKE_WORD_DESIGN.md#real-microphone-checks).
+3. **More real microphone use.** `sam voice listen` recognized one short English recording from a real microphone, with a mistake in one phrase. Hindi, Hinglish, unplugging, and blocked permission are not tested yet.
