@@ -48,7 +48,7 @@ def test_an_answer_uses_what_was_said_before() -> None:
         ("assistant", "Binary search halves a sorted list."),
         ("user", "Give an example."),
     ]
-    assert "The conversation is about: Explain binary search." in model.system
+    assert "The conversation is about" not in model.system, "the model can see it itself"
 
 
 def test_the_fake_model_follows_the_interface() -> None:
@@ -84,6 +84,57 @@ def test_a_message_that_does_not_fit_the_model_is_refused() -> None:
         list(reply)
     assert model.seen == []
     assert session.messages == []
+
+
+def test_unusual_spaces_stay_spaces() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    _say(engine, engine.new_session(), "tell\u00a0me a\u2003joke\u2028now")
+    assert model.turns == [("user", "tell me a joke now")]
+
+
+def test_a_topic_whose_question_failed_is_forgotten() -> None:
+    engine = _engine(FakeModel(ModelError("broke")))
+    session = engine.new_session()
+    with pytest.raises(ModelError):
+        _say(engine, session, "Explain black holes")
+    assert session.topic == ""
+    assert "About what?" in _say(engine, session, "Tell me more")
+
+
+@pytest.mark.parametrize(
+    ("first", "then"),
+    [
+        ("This is my first day at college.", "Tell me more"),
+        ("मेरा दोस्त और उसकी बहन आज आए थे", "क्यों?"),
+    ],
+)
+def test_a_follow_up_to_any_answered_message_reaches_the_model(first: str, then: str) -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    _say(engine, session, first)
+    assert _say(engine, session, then) == "Okay."
+
+
+def test_a_requested_language_is_used_and_kept() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    hindi, english = "Reply in natural everyday Hindi, in Devanagari.", "Reply in natural English."
+    for text, expected in (
+        ("Explain gravity in Hindi", hindi),  # For this answer only.
+        ("What is mass?", english),
+        ("Reply in Hindi please", hindi),
+        ("What is energy?", hindi),
+        ("अंग्रेज़ी में जवाब दो", english),
+        ("मुझे चाय पसंद है", english),
+    ):
+        _say(engine, session, text)
+        assert expected in model.system, text
+    _say(engine, session, "new conversation")
+    _say(engine, session, "मुझे चाय पसंद है")
+    assert hindi in model.system
 
 
 def test_control_characters_do_not_reach_the_model() -> None:
@@ -200,11 +251,22 @@ def test_the_topic_survives_follow_ups_and_changes_with_a_new_one() -> None:
     session = engine.new_session()
     for text in ("Compare Python and Java.", "Which is faster?", "why?", "Iska ek example do"):
         _say(engine, session, text)
-    assert "about: Compare Python and Java." in model.system
+        assert session.topic == "Compare Python and Java."
     _say(engine, session, "Tell me a joke about cats")
     assert "The conversation is about" not in model.system
     _say(engine, session, "another example")
-    assert "about: Tell me a joke about cats" in model.system
+    assert session.topic == "Tell me a joke about cats"
+
+
+def test_the_topic_is_named_once_its_message_no_longer_fits() -> None:
+    model = FakeModel("word " * 250)
+    engine = _engine(model, context_tokens=2048, max_reply_tokens=200)
+    session = engine.new_session()
+    _say(engine, session, "Compare Python and Java.")
+    for _ in range(6):
+        _say(engine, session, "Give another example")
+    assert "Compare Python" not in str(model.turns)
+    assert "The conversation is about: Compare Python and Java." in model.system
 
 
 # Stopping and limits
@@ -241,14 +303,17 @@ def test_only_what_was_heard_is_kept() -> None:
     assert session.messages[-1] == Message("assistant", "One.", interrupted=True)
 
 
-def test_an_answer_that_nobody_heard_leaves_no_trace() -> None:
+def test_a_question_that_was_given_up_is_not_mixed_with_the_next_one() -> None:
     model = FakeModel("Hello there")
     engine = _engine(model)
     session = engine.new_session()
     engine.ask(session, "Tell me a story").close(heard="")
-    assert [m.role for m in session.messages] == ["user"]
-    _say(engine, session, "Or a joke")
-    assert model.turns == [("user", "Tell me a story\nOr a joke")]
+    _say(engine, session, "Tell me a joke")
+    assert model.turns == [
+        ("user", "Tell me a story"),
+        ("assistant", "…"),
+        ("user", "Tell me a joke"),
+    ]
 
 
 def test_stop_answer_works_from_another_thread() -> None:
@@ -309,6 +374,8 @@ def test_no_model_takes_over_in_the_middle_of_an_answer() -> None:
         ([FakeModel(ModelUnavailableError("Not running."))] * 2, r"^Not running\.$"),
         ([FakeModel(ModelError("broke"))], "broke"),
         ([FakeModel("")], "empty answer"),
+        ([FakeModel(" \n")], "empty answer"),
+        ([FakeModel("<think>long reasoning that was cut")], "empty answer"),
         ([FakeModel(ValueError(SECRET))], r"failed \(ValueError\)"),
     ],
 )

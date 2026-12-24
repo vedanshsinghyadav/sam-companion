@@ -23,10 +23,10 @@ from sam.conversation.errors import (
     ModelError,
     ModelUnavailableError,
 )
-from sam.conversation.intents import Intent, Understood, understand
+from sam.conversation.intents import Intent, Understood, confirmation, understand
 from sam.conversation.interfaces import Cancellation, ChatModel, GenerationLimits, Message
 from sam.conversation.phrases import say
-from sam.conversation.prompt import build_system_prompt, reply_language
+from sam.conversation.prompt import build_system_prompt, reply_language, requested_language
 from sam.conversation.recall import MAX_NOTE_CHARS, MemoryLink, is_secret
 from sam.conversation.reply import Reply
 from sam.conversation.session import Session, estimate_tokens
@@ -116,59 +116,90 @@ class ConversationEngine:
             if self._active is not None:
                 self._active.close()
             session.touch()
-            heard = detect_language(text)
-            language = reply_language(
-                heard,
-                session.language,
-                str(self.settings.style["language_mix"]),
-                spoken=spoken,
-            )
-            session.language = heard or session.language
+            language = self._choose_language(session, text, spoken=spoken)
             understood = understand(text)
-            fixed = self._fixed_answer(session, understood, language)
+            fixed = self._fixed_answer(session, text, understood, language)
             if fixed is not None:
-                reply = self._start(session, text, language, lambda _reply, _cancel: iter([fixed]))
+                answer, note = fixed
+
+                def delivered() -> None:  # Only a question that was heard can get a yes.
+                    if note:
+                        session.ask_to_remember(note)
+
+                reply = self._start(
+                    session, text, language, lambda _r, _c: iter([answer]), delivered=delivered
+                )
             else:
                 reply = self._start_model(session, text, understood, language, spoken=spoken)
             self._active = reply
             return reply
 
+    def _choose_language(self, session: Session, text: str, *, spoken: bool) -> Language:
+        heard = detect_language(text)
+        wanted, lasting = requested_language(text, heard)
+        if wanted is not None and lasting:
+            session.chosen_language = wanted
+        choice = wanted or session.chosen_language
+        language = reply_language(
+            choice or heard,
+            session.language,
+            "mirror" if choice else str(self.settings.style["language_mix"]),
+            spoken=spoken,
+        )
+        session.language = heard or session.language
+        return language
+
     def _fixed_answer(
-        self, session: Session, understood: Understood, language: Language
-    ) -> str | None:
-        """Answer without a model where the result must not depend on one."""
-        waiting, session.to_remember = session.to_remember, ""
-        if waiting and understood.intent is Intent.YES:
-            saved = self.memory.save(waiting)
-            return say("saved" if saved.ok else saved.reason, language)
-        if waiting and understood.intent is Intent.NO:
-            return say("not_saved", language)
+        self, session: Session, text: str, understood: Understood, language: Language
+    ) -> tuple[str, str] | None:
+        """Answer without a model where the result must not depend on one.
+
+        Returns the answer and, if it asks whether to remember something, the exact note.
+        """
+        if waiting := session.take_to_remember():
+            choice = confirmation(text)
+            if choice == "yes":
+                saved = self.memory.save(waiting)
+                return say("saved" if saved.ok else saved.reason, language), ""
+            if choice == "no":
+                return say("not_saved", language), ""
+            if choice == "unclear" and understood.intent is not Intent.REMEMBER:
+                return say("confirm", language, note=waiting), waiting
         if understood.intent is Intent.RESET:
             session.clear()
-            return say("reset", language)
+            return say("reset", language), ""
         if understood.intent is Intent.REMEMBER:
-            state = self.memory.available()
-            if state != "ready":
-                return say(state, language)
-            if is_secret(understood.detail):
-                return say("secret", language)
-            if len(understood.detail) > MAX_NOTE_CHARS:
-                return say("too_long", language)
-            session.to_remember = understood.detail
-            return say("confirm", language, note=understood.detail)
+            return self._ask_to_remember(session, understood.detail, language)
         if understood.intent is Intent.RECALL:
             state = self.memory.available()
             if state != "ready":
-                return say(state, language)
+                return say(state, language), ""
             notes = self.memory.everything()
             if notes is None:
-                return say("failed", language)
-            return say("notes", language, note="; ".join(notes)) if notes else say(
-                "no_notes", language
-            )
-        if understood.needs_context and not session.topic:
-            return say("about_what", language)
+                return say("failed", language), ""
+            if not notes:
+                return say("no_notes", language), ""
+            return say("notes", language, note="; ".join(notes)), ""
+        if understood.needs_context and not session.has_answers:
+            return say("about_what", language), ""
         return None
+
+    def _ask_to_remember(
+        self, session: Session, note: str, language: Language
+    ) -> tuple[str, str]:
+        state = self.memory.available()
+        if state != "ready":
+            return say(state, language), ""
+        if not note:  # "Remember this" means what the user said just before.
+            said = [m.text for m in session.messages if m.role == "user"]
+            note = " ".join(said[-1].split()) if said else ""
+        if not note:
+            return say("what_note", language), ""
+        if is_secret(note):
+            return say("secret", language), ""
+        if len(note) > MAX_NOTE_CHARS:
+            return say("too_long", language), ""
+        return say("confirm", language, note=note), note
 
     def _start_model(
         self,
@@ -180,36 +211,56 @@ class ConversationEngine:
         spoken: bool,
     ) -> Reply:
         follow_up = understood.intent is Intent.FOLLOW_UP
-        topic = session.topic if follow_up else ""
-        if understood.intent is Intent.TALK:
+        topic, before = session.topic if follow_up else "", session.topic
+        if understood.intent is Intent.TALK or not session.topic:
             session.topic = text[:_MAX_TOPIC_CHARS]
         settings = self.settings
 
         def produce(reply: Reply, cancelled: Cancellation) -> Iterator[str]:
             notes = self.memory.recall(f"{topic} {text}".strip())
             reply.memories_used = len(notes)
-            system = build_system_prompt(
-                self._constitution,
-                mode=settings.mode,
-                style=settings.style,
-                language=language,
-                spoken=spoken,
-                topic=topic,
-                memories=notes,
-            )
+
+
+            def instructions(topic: str) -> str:
+                return build_system_prompt(
+                    self._constitution,
+                    mode=settings.mode,
+                    style=settings.style,
+                    language=language,
+                    spoken=spoken,
+                    topic=topic,
+                    memories=notes,
+                )
+
+            system = instructions(topic)
             budget = settings.context_tokens - settings.max_reply_tokens - estimate_tokens(system)
             if estimate_tokens(text) > budget:
                 raise ConversationInputError("The message is too long for the language model.")
-            messages = [Message("system", system), *session.window(budget)]
+            recent = session.window(budget)
+            if any(topic in m.text for m in recent if m.role == "user"):
+                system = instructions("")  # The model can see it, and judge better than a rule.
+            messages = [Message("system", system), *recent]
             limits = GenerationLimits(
                 max_tokens=settings.max_reply_tokens,
                 temperature=settings.temperature,
                 context_tokens=settings.context_tokens,
                 timeout_s=settings.first_wait_s,
             )
-            yield from without_thinking(self._generate(reply, messages, limits, cancelled))
+            empty = True
+            for piece in without_thinking(self._generate(reply, messages, limits, cancelled)):
+                empty = empty and not piece.strip()
+                yield piece
+            if empty and not cancelled:
+                raise ModelError("The language model returned an empty answer.")
 
-        return self._start(session, text, language, produce)
+        def failed() -> None:
+            if session.topic == text[:_MAX_TOPIC_CHARS]:
+                session.topic = before
+
+        def delivered() -> None:
+            session.has_answers = True
+
+        return self._start(session, text, language, produce, delivered=delivered, failed=failed)
 
     def _start(
         self,
@@ -217,7 +268,11 @@ class ConversationEngine:
         text: str,
         language: Language,
         produce: Callable[[Reply, Cancellation], Iterator[str]],
+        *,
+        delivered: Callable[[], None],
+        failed: Callable[[], None] = lambda: None,
     ) -> Reply:
+        """`delivered` runs if the user got the whole answer, `failed` if there was none."""
         asked = Message("user", text)
         session.add(asked)
         ready = threading.Event()
@@ -228,7 +283,7 @@ class ConversationEngine:
             return produce(box[0], cancelled)
 
         def finish(reply: Reply) -> None:
-            self._record(session, asked, reply)
+            self._record(session, asked, reply, delivered, failed)
 
         reply = Reply(
             run,
@@ -241,14 +296,26 @@ class ConversationEngine:
         ready.set()
         return reply
 
-    def _record(self, session: Session, asked: Message, reply: Reply) -> None:
+    def _record(
+        self,
+        session: Session,
+        asked: Message,
+        reply: Reply,
+        delivered: Callable[[], None],
+        failed: Callable[[], None],
+    ) -> None:
         """Keep only what the user received, right after the message that it answers."""
         with self._lock:
             if self._active is reply:
                 self._active = None
             received = (reply.text if reply.heard is None else reply.heard).strip()
             answer = Message("assistant", received, interrupted=reply.interrupted)
+            known = any(message is asked for message in session.messages)
             session.finish(asked, answer if received else None, failed=reply.error is not None)
+            if known and received and not reply.interrupted:
+                delivered()
+            elif known and not received and reply.error is not None:
+                failed()
 
     def _generate(
         self,
@@ -273,8 +340,6 @@ class ConversationEngine:
                 logger.warning("Model '%s' is not available.", model.name)
                 reasons.append(str(exc))
                 continue
-            if empty and not cancelled:
-                raise ModelError("The language model returned an empty answer.")
             logger.info("Answer from '%s' in %.2f s.", model.name, self._clock() - started)
             return
         raise ModelUnavailableError(
@@ -302,6 +367,7 @@ class ConversationEngine:
 def _clean(text: str) -> str:
     if not isinstance(text, str) or not text.strip():
         raise ConversationInputError("The message is empty.")
+    text = "".join(" " if c.isspace() and c not in "\n\t" else c for c in text)
     text = "".join(c for c in text if c.isprintable() or c in "\n\t").strip()
     if not any(c.isalnum() for c in text):
         raise ConversationInputError("The message has no words.")

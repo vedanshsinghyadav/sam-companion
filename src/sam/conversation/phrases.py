@@ -26,6 +26,11 @@ _PHRASES = {
         "क्या मैं यह याद रखूँ: {note}? हाँ या नहीं बोलो।",
         "Kya main yeh yaad rakhun: {note}? Haan ya nahi bolo.",
     ),
+    "what_note": (
+        "What should I remember? Say: remember that, and then the fact.",
+        "क्या याद रखूँ? बोलो: याद रखना कि, और फिर वह बात।",
+        "Kya yaad rakhun? Bolo: yaad rakhna ki, aur phir woh baat.",
+    ),
     "saved": (
         "Saved in your encrypted memory.",
         "ठीक है, मैंने याद रख लिया।",
@@ -67,9 +72,9 @@ _PHRASES = {
         "Meri memory mein abhi dikkat hai. Ise sam memory status se dekh sakte ho.",
     ),
     "secret": (
-        "That looks like a password or a secret number, so I won't store it.",
-        "यह पासवर्ड या गुप्त नंबर जैसा लगता है, इसलिए मैं इसे नहीं रखूँगी।",
-        "Yeh password ya secret number jaisa lagta hai, isliye main ise nahi rakhungi.",
+        "I don't remember anything about passwords, PINs, or card numbers. That's safer.",
+        "मैं पासवर्ड, पिन या कार्ड नंबर की बातें याद नहीं रखती। यही सुरक्षित है।",
+        "Main password, PIN ya card number ki baatein yaad nahi rakhti. Yahi safe hai.",
     ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",
