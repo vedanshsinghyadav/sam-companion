@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ def create_standby(
     reply: Callable[[Transcript], str | None],
     on_change: Callable[[ActivationState], None],
     on_problem: Callable[[str], None],
+    guard: Callable[[], AbstractContextManager[object]] = nullcontext,
 ) -> StandbySession:
     """Build a standby session from the validated `voice` config. Opens and loads nothing."""
     if int(config.get("sample_rate", WAKE_RATE)) != WAKE_RATE:
@@ -78,4 +80,5 @@ def create_standby(
         ),
         reply=reply,
         on_problem=on_problem,
+        guard=guard,
     )
