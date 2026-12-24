@@ -202,5 +202,5 @@ Repeat it with `python tools\voice_benchmark.py --out results.json --wav-dir dat
 These need a person and are still open or only partly done:
 
 1. **Real speech accuracy.** The benchmark used computer-generated speech, which is cleaner than a real voice in a real room.
-2. **Listening check.** Nobody has yet judged whether the voices sound natural, feminine, or right for Hindi.
+2. **Listening check.** One person listened to the voices on 2026-12-24 and chose Kokoro `hf_beta`. Nobody has judged longer speech.
 3. **More real microphone use.** `sam voice listen` recognized one short English recording from a real microphone, with a mistake in one phrase. Hindi, Hinglish, unplugging, and blocked permission are not tested yet.

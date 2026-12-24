@@ -42,7 +42,7 @@
 | **V3 (`v0.3.0`)** | **Encrypted Memory Foundation** (SQLite + encrypted vector index, `AES-256-GCM`, DPAPI + `HKDF` subkeys, crash-safe rotation, two-phase delete, generation-locked authenticated backups, consent/incognito, `sam memory` CLI) | **Released**; recovery and privacy fixes in `v0.3.1` |
 | **V4 (`v0.4.0`)** | **Voice input & output foundation** (moved here from Era 5): push-to-talk microphone, offline Hindi/English recognition, stoppable speech, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md) | **Released** (2026-12-25) |
 | **Not scheduled** (was V4) | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |
-| **V5 (`v0.5.0`)** | **Wake word & voice activation** (offline phrases, standby, mute, activation states), see [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md) | In development |
+| **V5 (`v0.5.0`)** | **Wake word & voice activation** (offline phrases, standby, mute, activation states), see [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md) | **Released** (2026-12-25) |
 | **Not scheduled** (was V5) | Full configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + Era 1 hardening & `OQ-10` baseline lock | Planned |
 
 ---
