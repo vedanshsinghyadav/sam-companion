@@ -1,5 +1,40 @@
 [
  {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/config.json",
+  "bytes": 3660,
+  "sha256": "6261e4e5c2bff7efa63884d7516da4521b83c25b1940dbdbe1dc04a4228a7d8f",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/config.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/model.bin",
+  "bytes": 814054531,
+  "sha256": "0264618ac07d77cb8116881a6bb2fed502b359a937ec679a6de4035e8f902bbe",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/model.bin"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/preprocessor_config.json",
+  "bytes": 357,
+  "sha256": "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/preprocessor_config.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/tokenizer.json",
+  "bytes": 3931381,
+  "sha256": "ade31527a978dfad3d929ed13091b97f672c7349bdbd0b42c44fb8b31502ae16",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/tokenizer.json"
+ },
+ {
+  "set": "whisper-hinglish",
+  "file": "stt/faster-whisper-hinglish/vocabulary.json",
+  "bytes": 1119981,
+  "sha256": "697ee5a65726e46b4d294d1a243d98e1878f5d81caba17891b1c5ebab7a912a9",
+  "url": "https://huggingface.co/VishalG4u/hinglish-whisper-roman/resolve/6bb56498c7ae8e14dd04584f2be833afe72486f6/ct2-int8/vocabulary.json"
+ },
+ {
   "set": "whisper-base",
   "file": "stt/faster-whisper-base/config.json",
   "bytes": 2309,
