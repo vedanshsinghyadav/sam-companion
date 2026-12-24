@@ -7,17 +7,17 @@ from dataclasses import dataclass
 
 # Common Hindi words written in English letters that are not also English words.
 _ROMAN_HINDI_LIST = (
-    "aaj aap aapka aapke aapki aapko aage aaya aayi ab abhi accha acchi achha achhi agar "
-    "agla apna apne apni arre aur baad baat bahut baje bas bata batao batana bhai bhi "
-    "bilkul bolo bolna chahiye chal chalo chahta chahti dekho dena dijiye diya dono dosra "
-    "doosra ek gaya gayi ghar haan hai hain hoga hogi hona hoon hota hoti hu hun "
-    "humein iska iske iski isko isse jaise jaldi jata jati ka kab kabhi kafi kaha kahan "
-    "kaisa kaise kaisi kal kar karna karne karo karta karti karte kaun kaunsa kaunsi ke ki "
-    "kis kisi kitna kitne kitni kiya ko koi kuch kya kyu kyun kyon kyunki laana lekin liye "
-    "matlab mein mera meri mujhe mujhko nahi nahin namaste naya nayi phir raha rahe rahi "
-    "rakhna sab sakta sakte sakti samajh samjha samjhao samjhaiye shaam shukriya subah "
-    "sunao suno tha thi thoda theek toh tum tumhara tumhari tumhe tumne unka uska uske uski "
-    "usko wala wale wali woh yaad yaar yeh zyada"
+    "aage aaj aap aapka aapke aapki aapko aaya aayi ab abhi accha acchi achha achhi agar agla "
+    "apna apne apni arre aur baad baat bahut bajao baje bas bata batana batao bhai bhi bilkul "
+    "bolna bolo bulao chahiye chahta chahti chal chalao chalo darwaza dekho dena dijiye dikhao "
+    "diya dono doosra ek gaana gaya gayi ghar haan hai hain hoga hogi hona hoon hota hoti hu "
+    "humein hun iska iske iski isko isse jaise jaldi jata jati ka kab kabhi kafi kaha kahan "
+    "kaisa kaise kaisi kal kar karna karne karo karta karte karti kaun kaunsa kaunsi ke khana "
+    "khaya kholo ki kis kisi kitna kitne kitni kiya ko koi kuch kya kyon kyu kyun kyunki laana "
+    "lagao lekin likho liye matlab mausam mein mera meri mujhe mujhko nahi nahin namaste naya "
+    "nayi paani padho phir raha rahe rahi rakhna roko ruko sab sakta sakte sakti samajh samjha "
+    "samjhaiye samjhao shaam shukriya subah sunao suno tha theek thi thoda toh tum tumhara "
+    "tumhari tumhe tumne unka uska uske uski usko wala wale wali woh yaad yaar yeh zyada"
 )
 _ROMAN_HINDI = frozenset(_ROMAN_HINDI_LIST.split())
 _ENGLISH_LIST = (
@@ -26,7 +26,7 @@ _ENGLISH_LIST = (
     "this to was we were what when where which who why will with would you your"
 )
 _ENGLISH = frozenset(_ENGLISH_LIST.split())
-_LATIN_WORD_RE = re.compile(r"[a-z]+")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
 _DEVANAGARI_WORD_RE = re.compile(r"[\u0900-\u0963\u0966-\u097f]+")
 
 
@@ -43,13 +43,23 @@ class Language:
         return "en" if self.name == "english" else "hi"
 
 
+def _latin_words(text: str) -> list[str]:
+    """Words in small letters, without names: "Call Abhi" is not Hindi, "abhi call karo" is."""
+    words = _LATIN_WORD_RE.finditer(text)
+    return [
+        word.group().lower()
+        for word in words
+        if not (word.group().istitle() and text[: word.start()].rstrip()[-1:].isalnum())
+    ]
+
+
 def has_roman_hindi(text: str) -> bool:
-    return any(word in _ROMAN_HINDI for word in _LATIN_WORD_RE.findall(text.lower()))
+    return any(word in _ROMAN_HINDI for word in _latin_words(text))
 
 
 def detect_language(text: str) -> Language | None:
     """Return the language of `text`, or None when it could be any, such as "ok" or "Python"."""
-    latin = _LATIN_WORD_RE.findall(text.lower())
+    latin = _latin_words(text)
     if _DEVANAGARI_WORD_RE.search(text):
         return Language("hinglish" if latin else "hindi", devanagari=True)
     hindi = sum(word in _ROMAN_HINDI for word in latin)
