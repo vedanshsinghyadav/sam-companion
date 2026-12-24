@@ -59,6 +59,18 @@ def _ignore(*_args: object) -> None:
     return None
 
 
+def _with_pause(clips: Iterator[AudioClip], pause_s: float) -> Iterator[AudioClip]:
+    """Add silence to the end of the last clip."""
+    last: AudioClip | None = None
+    for clip in clips:
+        if last is not None:
+            yield last
+        last = clip
+    if last is not None:
+        silence = bytes(2 * int(max(0.0, pause_s) * last.sample_rate))
+        yield AudioClip(last.pcm + silence, last.sample_rate) if silence else last
+
+
 class VoiceManager:
     """Push-to-talk speech input and stoppable speech output."""
 
@@ -300,6 +312,8 @@ class VoiceManager:
         on_clip: Callable[[str, AudioClip], None] = _ignore,
         on_stop: Callable[[], None] = _ignore,
         strict: bool = False,
+        pace: float = 1.0,
+        pause_s: float = 0.0,
     ) -> bool:
         """Speak texts as they arrive; return False if stopped early.
 
@@ -307,13 +321,16 @@ class VoiceManager:
         the first clip and may refuse. `on_clip` runs right after a clip started, with the
         text it belongs to. `on_stop` must make `texts` end soon.
         A text that cannot be pronounced is skipped unless `strict`.
+        `pace` changes the speed a little, and `pause_s` adds silence after each text.
         """
         with self._operation("speaking"):
             self._stop_speaking.clear()
             complete = False
             try:
                 self._load(self.tts)
-                complete = self._play_all(texts, should_stop, on_start, on_clip, on_stop, strict)
+                complete = self._play_all(
+                    texts, should_stop, on_start, on_clip, on_stop, strict, pace, pause_s
+                )
             finally:
                 if not complete:
                     on_stop()
@@ -327,6 +344,8 @@ class VoiceManager:
         on_clip: Callable[[str, AudioClip], None],
         on_stop: Callable[[], None],
         strict: bool,
+        pace: float,
+        pause_s: float,
     ) -> bool:
         pieces: queue.Queue[tuple[str, AudioClip] | BaseException | None] = queue.Queue(maxsize=2)
         quit_worker = threading.Event()
@@ -345,7 +364,11 @@ class VoiceManager:
             try:
                 for text in texts:
                     try:
-                        for clip in self.tts.synthesize(text):
+                        normal = pace == 1.0
+                        clips = self.tts.synthesize(text) if normal else self.tts.synthesize(
+                            text, pace=pace
+                        )
+                        for clip in _with_pause(clips, pause_s):
                             if not put((text, clip)):
                                 return
                     except VoiceInputError:
