@@ -195,3 +195,11 @@ def test_a_relative_folder_works_although_the_process_runs_elsewhere(
         assert _answer(model)
     finally:
         model.unload()
+
+
+def test_a_model_that_is_freed_after_each_answer_is_not_loaded_early(make: Make) -> None:
+    model = make(keep_loaded_s=0)
+    model.prepare()
+    assert not model.stays_loaded
+    assert not model.is_loaded
+    assert _answer(model)

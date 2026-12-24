@@ -117,8 +117,15 @@ class ManagedServerModel:
 
     # Use
 
+    @property
+    def stays_loaded(self) -> bool:
+        """False if it is freed right after each answer, so loading it early is useless."""
+        return self._keep_loaded_s > 0
+
     def prepare(self) -> None:
         """Start the process, which then loads the model by itself."""
+        if not self.stays_loaded:
+            return
         try:
             self._enter()
         except ModelUnavailableError:
