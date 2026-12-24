@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V3 (`v0.3.0`) Memory Foundation (M1–M7c on `version/v003-memory`)
+## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation (Local Release Prep)
 
 ### Added
 - [docs/V3_MEMORY_DESIGN.md](docs/V3_MEMORY_DESIGN.md) — Canonical approved design covering SQLite primary store, encrypted rebuildable vector index, `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), DPAPI envelope, crash-safe key rotation, generation-locked authenticated backups, consent/incognito rules, and honest deletion guarantees.

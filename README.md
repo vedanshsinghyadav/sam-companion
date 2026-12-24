@@ -6,11 +6,11 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.2.0%20(V2)-blue)
+![Version](https://img.shields.io/badge/version-v0.3.0%20(V3)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
-![Status](https://img.shields.io/badge/status-V2%20ready%20for%20review-informational)
+![Status](https://img.shields.io/badge/status-V3%20local%20release%20prep-informational)
 
 </div>
 
@@ -26,9 +26,9 @@
 
 ---
 
-## V2 (`v0.2.0`) — What Works Today
+## V3 (`v0.3.0`) — What Works Today (Local Release Prep)
 
-Extends the released **V1 (`v0.1.0`)** foundation with a dependency-aware, fault-isolated module registry:
+Extends the released **V2 (`v0.2.0`)** module reliability foundation with the encrypted local **Memory Foundation** (GitHub publication pending separate M8b approval):
 
 | Component | Module | Status |
 |---|---|---|
@@ -42,7 +42,7 @@ Extends the released **V1 (`v0.1.0`)** foundation with a dependency-aware, fault
 
 > **Out of Scope in V2/V3 (by design):** No AI/LLM model downloads, voice (STT/TTS/cloning), avatar, automatic conversation capture, cloud APIs, browser automation, PC control execution, or arbitrary third-party plugin execution.
 
-### V3 (`v0.3.0` — In Development on `version/v003-memory`)
+### V3 (`v0.3.0`) — Encrypted Memory Highlights (`src/sam/memory/` + `sam memory` CLI)
 
 Adds an optional, lazy, local-first **Encrypted Memory Foundation** (`src/sam/memory/` + `sam memory` CLI):
 
@@ -141,7 +141,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pip-audit.exe --progress-spinner off
 ```
 
-See release reports in [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md) and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
+See release reports in [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003_RELEASE_REPORT.md), [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md), and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
 
 ---
 
