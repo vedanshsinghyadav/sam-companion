@@ -6,6 +6,23 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — V6 Conversation Engine
+
+Real answers and real-voice conversations have not been evaluated yet. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).
+
+### Added
+- **`sam chat`:** A typed conversation in Hindi, English, or Hinglish. `Ctrl+C` stops an answer, and `sam chat status` shows whether a model is ready.
+- **Spoken conversations in `sam voice standby`:** Follow-up questions without a wake phrase, unfinished sentences, and answers that are spoken while they are still being written.
+- **Interruptions:** Say a wake phrase while SAM speaks. The microphone is open during an answer unless `conversation.barge_in` is `off`, and the screen shows it.
+- **Local AI models:** SAM runs `llama-server` as a private process, or uses your own server on this computer. No cloud service and no paid API.
+- **Memory with consent:** "Remember that …" asks first and saves one note to encrypted memory after a yes. Logins and card numbers are refused.
+- **`conversation` module and config section:** Older config files work unchanged.
+- **`tools/get_chat_model.py` and `tools/chat_benchmark.py`:** An approved, verified download, and repeatable measurements.
+
+### Changed
+- "Nothing was heard after the wake phrase" is now shown instead of silently returning to standby.
+- Both speech models stay in memory during a conversation if enough RAM is free.
+
 ## [Unreleased] — V5 Wake Word & Voice Activation
 
 Tested with synthetic voices and simulated devices only. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
@@ -25,6 +42,9 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 - Recognized text made only of spaces now counts as "nothing heard".
 - Wake phrases are heard better with a quiet microphone.
 - A command with short pauses is recognized as one sentence instead of separate pieces.
+- A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
+- A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
+- Loud calls are no longer distorted by the amplification for quiet microphones.
 
 ## [Unreleased] — V4 Voice Foundation
 
