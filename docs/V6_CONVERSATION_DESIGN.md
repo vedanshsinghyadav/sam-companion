@@ -1,0 +1,178 @@
+# V6 — Conversation Engine
+
+SAM understands a message in its context, answers in the user's language, and can hold a spoken conversation. Everything runs on this computer.
+
+> **Status:** in development, not released.
+> **Not verified yet:** the quality of real answers, and conversations with a real voice and microphone. See [Open checks](#open-checks).
+
+| | |
+|---|---|
+| Type to SAM | `sam chat` |
+| Talk to SAM | `sam voice standby`, then "Hey Samriddhi" or "SAM" |
+| Is a model ready? | `sam chat status` |
+| Needs | The optional model below. Without it SAM says honestly that she cannot answer. |
+
+## Setup (optional)
+
+SAM never downloads a model herself. This script shows names, sizes, and addresses, asks, and checks every file by SHA-256:
+
+```powershell
+.\.venv\Scripts\python.exe tools\get_chat_model.py runtime-cuda gemma-4-e4b
+.\.venv\Scripts\python.exe -m sam chat status
+```
+
+| Set | Size | What it is | Licence |
+|---|---:|---|---|
+| `runtime-cuda` | 656 MB | `llama-server` from llama.cpp v1.2.0 for NVIDIA cards | MIT; the NVIDIA libraries have their own licence |
+| `runtime-vulkan` | 31 MB | The same program for other cards, or if CUDA does not start | MIT |
+| `gemma-4-e4b` | 4.2 GB | Gemma 4 E4B, a language model with about 4 bits per weight | Apache-2.0 |
+
+If you already run Ollama, LM Studio, or another server with an OpenAI-compatible address on this computer, set `conversation.own_server` instead of downloading anything:
+
+```json
+"own_server": { "url": "http://127.0.0.1:11434", "model": "name-of-your-model" }
+```
+
+## Using it
+
+`sam chat` keeps the conversation until you leave. `/new` starts over, `/quit` ends, and `Ctrl+C` stops an answer. `sam chat --text-stdin` answers one message.
+
+These work the same by voice and by typing, and never depend on what a model writes:
+
+| Say | What happens |
+|---|---|
+| "New conversation" / "Nayi baat shuru karo" | The conversation is forgotten |
+| "Remember that my exam is on Monday" / "Yaad rakhna ki …" | SAM repeats the note and asks. Only a clear yes saves it. |
+| "What do you remember about me?" / "Mere baare mein kya yaad hai?" | SAM reads the saved notes |
+| "Give an example" without a topic | SAM asks "About what?" |
+
+## A spoken conversation
+
+```text
+STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING ─► speaking ─► LISTENING ─► … ─► STANDBY
+                                ▲            │             │
+                                └─ unfinished┘             └─ interrupted ─► LISTENING
+```
+
+- **End of a message:** 1.2 s of silence, as in V5.
+- **Unfinished sentences:** After "Explain Python and …" SAM listens for 3 s more and joins both parts. If nothing follows, she answers what she has.
+- **Follow-ups:** After an answer SAM listens for 8 s without a wake phrase, then returns to standby.
+- **Speaking starts early:** The first sentence is spoken while the rest is still being written.
+- **One answer per message.** A new message ends the previous answer.
+
+### Interrupting SAM
+
+| `barge_in` | You interrupt by | Microphone while SAM speaks |
+|---|---|---|
+| `wake_word` (default) | Saying "SAM" or "Hey Samriddhi" | Open, shown as "microphone ON, you may interrupt" |
+| `speech` | Just speaking. For headphones. | Open, shown the same way |
+| `off` | Pressing `C` | Closed |
+
+SAM stops at once and listens. The rest of the answer is dropped, not resumed. She remembers only what was spoken, so "continue" works. While she speaks a wake phrase herself, that phrase is ignored.
+
+This was simulated with computer-made voices and an artificial echo of SAM's own voice (36 interruptions, 8 answers without one):
+
+| Your voice compared with SAM's echo | `wake_word` | `speech` | False stops |
+|---|---:|---:|---:|
+| 30 dB louder (headphones) | 34 | 36 | 0 of 8 |
+| 20 dB louder | 32 | 36 | 0 of 8 |
+| 10 dB louder | 34 | 23 | 0 of 8 |
+| Equally loud (loud speakers) | 8 | 0 | 0 of 8 |
+
+It took about 1.0 s with a wake phrase and 0.3 s with speech. SAM does not remove her own echo from the microphone signal, so **with loud speakers use `C` or headphones**.
+
+## Architecture
+
+```text
+sam chat / standby ─► SamApp ─► ConversationEngine ─► ChatModel ─► llama-server (own process)
+                                  │        │
+                              Session   MemoryLink ─► V3 encrypted memory
+```
+
+| File in `conversation/` | Job |
+|---|---|
+| `engine.py` | One message in, one streamed answer out. Order, limits, and fallback |
+| `session.py` | One conversation in RAM, and the part of it that fits the model |
+| `intents.py` | Finds new conversation, remember, recall, yes, no, follow-up, and unfinished sentences by rules |
+| `phrases.py`, `prompt.py` | SAM's fixed sentences, and the instructions built from the Personality Constitution |
+| `recall.py` | The only door to V3 memory |
+| `reply.py`, `spoken.py` | A streamed answer that can be cancelled, and its connection to the voice |
+| `interfaces.py` | `ChatModel`, the socket for any language model |
+| `local_server.py`, `managed_server.py` | A server on this computer, and one that SAM starts and ends herself |
+| `setup.py` | Builds the engine from the settings |
+
+- **Another model or provider** needs only a new `ChatModel`. No cloud provider is included. One would need its own approval step first, because `LocalServerModel` refuses every address outside this computer.
+- **The voice package does not import the conversation package.** They meet in `core/app.py`.
+- **Nothing a model writes is executed.** An answer is text that is shown or spoken.
+- **Fallback:** If a model is missing or lacks memory, the next in `models` is tried. Once an answer has begun, no other model takes over.
+
+### Context
+
+- The newest messages that fit `context_tokens` are sent. Older ones are left out. Token counts are estimates on the careful side.
+- A session forgets everything after 30 minutes without a message, on "new conversation", and when the program ends.
+- A cancelled answer stays in the context as far as it was received. A message whose answer failed is removed.
+
+### Language model process
+
+- Starts when a wake phrase or a message arrives, and ends after 5 minutes without use or with SAM, even if she crashes.
+- Runs on the graphics card if the model fits. If it does not fit, SAM says so instead of slowing the computer. It runs on the processor only on computers without an NVIDIA card.
+- Never starts while `modes.resource_mode` is `gaming_focus`.
+
+## Privacy and safety
+
+- **Conversations are kept in RAM only.** They are not saved, logged, or sent to another computer.
+- **Nothing is remembered without a yes** to the exact note. Logins with their value, card-like numbers, and keys are refused, because notes are read aloud and shown to the model. The check knows common wordings only.
+- Only approved long-term notes that are not marked sensitive are used, at most three that fit the message. In incognito mode, and with `use_memory: false`, memory is neither read nor written.
+- **Model process:** listens on `127.0.0.1` only, needs a random key that changes at every start, and runs with `--offline`. Its messages are discarded, because they could repeat the conversation. Other programs of the same Windows user could still read its memory; no program can prevent that.
+- **A stored note cannot give orders.** Notes reach the model as marked information on one line each. A language model can still be misled, which is one more reason why its text is never executed.
+- **Microphone:** Every state with an open microphone is shown. Mute closes it at any moment, also while SAM speaks.
+
+## Configuration
+
+`conversation` in `config/local_config.json`. All keys are optional, and older files work unchanged.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `models` | `["gemma-4-e4b"]` | Installed models, best first |
+| `own_server` | `null` | Your own server on this computer, tried first |
+| `context_tokens` | `4096` | How much the model sees at once (2048–32768) |
+| `max_reply_tokens` | `320` | Longest answer (32–2048, at most half of the context) |
+| `temperature` | `0.7` | Lower is more predictable (0–2) |
+| `first_wait_seconds`, `next_wait_seconds` | `60`, `20` | Give up if the model is silent for this long |
+| `session_idle_minutes` | `30` | Forget the conversation after this pause |
+| `keep_loaded_minutes` | `5` | Keep the model in memory after the last answer |
+| `use_memory` | `true` | Whether approved notes may be used |
+| `follow_up_seconds` | `8` | Listen without a wake phrase after an answer. `0` is off. |
+| `barge_in` | `wake_word` | See [Interrupting SAM](#interrupting-sam) |
+
+`sam modules --disable conversation` turns everything off.
+
+## Measured results
+
+Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repeat with `tools/chat_benchmark.py`.
+
+| Measurement | Result |
+|---|---:|
+| SAM's own time before a model gets the message, 300-message conversation | 0.2 ms (slowest 0.9 ms) |
+| RAM growth over those messages | 0 MB |
+| Finding notes among 10 saved ones | 1–2 ms |
+| Right note found for a question about it | 9 of 10 |
+| First check of the graphics card after a pause | 2.5 s, in the background; later 0.04 s |
+| Speed, memory, and quality of a real language model | **Not measured yet** |
+
+Notes are matched by similar words, not by meaning: "koi achhi movie batao" did not find "mujhe horror movies pasand nahi hai". Of 8 unrelated messages, 2 found a note that shares common words with them.
+
+## Known limits
+
+- Answers can be wrong. The model has no internet, does not know today's date or weather, and cannot do anything on the computer.
+- Intents follow fixed wordings in English, Hindi, and Hinglish. Unusual wordings reach the model as normal talk.
+- Hindi and Hinglish speech recognition has the limits listed in the [V4 design](V4_VOICE_DESIGN.md#known-limits).
+- Anyone near the microphone can continue a conversation. SAM does not recognize who is speaking.
+- One conversation at a time.
+
+## Open checks
+
+- [ ] Download the model, measure speed and memory, and compare with the budget.
+- [ ] Is the Hindi, Hinglish, and English of real answers natural? A person must judge.
+- [ ] A spoken conversation with a real voice, with follow-ups and interruptions, on speakers and on headphones.
+- [ ] One hour of use.
