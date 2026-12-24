@@ -37,9 +37,11 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from sam.core.config import atomic_write_json
 from sam.memory.errors import (
+    MemoryBackupError,
     MemoryDecryptionError,
     MemoryDPAPIError,
     MemoryEncryptionError,
@@ -57,6 +59,21 @@ INFO_CEK = b"sam-content-aead-v1"
 INFO_VEK = b"sam-vector-aead-v1"
 INFO_IK = b"sam-memory-integrity-v1"
 INFO_BIK = b"sam-backup-manifest-hmac-v1"
+
+# Versioned scrypt parameters and strict pre-allocation safety bounds
+BACKUP_ENVELOPE_FORMAT_VERSION = 1
+BACKUP_KDF_ALGORITHM = "scrypt"
+SCRYPT_DEFAULT_N = 32_768  # 2**15
+SCRYPT_DEFAULT_R = 8
+SCRYPT_DEFAULT_P = 1
+SCRYPT_SALT_BYTES = 16
+SCRYPT_MIN_N = 16_384  # 2**14
+SCRYPT_MAX_N = 262_144  # 2**18
+SCRYPT_MIN_R = 1
+SCRYPT_MAX_R = 16
+SCRYPT_MIN_P = 1
+SCRYPT_MAX_P = 4
+SCRYPT_MAX_MEM_BYTES = 256 * 1024 * 1024  # 256 MiB hard cap
 
 # Windows DPAPI flag preventing UI prompts in CLI / background contexts
 CRYPTPROTECT_UI_FORBIDDEN = 0x01
@@ -125,6 +142,140 @@ def derive_memory_keys(dek: bytes) -> DerivedKeys:
 def derive_backup_manifest_key(snapshot_dek: bytes) -> bytes:
     """Derive domain-separated HMAC key (`BIK`) for authenticating backup manifests."""
     return derive_subkey(snapshot_dek, INFO_BIK)
+
+
+def validate_scrypt_params(n: object, r: object, p: object) -> tuple[int, int, int]:
+    """Validate scrypt parameters strictly BEFORE allocating memory."""
+    for name, val in (("n", n), ("r", r), ("p", p)):
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise MemoryBackupError(f"scrypt parameter '{name}' must be an integer.")
+    n_i, r_i, p_i = int(n), int(r), int(p)  # type: ignore[arg-type]
+    if n_i < SCRYPT_MIN_N or n_i > SCRYPT_MAX_N or (n_i & (n_i - 1)) != 0:
+        raise MemoryBackupError(
+            f"scrypt 'n' must be a power of 2 in [{SCRYPT_MIN_N}, {SCRYPT_MAX_N}]."
+        )
+    if r_i < SCRYPT_MIN_R or r_i > SCRYPT_MAX_R:
+        raise MemoryBackupError(f"scrypt 'r' must be in [{SCRYPT_MIN_R}, {SCRYPT_MAX_R}].")
+    if p_i < SCRYPT_MIN_P or p_i > SCRYPT_MAX_P:
+        raise MemoryBackupError(f"scrypt 'p' must be in [{SCRYPT_MIN_P}, {SCRYPT_MAX_P}].")
+    est_bytes = 128 * n_i * r_i * p_i
+    if est_bytes > SCRYPT_MAX_MEM_BYTES:
+        raise MemoryBackupError("scrypt parameters exceed maximum allowed memory budget.")
+    return n_i, r_i, p_i
+
+
+def build_backup_envelope_aad(backup_id: str, key_version: int) -> bytes:
+    """Build domain-separated AAD matching docs/V3_MEMORY_DESIGN.md."""
+    if not isinstance(backup_id, str) or not backup_id.strip():
+        raise MemoryBackupError("backup_id must be a non-empty string.")
+    if isinstance(key_version, bool) or not isinstance(key_version, int) or key_version < 1:
+        raise MemoryBackupError("key_version must be a positive integer.")
+    return f"backup|v{BACKUP_ENVELOPE_FORMAT_VERSION}|{backup_id}|kv{key_version}".encode()
+
+
+def _derive_scrypt_kek(
+    passphrase: str,
+    salt: bytes,
+    *,
+    n: int,
+    r: int,
+    p: int,
+) -> bytes:
+    if not isinstance(passphrase, str) or not passphrase:
+        raise MemoryBackupError("Backup passphrase must be a non-empty string.")
+    n_i, r_i, p_i = validate_scrypt_params(n, r, p)
+    if not isinstance(salt, (bytes, bytearray, memoryview)) or len(salt) < SCRYPT_SALT_BYTES:
+        raise MemoryBackupError(f"scrypt salt must be at least {SCRYPT_SALT_BYTES} bytes.")
+    kdf = Scrypt(salt=bytes(salt), length=KEY_SIZE_BYTES, n=n_i, r=r_i, p=p_i)
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def create_backup_key_envelope(
+    snapshot_dek: bytes,
+    passphrase: str,
+    *,
+    backup_id: str,
+    key_version: int = 1,
+    n: int = SCRYPT_DEFAULT_N,
+    r: int = SCRYPT_DEFAULT_R,
+    p: int = SCRYPT_DEFAULT_P,
+) -> dict[str, object]:
+    """Wrap an independent snapshot DEK with scrypt + AES-256-GCM."""
+    if (
+        not isinstance(snapshot_dek, (bytes, bytearray, memoryview))
+        or len(snapshot_dek) != KEY_SIZE_BYTES
+    ):
+        raise MemoryBackupError(f"snapshot_dek must be exactly {KEY_SIZE_BYTES} bytes.")
+    n_i, r_i, p_i = validate_scrypt_params(n, r, p)
+    salt = os.urandom(SCRYPT_SALT_BYTES)
+    kek = _derive_scrypt_kek(passphrase, salt, n=n_i, r=r_i, p=p_i)
+    aad = build_backup_envelope_aad(backup_id, key_version)
+    encrypted = encrypt_aead(kek, bytes(snapshot_dek), aad)
+    return {
+        "format_version": BACKUP_ENVELOPE_FORMAT_VERSION,
+        "algorithm": BACKUP_KDF_ALGORITHM,
+        "backup_id": backup_id,
+        "key_version": key_version,
+        "kdf_params": {
+            "n": n_i,
+            "r": r_i,
+            "p": p_i,
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "dklen": KEY_SIZE_BYTES,
+        },
+        "nonce": base64.b64encode(encrypted.nonce).decode("ascii"),
+        "wrapped_dek": base64.b64encode(encrypted.ciphertext).decode("ascii"),
+    }
+
+
+def unwrap_backup_dek(envelope: object, passphrase: str) -> bytes:
+    """Validate envelope bounds before allocation, then derive KEK and unwrap snapshot DEK."""
+    if not isinstance(envelope, dict):
+        raise MemoryBackupError("Backup key envelope must be a JSON object.")
+    if envelope.get("format_version") != BACKUP_ENVELOPE_FORMAT_VERSION:
+        raise MemoryBackupError("Unsupported backup key envelope format version.")
+    if envelope.get("algorithm") != BACKUP_KDF_ALGORITHM:
+        raise MemoryBackupError("Unsupported backup key derivation algorithm.")
+
+    backup_id = envelope.get("backup_id")
+    key_version = envelope.get("key_version")
+    aad = build_backup_envelope_aad(backup_id, key_version)  # type: ignore[arg-type]
+
+    params = envelope.get("kdf_params")
+    if not isinstance(params, dict):
+        raise MemoryBackupError("Backup key envelope missing 'kdf_params'.")
+    if params.get("dklen") != KEY_SIZE_BYTES:
+        raise MemoryBackupError("Unsupported backup KDF derived key length.")
+    n_i, r_i, p_i = validate_scrypt_params(params.get("n"), params.get("r"), params.get("p"))
+
+    salt_b64 = params.get("salt")
+    nonce_b64 = envelope.get("nonce")
+    wrapped_b64 = envelope.get("wrapped_dek")
+    for field_name, val in (
+        ("salt", salt_b64),
+        ("nonce", nonce_b64),
+        ("wrapped_dek", wrapped_b64),
+    ):
+        if not isinstance(val, str) or not val:
+            raise MemoryBackupError(f"Backup envelope missing valid '{field_name}'.")
+
+    try:
+        salt = base64.b64decode(salt_b64.encode("ascii"), validate=True)  # type: ignore[union-attr]
+        nonce = base64.b64decode(nonce_b64.encode("ascii"), validate=True)  # type: ignore[union-attr]
+        wrapped = base64.b64decode(wrapped_b64.encode("ascii"), validate=True)  # type: ignore[union-attr]
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise MemoryBackupError("Backup envelope contains invalid base64 fields.") from exc
+
+    kek = _derive_scrypt_kek(passphrase, salt, n=n_i, r=r_i, p=p_i)
+    try:
+        dek = decrypt_aead(kek, nonce, wrapped, aad)
+    except MemoryDecryptionError as exc:
+        raise MemoryBackupError(
+            "Failed to unwrap backup DEK (wrong passphrase or tampered envelope)."
+        ) from exc
+    if len(dek) != KEY_SIZE_BYTES:
+        raise MemoryBackupError("Unwrapped backup DEK has invalid length.")
+    return dek
 
 
 @dataclass(frozen=True, slots=True)

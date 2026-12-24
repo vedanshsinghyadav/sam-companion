@@ -35,6 +35,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from sam.memory.backup import (
+    DEFAULT_BACKUP_RETENTION,
+    BackupResult,
+    BackupVerification,
+    RestoreResult,
+)
+from sam.memory.backup import create_backup as _create_backup
+from sam.memory.backup import restore_backup as _restore_backup
+from sam.memory.backup import verify_backup as _verify_backup
 from sam.memory.crypto import KeyManager, restrict_envelope_permissions
 from sam.memory.embeddings import EmbeddingProvider, HashedNgramEmbedder
 from sam.memory.errors import (
@@ -394,6 +403,58 @@ class MemoryManager:
                 self._key_manager,
                 self._db,
                 self._vectors,
+            )
+
+    def create_backup(
+        self,
+        backups_dir: Path,
+        passphrase: str,
+        *,
+        retain: int = DEFAULT_BACKUP_RETENTION,
+    ) -> BackupResult:
+        """Reconcile and publish an independently encrypted, authenticated backup snapshot."""
+        self._reject_incognito("create_backup")
+        with self._locked_operation():
+            self._ensure_open("create_backup")
+            self.reconcile()
+            return _create_backup(
+                Path(backups_dir),
+                self._db,
+                self._vectors,
+                self._embedder,
+                passphrase,
+                retain=retain,
+            )
+
+    def verify_backup(self, backup_dir: Path, passphrase: str) -> BackupVerification:
+        """Verify an encrypted backup snapshot read-only without modifying live memory."""
+        self._reject_incognito("verify_backup")
+        return _verify_backup(
+            Path(backup_dir),
+            passphrase,
+            expected_model_id=self._embedder.model_id,
+            expected_dim=self._embedder.dim,
+        )
+
+    def restore_backup(
+        self,
+        backup_dir: Path,
+        passphrase: str,
+        *,
+        confirmation: str,
+    ) -> RestoreResult:
+        """Verify and crash-safely restore an encrypted backup over live memory DBs."""
+        self._reject_incognito("restore_backup")
+        with self._locked_operation():
+            self._ensure_open("restore_backup")
+            return _restore_backup(
+                self.base_dir,
+                Path(backup_dir),
+                passphrase,
+                confirmation=confirmation,
+                key_manager=self._key_manager,
+                db=self._db,
+                vectors=self._vectors,
             )
 
     def close(self) -> None:
