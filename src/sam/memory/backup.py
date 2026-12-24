@@ -58,6 +58,7 @@ from sam.memory.crypto import (
     require_hmac,
     restrict_envelope_permissions,
     unwrap_backup_dek,
+    validate_new_backup_passphrase,
     verify_hmac,
 )
 from sam.memory.database import MemoryDatabase
@@ -783,8 +784,7 @@ def create_backup(
     crash_hook: CrashHook | None = None,
 ) -> BackupResult:
     """Create, verify, and atomically publish an independently encrypted snapshot pair."""
-    if not isinstance(passphrase, str) or not passphrase:
-        raise MemoryBackupError("Backup passphrase must be a non-empty string.")
+    validate_new_backup_passphrase(passphrase)
     if db.pending_delete_ids():
         raise MemoryBackupError("Pending deletions exist; run reconcile() before backup.")
 
@@ -839,6 +839,8 @@ def create_backup(
                     privacy_level=rec.privacy_level,
                     memory_id=rec.memory_id,
                     reject_secret_like=False,
+                    created_at=rec.created_at,
+                    updated_at=rec.updated_at,
                 )
                 vec = vectors.get(rec.memory_id, expected_payload_hmac=rec.payload_hmac)
                 s_vec.insert(
@@ -855,6 +857,7 @@ def create_backup(
                             rel["source_id"],
                             rel["target_id"],
                             rel["relation_type"],
+                            created_at=rel["created_at"],
                         )
             s_db.checkpoint()
             s_vec.checkpoint()
