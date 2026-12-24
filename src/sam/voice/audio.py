@@ -152,7 +152,11 @@ class Microphone:
         if stream is None:
             return
         stalled = time.monotonic() - self._last_audio > STALL_TIMEOUT_S
-        if stalled or not stream.active:
+        try:
+            active = bool(stream.active)
+        except _sounddevice().PortAudioError:  # The device is gone.
+            active = False
+        if stalled or not active:
             self.cancel()
             raise AudioDeviceError("The microphone stopped responding; the recording was dropped.")
 
