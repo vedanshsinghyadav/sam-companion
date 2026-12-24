@@ -60,6 +60,28 @@ def test_a_full_cycle_reports_every_state() -> None:
     assert seen == FULL_CYCLE
 
 
+def test_changes_made_by_the_listener_are_reported_in_order() -> None:
+    seen: list[ActivationState] = []
+
+    def listen(state: ActivationState) -> None:
+        if state is S.STANDBY:
+            controller.to(S.MUTED)
+        seen.append(state)
+
+    controller = ActivationController(cooldown_s=0, on_change=listen)
+    controller.to(S.STANDBY)
+    assert seen == [S.STANDBY, S.MUTED]
+
+
+def test_a_change_can_be_announced_later() -> None:
+    seen: list[ActivationState] = []
+    controller = ActivationController(cooldown_s=0, on_change=seen.append)
+    assert controller.try_to(S.STANDBY, announce=False)
+    assert seen == []
+    controller.announce()
+    assert seen == [S.STANDBY]
+
+
 @pytest.mark.parametrize("state", [s for s in S if s not in (S.DISABLED, S.MUTED)])
 def test_mute_and_stop_work_from_every_active_state(state: ActivationState) -> None:
     assert _at(state).try_to(S.MUTED)
