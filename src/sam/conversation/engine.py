@@ -6,6 +6,8 @@ Rules enforced here:
 - Sessions never share anything.
 - One answer at a time. A new message stops the previous answer.
 - A model only returns text. Nothing it writes is executed.
+- How a message sounds is a guess. It changes the tone of an answer and is then forgotten.
+- Any model gets the same rules about who SAM is, and they come after the chosen mode.
 """
 
 from __future__ import annotations
@@ -16,15 +18,25 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
+from sam.companion.adapt import CAREFUL_FOR, CompanionSettings, advice, delivery, general_advice
+from sam.companion.cues import Reading, in_crisis, read_cues
+from sam.companion.modes import BUILT_IN, Mode, all_modes, requested_mode, style_for
 from sam.conversation.errors import (
     ConversationError,
     ConversationInputError,
     ModelError,
     ModelUnavailableError,
 )
-from sam.conversation.intents import Intent, Understood, confirmation, understand
+from sam.conversation.intents import (
+    EVERYTHING_RE,
+    Intent,
+    Understood,
+    confirmation,
+    understand,
+)
 from sam.conversation.interfaces import Cancellation, ChatModel, GenerationLimits, Message
 from sam.conversation.phrases import say
 from sam.conversation.prompt import (
@@ -33,9 +45,9 @@ from sam.conversation.prompt import (
     reply_language,
     requested_language,
 )
-from sam.conversation.recall import MAX_NOTE_CHARS, MemoryLink, is_secret
+from sam.conversation.recall import FEELING, MAX_NOTE_CHARS, MemoryLink, is_secret, kind_of
 from sam.conversation.reply import Reply
-from sam.conversation.session import Session, estimate_tokens
+from sam.conversation.session import Session, estimate_tokens, window
 from sam.conversation.text import without_thinking
 from sam.core.language import Language, detect_language
 from sam.personality.loader import PersonalityConstitution
@@ -55,6 +67,7 @@ class EngineSettings:
     next_wait_s: float = 20.0
     idle_s: float = 1800.0
     mode: str = "companion"
+    companion: CompanionSettings = field(default_factory=CompanionSettings)
     style: dict[str, Any] = field(
         default_factory=lambda: {
             "language_mix": "mirror",
@@ -84,6 +97,7 @@ class ConversationEngine:
         self._constitution = constitution
         self.memory = memory or MemoryLink(None)
         self.settings = settings or EngineSettings()
+        self.modes = all_modes(self.settings.companion.custom_modes)
         self._clock = clock
         self._lock = threading.RLock()
         self._active: Reply | None = None
@@ -94,6 +108,43 @@ class ConversationEngine:
 
     def new_session(self) -> Session:
         return Session(idle_s=self.settings.idle_s, clock=self._clock)
+
+    def mode_of(self, session: Session) -> Mode:
+        """The mode of this conversation: chosen in it, else from the settings."""
+        for name in (session.mode, self.settings.mode):
+            if name in self.modes:
+                return self.modes[name]
+        return BUILT_IN["companion"]
+
+    def _instructions(
+        self,
+        mode: Mode,
+        language: Language,
+        *,
+        spoken: bool,
+        about_user: Sequence[str] = (),
+        topic: str = "",
+        notes: Sequence[str] = (),
+        brief: bool = False,
+    ) -> str:
+        """The one place that builds SAM's instructions, so that no path forgets a rule.
+
+        `brief` leaves out what only shapes the tone, to make room for a very long message.
+        """
+        return build_system_prompt(
+            self._constitution,
+            mode=mode.name,
+            manner=mode.manner,
+            feelings=general_advice(self.settings.companion),
+            brief=brief,
+            style=style_for(mode, self.settings.style),
+            address=self.settings.companion.address,
+            language=language,
+            spoken=spoken,
+            topic=topic,
+            memories=notes,
+            about_user=about_user,
+        )
 
     # Readiness
 
@@ -136,21 +187,20 @@ class ConversationEngine:
                 "mirror" if choice else str(self.settings.style["language_mix"]),
                 spoken=True,
             )
-            system = build_system_prompt(
-                self._constitution,
-                mode=self.settings.mode,
-                style=self.settings.style,
-                language=language,
-                spoken=True,
-            )
-            budget = self.settings.context_tokens - self.settings.max_reply_tokens
-            budget -= estimate_tokens(system) + _NEXT_MESSAGE_TOKENS
-            messages = [Message("system", system), *session.window(budget)]
-            if messages[-1].role != "user":
-                messages.append(Message("user", "…"))
+            mode = self.mode_of(session)
+            earlier = list(session.messages)
             cancelled = Cancellation()
 
             def run() -> None:
+                # Reading encrypted notes may take a moment, so it is not done by the caller.
+                system = self._instructions(
+                    mode, language, spoken=True, about_user=self.memory.about_user()
+                )
+                budget = self.settings.context_tokens - self.settings.max_reply_tokens
+                budget -= estimate_tokens(system) + _NEXT_MESSAGE_TOKENS
+                messages = [Message("system", system), *window(earlier, budget)]
+                if messages[-1].role != "user":
+                    messages.append(Message("user", "…"))
                 limits = GenerationLimits(1, 0.0, self.settings.context_tokens, _WARM_UP_S)
                 with suppress(ConversationError):  # The real request reports it.
                     model = next((m for m in self.models if m.problem() is None), None)
@@ -178,14 +228,10 @@ class ConversationEngine:
             session.touch()
             language = self._choose_language(session, text, spoken=spoken)
             understood = understand(text)
-            fixed = self._fixed_answer(session, text, understood, language)
+            session.mood.hear(self._read(text))
+            fixed = self._fixed_answer(session, text, understood, language, spoken=spoken)
             if fixed is not None:
-                answer, note = fixed
-
-                def delivered() -> None:  # Only a question that was heard can get a yes.
-                    if note:
-                        session.ask_to_remember(note)
-
+                answer, delivered = fixed  # Only a question that was heard can get a yes.
                 reply = self._start(
                     session, text, language, lambda _r, _c: iter([answer]), delivered=delivered
                 )
@@ -195,6 +241,12 @@ class ConversationEngine:
                 reply = self._start_model(session, text, understood, language, spoken=spoken)
             self._active = reply
             return reply
+
+    def _read(self, text: str) -> Reading:
+        """Notice how the message sounds. Danger is noticed even if that is turned off."""
+        if self.settings.companion.notice_feelings:
+            return read_cues(text)
+        return Reading(crisis=in_crisis(text))
 
     def _choose_language(self, session: Session, text: str, *, spoken: bool) -> Language:
         heard = detect_language(text)
@@ -212,39 +264,109 @@ class ConversationEngine:
         return language
 
     def _fixed_answer(
-        self, session: Session, text: str, understood: Understood, language: Language
-    ) -> tuple[str, str] | None:
+        self,
+        session: Session,
+        text: str,
+        understood: Understood,
+        language: Language,
+        *,
+        spoken: bool,
+    ) -> tuple[str, Callable[[], None]] | None:
         """Answer without a model where the result must not depend on one.
 
-        Returns the answer and, if it asks whether to remember something, the exact note.
+        Returns the answer, and what to do once the user has received all of it.
         """
+        if session.mood.reading.crisis and not session.mood.help_told:
+            session.take_to_remember()
+            session.take_to_forget()
+
+            def told() -> None:
+                session.mood.help_told = CAREFUL_FOR
+
+            helpline, emergency = ("1 4 4 1 6", "1 1 2") if spoken else ("14416", "112")
+            return say("crisis", language, helpline=helpline, emergency=emergency), told
+        return self._memory_answer(session, text, understood, language) or self._own_answer(
+            session, text, understood, language
+        )
+
+    def _own_answer(
+        self, session: Session, text: str, understood: Understood, language: Language
+    ) -> tuple[str, Callable[[], None]] | None:
+        if understood.intent is Intent.RESET:
+            session.clear()
+            return say("reset", language), _nothing
+        if understood.intent is Intent.IDENTITY:
+            return say("identity", language), _nothing
+        if understood.intent is Intent.MODEL:
+            in_use = next((m.name for m in self.models if m.problem() is None), "–")
+            return say("model", language, note=in_use), _nothing
+        if name := requested_mode(text, self.modes.values()):
+            session.mode = name
+            return say("mode", language, note=self.modes[name].title), _nothing
+        if understood.needs_context and not session.has_answers:
+            return say("about_what", language), _nothing
+        return None
+
+    def _memory_answer(
+        self, session: Session, text: str, understood: Understood, language: Language
+    ) -> tuple[str, Callable[[], None]] | None:
+        def remember_later(note: str) -> Callable[[], None]:
+            return lambda: session.ask_to_remember(note)
+
+        memory_id, saved_note = session.take_to_forget()
+        if memory_id:
+            choice = confirmation(text)
+            if choice == "yes":
+                done = self.memory.forget(memory_id)
+                return say("forgotten" if done else "failed", language), _nothing
+            if choice == "no":
+                return say("not_forgotten", language), _nothing
+            if choice == "unclear":
+                again = partial(session.ask_to_forget, memory_id, saved_note)
+                return say("confirm_forget", language, note=saved_note), again
         if waiting := session.take_to_remember():
             choice = confirmation(text)
             if choice == "yes":
                 saved = self.memory.save(waiting)
-                return say("saved" if saved.ok else saved.reason, language), ""
+                return say("saved" if saved.ok else saved.reason, language), _nothing
             if choice == "no":
-                return say("not_saved", language), ""
+                return say("not_saved", language), _nothing
             if choice == "unclear" and understood.intent is not Intent.REMEMBER:
-                return say("confirm", language, note=waiting), waiting
-        if understood.intent is Intent.RESET:
-            session.clear()
-            return say("reset", language), ""
+                return say("confirm", language, note=waiting), remember_later(waiting)
         if understood.intent is Intent.REMEMBER:
-            return self._ask_to_remember(session, understood.detail, language)
+            answer, note = self._ask_to_remember(session, understood.detail, language)
+            return answer, remember_later(note) if note else _nothing
+        if understood.intent is Intent.FORGET:
+            return self._ask_to_forget(session, understood.detail, language)
         if understood.intent is Intent.RECALL:
             state = self.memory.available()
             if state != "ready":
-                return say(state, language), ""
+                return say(state, language), _nothing
             notes = self.memory.everything()
             if notes is None:
-                return say("failed", language), ""
+                return say("failed", language), _nothing
             if not notes:
-                return say("no_notes", language), ""
-            return say("notes", language, note="; ".join(notes)), ""
-        if understood.needs_context and not session.has_answers:
-            return say("about_what", language), ""
+                return say("no_notes", language), _nothing
+            return say("notes", language, note="; ".join(notes)), _nothing
         return None
+
+    def _ask_to_forget(
+        self, session: Session, what: str, language: Language
+    ) -> tuple[str, Callable[[], None]]:
+        state = self.memory.available()
+        if state != "ready":
+            return say(state, language), _nothing
+        if EVERYTHING_RE.fullmatch(what):
+            return say("forget_all", language), _nothing
+        found = self.memory.find(what)
+        if found is None:
+            return say("failed", language), _nothing
+        memory_id, note = found
+        if not memory_id:
+            return say("nothing_to_forget", language), _nothing
+        return say("confirm_forget", language, note=note), partial(
+            session.ask_to_forget, memory_id, note
+        )
 
     def _ask_to_remember(
         self, session: Session, note: str, language: Language
@@ -261,7 +383,8 @@ class ConversationEngine:
             return say("secret", language), ""
         if len(note) > MAX_NOTE_CHARS:
             return say("too_long", language), ""
-        return say("confirm", language, note=note), note
+        question = "confirm_feeling" if kind_of(note) == FEELING else "confirm"
+        return say(question, language, note=note), note
 
     def _start_model(
         self,
@@ -277,30 +400,42 @@ class ConversationEngine:
         if understood.intent is Intent.TALK or not session.topic:
             session.topic = text[:_MAX_TOPIC_CHARS]
         settings = self.settings
+        mode = self.mode_of(session)
+        note = advice(session.mood, settings.companion)
+        careful = session.mood.in_danger
 
         def produce(reply: Reply, cancelled: Cancellation) -> Iterator[str]:
-            notes = self.memory.recall(f"{topic} {text}".strip())
-            reply.memories_used = len(notes)
+            about_user = self.memory.about_user()
+            found = self.memory.recall(f"{topic} {text}".strip())
+            notes = [n for n in found if n not in about_user]
+            reply.memories_used = len(notes) + len(about_user)
 
             def instructions(topic: str) -> str:
-                return build_system_prompt(
-                    self._constitution,
-                    mode=settings.mode,
-                    style=settings.style,
-                    language=language,
+                return self._instructions(
+                    mode,
+                    language,
                     spoken=spoken,
+                    about_user=about_user,
                     topic=topic,
-                    memories=notes,
+                    notes=notes,
                 )
 
             system = instructions(topic)
             rule = f"\n\n({language_rule(language)})"
+            if note:  # The language rule stays last, because a small model follows that best.
+                rule = f"\n\n({note}){rule}"
             budget = settings.context_tokens - settings.max_reply_tokens
+            brief = estimate_tokens(text) > budget - estimate_tokens(system + rule)
+            if brief:  # The message matters more than notes and tone. Who SAM is always stays.
+                reply.memories_used = 0
+                system = self._instructions(mode, language, spoken=spoken, brief=True)
+                if not careful:
+                    rule = f"\n\n({language_rule(language)})"
             budget -= estimate_tokens(system + rule)
             if estimate_tokens(text) > budget:
                 raise ConversationInputError("The message is too long for the language model.")
             recent = session.window(budget)
-            if any(topic in m.text for m in recent if m.role == "user"):
+            if not brief and any(topic in m.text for m in recent if m.role == "user"):
                 system = instructions("")  # The model can see it, and judge better than a rule.
             newest = replace(recent[-1], text=recent[-1].text + rule)
             messages = [Message("system", system), *recent[:-1], newest]
@@ -355,6 +490,7 @@ class ConversationEngine:
             first_wait_s=self.settings.first_wait_s,
             next_wait_s=self.settings.next_wait_s,
             language=language,
+            delivery=delivery(session.mood, self.settings.companion),
         )
         box.append(reply)
         ready.set()
@@ -430,6 +566,10 @@ class ConversationEngine:
             warming[0].join()
         for model in self.models:
             model.unload()
+
+
+def _nothing() -> None:
+    pass
 
 
 def _clean(text: str) -> str:
