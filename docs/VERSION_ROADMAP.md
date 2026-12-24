@@ -14,6 +14,8 @@
 
 ## High-Level Eras (`V1`–`V100`)
 
+> **Changed order (2026-12-24):** Voice (`V4`), wake word (`V5`), and the conversation engine with a local AI model (`V6`) were moved forward by the user's assignments. They come from eras 3 and 4 below. The rest of the table has not been replanned yet.
+
 | Era | Versions | Theme | Core Outcome | Key Open Decisions Needed |
 |---|---|---|---|---|
 | **1. Core & Memory Foundation** | `V1`–`V5` (`v0.1.0`–`v0.5.0`) | Trustworthy Skeleton & Memory | Separated repo, Python 3.12 env, config+atomic writes, core lifecycle, registry (`V2`), **encrypted local Memory Foundation (`V3`)**, resource/network policy engine (`V4`), full config backup/restore & baseline hardening (`V5`) | `OQ-01`, `OQ-02`, `OQ-09`, `OQ-10`, `OQ-12` |
