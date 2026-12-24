@@ -21,6 +21,7 @@ Real answers and real-voice conversations have not been evaluated yet. See the [
 
 ### Changed
 - "Nothing was heard after the wake phrase" is now shown instead of silently returning to standby.
+- **Faster answers by voice:** Whisper looks at about 10 s of sound instead of always 30 s, and recognition starts during the pause at the end of a message. In a simulated conversation SAM began to speak after about 3 s instead of 9 s.
 - Both speech models stay in memory during a conversation if enough RAM is free.
 
 ## [Unreleased] — V5 Wake Word & Voice Activation
