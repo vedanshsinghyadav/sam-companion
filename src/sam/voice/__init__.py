@@ -82,6 +82,7 @@ def create_standby(
             language=None if language == "auto" else language,
             follow_up_s=follow_up_s,
             barge_in=barge_in,
+            speak=bool(wake.get("speak_reply", True)),
         ),
         reply=reply,
         on_problem=on_problem,

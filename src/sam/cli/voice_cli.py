@@ -251,7 +251,6 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
         raise VoiceInputError("--seconds must be between 1 and 86400.")
     if not _interactive() and args.seconds is None:
         raise VoiceInputError("Without a terminal, --seconds is required to limit standby.")
-    speak = bool(app.config.get("voice", {}).get("wake", {}).get("speak_reply", True))
     activations = 0
     failure: list[BaseException] = []
 
@@ -277,12 +276,7 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
             answer = _NO_ANSWER[heard.language]
         if isinstance(answer, str):
             _notice(f"SAM: {answer}")
-            return answer if speak else None
-        if speak:
-            return answer
-        shown = list(answer.sentences())  # Shown on the screen only.
-        answer.close(shown, complete=True)
-        return None
+        return answer
 
     session = app.create_standby(reply=reply, on_change=on_change, on_problem=warn)
 
