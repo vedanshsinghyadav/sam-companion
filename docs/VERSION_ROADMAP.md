@@ -14,8 +14,6 @@
 
 ## High-Level Eras (`V1`–`V100`)
 
-> **Changed order (2026-12-24):** Voice (`V4`), wake word (`V5`), and the conversation engine with a local AI model (`V6`) were moved forward by the user's assignments. They come from eras 3 and 4 below. The rest of the table has not been replanned yet.
-
 | Era | Versions | Theme | Core Outcome | Key Open Decisions Needed |
 |---|---|---|---|---|
 | **1. Core & Memory Foundation** | `V1`–`V5` (`v0.1.0`–`v0.5.0`) | Trustworthy Skeleton & Memory | Separated repo, Python 3.12 env, config+atomic writes, core lifecycle, registry (`V2`), **encrypted local Memory Foundation (`V3`)**, resource/network policy engine (`V4`), full config backup/restore & baseline hardening (`V5`) | `OQ-01`, `OQ-02`, `OQ-09`, `OQ-10`, `OQ-12` |
@@ -45,6 +43,7 @@
 | **V4 (`v0.4.0`)** | **Voice input & output foundation** (moved here from Era 5): push-to-talk microphone, offline Hindi/English recognition, stoppable speech, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md) | In development |
 | **Not scheduled** (was V4) | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |
 | **V5 (`v0.5.0`)** | **Wake word & voice activation** (offline phrases, standby, mute, activation states), see [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md) | In development |
+| **V6 (`v0.6.0`)** | **Conversation engine** (moved here from Era 4): local AI model, context, follow-ups, interruptions, memory with consent, see [V6_CONVERSATION_DESIGN.md](V6_CONVERSATION_DESIGN.md) | In development |
 | **Not scheduled** (was V5) | Full configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + Era 1 hardening & `OQ-10` baseline lock | Planned |
 
 ---
