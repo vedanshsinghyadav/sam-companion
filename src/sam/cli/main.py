@@ -12,6 +12,7 @@ from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
 from sam.cli.chat_cli import add_chat_subparser, handle_chat_command
+from sam.cli.companion_cli import add_companion_subparser, handle_companion_command
 from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
 from sam.cli.voice_cli import add_voice_subparser, handle_voice_command
 from sam.core.app import SamApp
@@ -85,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_memory_subparser(sub)
     add_voice_subparser(sub)
     add_chat_subparser(sub)
+    add_companion_subparser(sub)
     return parser
 
 
@@ -240,6 +242,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if cmd == "chat":
             return handle_chat_command(app, args, emit=_emit)
+
+        if cmd == "companion":
+            return handle_companion_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2
