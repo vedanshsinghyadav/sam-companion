@@ -181,3 +181,4 @@ No unapproved decisions have been invented. Every item below stays **open** unti
 - [x] **V1 (`v0.1.0`) Foundation:** Released (`85e5f7f`, `51/51` tests pass, `89%` coverage).
 - [x] **V2 (`v0.2.0`) Module Intelligence & Reliability:** Released (`a13b2ec`, `67/67` tests pass, `89%` coverage).
 - [x] **V3 (`v0.3.0`) Milestone 1:** Branch `version/v003-memory`, approved design ([V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)), `.gitignore` hardening, and `cryptography` dependency verified.
+- [x] **V3 (`v0.3.0`) Encrypted Memory Foundation:** Released (`e7fb27a`); recovery and privacy fixes in `v0.3.1` ([report](releases/V003_1_RELEASE_REPORT.md)).
