@@ -1,0 +1,89 @@
+"""The link to SAM's encrypted memory (V3): approved notes in, nothing out without a yes."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from sam.core.errors import SamError
+from sam.memory.manager import MemoryManager
+from sam.memory.models import MemoryPayload, MemoryRecord, contains_secret_like_material
+
+logger = logging.getLogger("sam.conversation")
+
+MAX_NOTE_CHARS = 300
+_MIN_SCORE = 0.2
+
+
+@dataclass(frozen=True, slots=True)
+class Saved:
+    ok: bool
+    reason: str = ""  # `incognito`, `not_set_up`, `secret`, or `failed`.
+
+
+class MemoryLink:
+    """Reads only notes the user approved, never those marked sensitive.
+
+    A memory problem never stops a conversation: SAM then answers without her notes.
+    """
+
+    def __init__(self, manager: MemoryManager | None, *, enabled: bool = True) -> None:
+        self._manager = manager
+        self._enabled = enabled
+
+    def available(self) -> str:
+        """Return `ready`, or why memory is not used. Creates and unlocks nothing."""
+        if self._manager is None or not self._enabled:
+            return "off"
+        if self._manager.incognito:
+            return "incognito"
+        if not self._manager.is_open and not self._manager.envelope_path.is_file():
+            return "not_set_up"
+        return "ready"
+
+    def recall(self, query: str, *, limit: int = 3) -> list[str]:
+        if self.available() != "ready" or self._manager is None:
+            return []
+        try:
+            found = self._manager.search(query, top_k=limit * 3, min_score=_MIN_SCORE)
+        except (SamError, OSError) as exc:
+            logger.warning("Memory could not be read (%s).", type(exc).__name__)
+            return []
+        return _notes(result.record for result in found if result.lexical_score > 0)[:limit]
+
+    def everything(self, *, limit: int = 10) -> list[str] | None:
+        """Return notes to show to the user, or None if memory cannot be read."""
+        if self.available() != "ready" or self._manager is None:
+            return None
+        try:
+            return _notes(self._manager.list_active(limit=limit * 3))[:limit]
+        except (SamError, OSError) as exc:
+            logger.warning("Memory could not be read (%s).", type(exc).__name__)
+            return None
+
+    def save(self, text: str) -> Saved:
+        """Store one note. Call this only after the user said yes to exactly this text."""
+        state = self.available()
+        if state != "ready" or self._manager is None:
+            return Saved(False, state)
+        if contains_secret_like_material(text):
+            return Saved(False, "secret")
+        try:
+            self._manager.create(
+                MemoryPayload(text=text, category="conversation", source="conversation"),
+                tier="long_term",
+                user_approved=True,
+            )
+        except (SamError, OSError) as exc:
+            logger.warning("Memory could not be saved (%s).", type(exc).__name__)
+            return Saved(False, "failed")
+        return Saved(True)
+
+
+def _notes(records: Iterable[MemoryRecord]) -> list[str]:
+    return [
+        record.payload.text[:MAX_NOTE_CHARS]
+        for record in records
+        if record.user_approved and record.privacy_level == "private"
+    ]
