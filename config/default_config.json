@@ -37,7 +37,8 @@
     "resources": { "enabled": true },
     "diagnostics": { "enabled": true },
     "memory": { "enabled": true },
-    "voice": { "enabled": true }
+    "voice": { "enabled": true },
+    "conversation": { "enabled": true }
   },
   "memory": {
     "required": false,
@@ -74,5 +75,19 @@
       "speak_reply": true,
       "phrases": {}
     }
+  },
+  "conversation": {
+    "models": ["gemma-4-e4b"],
+    "own_server": null,
+    "context_tokens": 4096,
+    "max_reply_tokens": 320,
+    "temperature": 0.7,
+    "first_wait_seconds": 60,
+    "next_wait_seconds": 20,
+    "session_idle_minutes": 30,
+    "keep_loaded_minutes": 5,
+    "use_memory": true,
+    "follow_up_seconds": 8,
+    "barge_in": "wake_word"
   }
 }
