@@ -365,6 +365,13 @@ class MemoryManager:
                 assert_no_interrupted_restore(self.base_dir)
             # Never reuse in-memory keys the envelope no longer holds.
             if self.envelope_path.exists():
+                if not self._primary_db_has_data():
+                    # SQLite would silently create an empty store here, hiding the loss.
+                    raise MemoryDatabaseError(
+                        "Memory database file is missing or empty although its key exists; "
+                        "refusing to start an empty store. Put memory.sqlite back or restore a "
+                        "backup. To start over, use 'sam memory wipe' and then 'init'."
+                    )
                 if not self._key_manager.matches_envelope_on_disk():
                     self._key_manager.unlock()
             elif self.allow_init:
@@ -391,6 +398,10 @@ class MemoryManager:
                 self._db.close()
                 raise
             self._is_open = True
+
+    def _primary_db_has_data(self) -> bool:
+        """Return False if the primary DB is gone or empty (even a new one has a header)."""
+        return self.primary_db_path.is_file() and self.primary_db_path.stat().st_size > 0
 
     def _needs_rotation_recovery(self) -> bool:
         if len(self._key_manager.available_key_versions) > 1:
@@ -551,7 +562,7 @@ class MemoryManager:
         """
         base_exists = self.base_dir.exists() and self.base_dir.is_dir()
         env_present = base_exists and self.envelope_path.is_file()
-        prim_present = base_exists and self.primary_db_path.is_file()
+        prim_present = base_exists and self._primary_db_has_data()
         vec_present = base_exists and self.vector_db_path.is_file()
 
         interrupted_wipe = False
@@ -578,6 +589,9 @@ class MemoryManager:
         recovery_needed = bool(
             fs_error or interrupted_wipe or restore_artifacts or rot_journal or rot_temps
         )
+
+        # A key without its database (or the reverse) means memories are missing.
+        store_incomplete = env_present != prim_present
 
         verification: dict[str, Any]
         if not verify:
@@ -667,7 +681,9 @@ class MemoryManager:
                     self._db.close()
 
         return {
-            "ok": not recovery_needed and verification["status"] in ("not_checked", "verified"),
+            "ok": not recovery_needed
+            and not store_incomplete
+            and verification["status"] in ("not_checked", "verified"),
             "filesystem": {
                 "base_dir_exists": base_exists,
                 "incognito": self.incognito,
@@ -684,7 +700,7 @@ class MemoryManager:
                 "vector_db_present": vec_present,
             },
             "recovery_artifacts": {
-                "recovery_required": recovery_needed,
+                "recovery_required": recovery_needed or store_incomplete,
                 "interrupted_wipe": interrupted_wipe,
                 "interrupted_restore_artifacts": restore_artifacts,
                 "rotation_journal_present": rot_journal,
