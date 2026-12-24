@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V6 Conversation Engine
+## [0.6.0] — V6 (2026-12-25) — Conversation Engine
 
 Measured with a real model in simulated conversations. One short conversation with a real voice worked; interruptions by a real voice have not been tested. See the [V6 design](docs/V6_CONVERSATION_DESIGN.md).
 
@@ -24,7 +24,13 @@ Measured with a real model in simulated conversations. One short conversation wi
 - **Faster answers by voice:** Whisper looks at about 10 s of sound instead of always 30 s, and recognition starts during the pause at the end of a message. In a simulated conversation SAM began to speak after about 3 s instead of 9 s.
 - Both speech models stay in memory during a conversation if enough RAM is free.
 
-## [Unreleased] — V5 Wake Word & Voice Activation
+### Fixed
+- Pressing `C` or `M` while the microphone is unavailable no longer makes SAM retry without a pause.
+- A speaker that disappears during an answer no longer ends standby.
+- With `speak_reply: false`, `Q`, `C`, and `M` work at once while an answer is being written.
+- A mistake in the config file no longer turns modules back on that you had turned off.
+
+## [0.5.0] — V5 (2026-12-25) — Wake Word & Voice Activation
 
 Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
 
@@ -45,10 +51,6 @@ Tested mostly with synthetic voices and simulated devices. See the [V5 design](d
 - A command with short pauses is recognized as one sentence instead of separate pieces.
 - A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
 - A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
-- Pressing `C` or `M` while the microphone is unavailable no longer makes SAM retry without a pause.
-- A speaker that disappears during an answer no longer ends standby.
-- With `speak_reply: false`, `Q`, `C`, and `M` work at once while an answer is being written.
-- A mistake in the config file no longer turns modules back on that you had turned off.
 - Loud calls are no longer distorted by the amplification for quiet microphones.
 
 ## [0.4.0] — V4 (2026-12-25) — Voice Foundation
