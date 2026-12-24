@@ -139,6 +139,8 @@ Word errors count every spelling difference except a missing nukta dot. An Engli
 - Spoken: `मुझे आज अपना project complete करना है और फिर report submit करनी है।`
 - Recognized: `मुझे आज अज अपना प्रोजेक्त कमपीट करना है और फिर रिपोट सबमित करनी है`
 
+**Pauses inside a sentence.** Pieces cut at short pauses are now joined again unless their languages clearly differ. Letter errors on 28 synthetic sentences with a 0.35 s pause, before and after: Hindi 12% and 6%, English 2% and 0%, Hinglish 37% and 36%. Recordings that switch language kept their result (2–3%) but took about 40% longer.
+
 ### Speech output
 
 | | Kokoro `hf_alpha` | Kokoro `hf_beta` | Piper `priyamvada` |
@@ -160,6 +162,7 @@ Repeat it with `python tools\voice_benchmark.py --out results.json --wav-dir dat
 
 ## Known limits
 
+- **Real Hinglish is not reliable yet.** In the first real test on 2026-12-24, one of three spoken commands kept its meaning. Hinglish is also weak with perfect synthetic sound, so the `small` model itself is the main suspect.
 - **English words in Hinglish come back in Devanagari** and are often misspelled. Review the text before using it.
 - **Hinglish typed in Latin letters** (`kaise ho`) is spoken with English pronunciation. Devanagari sounds better.
 - Only Devanagari and Latin letters can be spoken. Emoji are skipped, and other scripts are refused with a clear message.
