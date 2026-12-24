@@ -1,7 +1,8 @@
-"""`sam voice` commands (SAM V4).
+"""`sam voice` commands (SAM V4 and V5).
 
 Privacy rules:
-- Only `listen` opens the microphone, and it shows RECORDING the whole time.
+- Only `listen` and `standby` open the microphone, and both show it the whole time.
+- `standby` runs only in the foreground, and only after `sam voice wake on`.
 - Audio stays in RAM. Recognized text is shown for review and is never saved or logged.
 - Text to speak comes from a prompt or stdin, never from the command line, because
   command lines end up in shell history.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -18,11 +20,29 @@ from typing import Any
 from sam.cli.memory_cli import _read_stdin_utf8
 from sam.core.app import SamApp
 from sam.voice import VoiceManager
+from sam.voice.activation import ActivationState
 from sam.voice.audio import list_devices
 from sam.voice.errors import VoiceError, VoiceInputError
+from sam.voice.interfaces import Transcript
+from sam.voice.phrases import add_phrase, look_up_sounds, remove_phrase, set_phrase_enabled
 
 EmitFn = Callable[..., None]
 _POLL_S = 0.05
+_KEY_POLL_S = 0.1
+# Spoken until SAM has an AI brain, so the user knows the command was heard.
+_NO_ANSWER = {
+    "hi": "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
+    "en": "I heard you, but I can't answer yet.",
+}
+_STATE_TEXT = {
+    ActivationState.STANDBY: "○ STANDBY — microphone ON, waiting for a wake phrase",
+    ActivationState.LISTENING: "● LISTENING — microphone ON, speak now",
+    ActivationState.PROCESSING: "… Thinking — microphone off",
+    ActivationState.SPEAKING: "♪ Speaking — microphone off",
+    ActivationState.MUTED: "■ MUTED — microphone off; press M to listen again",
+    ActivationState.ERROR: "■ Problem — microphone off",
+    ActivationState.DISABLED: "■ Standby ended — microphone off",
+}
 
 
 def add_voice_subparser(sub: argparse._SubParsersAction[Any]) -> None:
@@ -39,6 +59,34 @@ def add_voice_subparser(sub: argparse._SubParsersAction[Any]) -> None:
         default=None,
         help="Stop by itself after this many seconds (required without a terminal).",
     )
+    st = vsub.add_parser("standby", help="Wait for a wake phrase until you stop it (V5).")
+    st.add_argument(
+        "--seconds",
+        type=float,
+        default=None,
+        help="Stop by itself after this many seconds (required without a terminal).",
+    )
+    wake = vsub.add_parser("wake", help="Change wake-word settings; never opens the microphone.")
+    wsub = wake.add_subparsers(dest="wake_command", required=True)
+    wsub.add_parser("list", help="Show the wake phrases.")
+    wsub.add_parser("on", help="Allow wake-word standby.")
+    wsub.add_parser("off", help="Forbid wake-word standby.")
+    for name, text in (
+        ("enable", "Turn one phrase on."),
+        ("disable", "Turn one phrase off."),
+        ("remove", "Delete a phrase you added."),
+    ):
+        wsub.add_parser(name, help=text).add_argument("name")
+    ad = wsub.add_parser("add", help="Add a phrase; it stays off until you enable it.")
+    ad.add_argument("name", help="Short name, such as hey_friend.")
+    ad.add_argument("--text", help="The phrase in English letters; default: the name.")
+    ad.add_argument(
+        "--sounds",
+        action="append",
+        help="ARPAbet sounds, such as 'HH EY1 F R EH1 N D'. Repeat for more pronunciations. "
+        "Not needed for English words.",
+    )
+    ad.add_argument("--threshold", type=float, default=0.1, help="Higher is stricter.")
     sp = vsub.add_parser("say", help="Speak text offline; press Enter to stop.")
     sp.add_argument("--text-stdin", action="store_true", help="Read the text from stdin.")
 
@@ -51,19 +99,23 @@ def _interactive() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
 
-def _enter_pressed() -> bool:
-    """Check for Enter without blocking, so time limits and errors still work."""
+def _keys_pressed() -> str:
+    """Return the keys typed so far without blocking, so time limits and errors still work."""
     if sys.platform != "win32" or not _interactive():
-        return False
+        return ""
     import msvcrt
 
-    pressed = False
+    keys = ""
     while msvcrt.kbhit():
         key = msvcrt.getwch()
         if key == "\x03":
             raise KeyboardInterrupt
-        pressed = pressed or key in "\r\n"
-    return pressed
+        keys += key
+    return keys
+
+
+def _enter_pressed() -> bool:
+    return any(key in "\r\n" for key in _keys_pressed())
 
 
 def _require_voice(app: SamApp) -> VoiceManager:
@@ -158,6 +210,100 @@ def _say(mgr: VoiceManager, args: argparse.Namespace) -> dict[str, Any]:
     return {"ok": True, "finished": finished, "voice": mgr.tts.model_name}
 
 
+def _wake(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
+    command = str(args.wake_command)
+    saved = app.config.get("voice", {}).get("wake", {}).get("phrases", {})
+    if command in ("on", "off"):
+        app.save_wake_config({"enabled": command == "on"})
+    elif command == "add":
+        text = (args.text or args.name.replace("_", " ")).strip()
+        sounds = args.sounds
+        if not sounds:
+            models = app.paths.data_dir / "models" / "voice" / "wake"
+            try:
+                found = look_up_sounds(text, models)
+            except FileNotFoundError:
+                found = None
+            if found is None:
+                raise VoiceInputError(
+                    f"SAM does not know how '{text}' sounds. Spell it with --sounds; "
+                    "see docs/V5_WAKE_WORD_DESIGN.md."
+                )
+            sounds = [found]
+        sounds = [" ".join(s.upper().split()) for s in sounds]
+        app.save_wake_config(
+            {"phrases": add_phrase(saved, args.name, text, sounds, args.threshold)}
+        )
+    elif command == "remove":
+        app.save_wake_config({"phrases": remove_phrase(saved, args.name)})
+    elif command in ("enable", "disable"):
+        app.save_wake_config(
+            {"phrases": set_phrase_enabled(saved, args.name, command == "enable")}
+        )
+    return {"ok": True} | app.wake_status()
+
+
+def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
+    """Run standby on a worker thread while this one watches the keyboard."""
+    if args.seconds is not None and not 1 <= args.seconds <= 86_400:
+        raise VoiceInputError("--seconds must be between 1 and 86400.")
+    if not _interactive() and args.seconds is None:
+        raise VoiceInputError("Without a terminal, --seconds is required to limit standby.")
+    speak = bool(app.config.get("voice", {}).get("wake", {}).get("speak_reply", True))
+    activations = 0
+    failure: list[BaseException] = []
+
+    def on_change(state: ActivationState) -> None:
+        nonlocal activations
+        activations += state is ActivationState.WAKE_DETECTED
+        if state in _STATE_TEXT:
+            _notice(_STATE_TEXT[state])
+
+    def reply(heard: Transcript) -> str | None:
+        _notice(f"You said: {heard.text}")
+        answer = app.submit_text(heard.text, source="wake_word") or _NO_ANSWER[heard.language]
+        _notice(f"SAM: {answer}")
+        return answer if speak else None
+
+    session = app.create_standby(
+        reply=reply, on_change=on_change, on_problem=lambda text: _notice(f"Warning: {text}")
+    )
+
+    def work() -> None:
+        try:
+            session.run()
+        except BaseException as exc:  # Shown by the main thread below.
+            failure.append(exc)
+
+    say = ", ".join(p["say"] for p in app.wake_status()["phrases"] if p["enabled"])
+    _notice(f"Wake phrases: {say}. Keys: M = mute, C = cancel, Q = quit.")
+    started = time.monotonic()
+    worker = threading.Thread(target=work, name="sam-voice-standby", daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            for key in _keys_pressed().lower():
+                if key == "m":
+                    session.unmute() if session.muted else session.mute()
+                elif key == "c":
+                    session.cancel()
+                elif key == "q":
+                    session.stop()
+            if args.seconds and time.monotonic() - started >= args.seconds:
+                session.stop()
+            worker.join(_KEY_POLL_S)
+    finally:
+        session.stop()  # Closes the microphone before anything else, also on Ctrl+C.
+        worker.join()
+    if failure:
+        raise failure[0]
+    return {
+        "ok": True,
+        "activations": activations,
+        "seconds": round(time.monotonic() - started, 1),
+    }
+
+
 def handle_voice_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn) -> int:
     """Run one `sam voice` command."""
     app.start()
@@ -177,7 +323,12 @@ def handle_voice_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn)
                 ]
             title = "Audio Devices"
         elif command == "status":
-            payload, title = _require_voice(app).status(), "SAM Voice Status"
+            payload = _require_voice(app).status() | {"wake_word": app.wake_status()}
+            title = "SAM Voice Status"
+        elif command == "wake":
+            payload, title = _wake(app, args), "Wake Word"
+        elif command == "standby":
+            payload, title = _run_standby(app, args), "Standby"
         elif command == "listen":
             payload, title = _listen(app, _require_voice(app), args), "Heard"
         else:
