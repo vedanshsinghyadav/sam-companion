@@ -181,3 +181,17 @@ def test_the_process_ends_when_sam_crashes(tmp_path: Path) -> None:
         capture_output=True, text=True, timeout=30, check=False,
     )
     assert _gone(int(done.stdout)), done.stderr
+
+
+def test_a_relative_folder_works_although_the_process_runs_elsewhere(
+    make: Make, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    make()  # Writes the model file.
+    monkeypatch.chdir(tmp_path.parent)
+    model = ManagedServerModel("m", Path(tmp_path.name), command=FAKE)
+    try:
+        assert model.model_file.is_absolute()
+        assert model.program.is_absolute()
+        assert _answer(model)
+    finally:
+        model.unload()

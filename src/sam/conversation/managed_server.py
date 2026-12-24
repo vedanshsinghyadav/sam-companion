@@ -60,6 +60,7 @@ class ManagedServerModel:
     ) -> None:
         self.name = name
         self._paused = paused  # Why this model may not be used now, for example gaming mode.
+        models_dir = models_dir.resolve()  # The process runs in another folder.
         self.program = models_dir / SERVER_DIR / _PROGRAM
         self.model_file = models_dir / f"{name}.gguf"
         self._context_tokens = context_tokens
