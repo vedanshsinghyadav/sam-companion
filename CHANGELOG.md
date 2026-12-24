@@ -8,7 +8,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ## [0.7.0] — V7 (2026-12-25) — Emotional Intelligence & Adaptive Personality
 
-Measured with typed messages and computer-made voices, not yet with a real person. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
+Measured with typed messages and computer-made voices, not yet systematically with real people. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
 
 ### Added
 - **Answers that fit the mood:** SAM notices clear signs of joy, sadness, frustration, worry, confusion, uncertainty, and tiredness in Hindi, English, and Hinglish. She treats them as guesses and stores nothing.

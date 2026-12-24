@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.6.0%20(V6)-blue)
+![Version](https://img.shields.io/badge/version-v0.7.0%20(V7)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -85,9 +85,9 @@ After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM
 
 `sam chat` holds a typed conversation, and `sam voice standby` a spoken one: SAM answers in Hindi, English, or Hinglish, takes follow-up questions without a wake phrase, and can be interrupted. It needs an optional AI model that runs on your computer; nothing is downloaded without your yes. Answers can be wrong, and only one short real-voice conversation has been tried so far; see the [V6 Conversation Design](docs/V6_CONVERSATION_DESIGN.md).
 
-### V7 — Emotional Intelligence (complete, not released yet)
+### V7 — Emotional Intelligence (released in `v0.7.0`)
 
-SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and all this has not been tried by a real person yet; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
+SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and how well her answers fit has not been checked systematically with real people; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
 
 ### Everyday CLI Commands
 
