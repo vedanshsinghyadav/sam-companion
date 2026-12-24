@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,20 @@ MIN_AUDIO_S = 0.3
 SUPPORTED_LANGUAGES = ("hi", "en")
 # All are required: faster-whisper would try to download a missing tokenizer.
 _MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
-_RAM_MB = {"base": 350, "small": 750}  # Measured peaks, rounded up.
+_RAM_MB = {"base": 350, "small": 750, "hinglish": 1_650}  # Measured peaks, rounded up.
+# This model writes Hindi, English, and mixed speech in English letters. It was trained
+# with the language always set to English, so it cannot tell which one was spoken.
+ROMAN_MODEL = "hinglish"
+_ROMAN_MODEL_FILES = (*_MODEL_FILES[:3], "vocabulary.json", "preprocessor_config.json")
+# Common Hindi words that are not also English words.
+_HINDI_WORD_LIST = (
+    "aaj aap aapka aapki aapko abhi accha achha agar aur bahut baje bata batao chahiye chal "
+    "dena diya gaya hai hain hoga hoon hu hun jaldi ka kab kahan kaisa kaise kaisi kal kar "
+    "karna karo kaun ke ki kitna kitne ko kya kyon kyu kyun laana mein mera meri mujhe mujhko "
+    "nahi nahin namaste raha rahe rahi sakta sakte sakti shaam shukriya subah suno tha thi "
+    "toh tum tumhara tumhari wala wali yaar yeh "
+)
+_HINDI_WORDS = frozenset(_HINDI_WORD_LIST.split())
 _DEFAULT_RAM_MB = 2_500
 _MAX_PART_S = 10.0
 _MAX_JOIN_GAP_S = 1.0
@@ -37,6 +51,7 @@ class FasterWhisperStt:
         self.model_name = f"faster-whisper-{model}"
         self.required_ram_mb = _RAM_MB.get(model, _DEFAULT_RAM_MB)
         self._dir = models_dir / self.model_name
+        self._roman = model == ROMAN_MODEL
         self._device = device
         self._compute_type = compute_type
         self._model: Any = None
@@ -51,7 +66,8 @@ class FasterWhisperStt:
             for name in ("numpy", "faster_whisper")
             if importlib.util.find_spec(name) is None
         ]
-        return gaps + [str(self._dir / f) for f in _MODEL_FILES if not (self._dir / f).is_file()]
+        files = _ROMAN_MODEL_FILES if self._roman else _MODEL_FILES
+        return gaps + [str(self._dir / f) for f in files if not (self._dir / f).is_file()]
 
     def load(self) -> None:
         if self._model is not None:
@@ -133,9 +149,14 @@ class FasterWhisperStt:
             condition_on_previous_text=False,
             beam_size=5,
             temperature=0.0,  # Retries took longer and did not improve Hindi.
+            without_timestamps=self._roman,
         )
 
     def _recognize(self, samples: Any, language: str | None) -> tuple[str, str, float]:
+        if self._roman:
+            segments, _ = self._run(samples, "en")
+            text = " ".join(s.text.strip() for s in segments).strip()
+            return text, language or _roman_language(text), 0.0  # No probability is known.
         segments, info = self._run(samples, language)
         chosen, probability = info.language, info.language_probability
         if language is None and chosen not in SUPPORTED_LANGUAGES:
@@ -162,7 +183,8 @@ class FasterWhisperStt:
         spoken = dict.fromkeys(SUPPORTED_LANGUAGES, 0)
         confidence = dict.fromkeys(SUPPORTED_LANGUAGES, 0.0)
         try:
-            for part in self._speech_parts(samples, language):
+            # The Hinglish model needs no cut between languages, so everything may be joined.
+            for part in self._speech_parts(samples, "en" if self._roman else language):
                 text, chosen, probability = self._recognize(part, language)
                 texts.append(text)
                 spoken[chosen] += len(part)
@@ -179,6 +201,12 @@ class FasterWhisperStt:
             elapsed_seconds=round(time.perf_counter() - started, 2),
             model=self.model_name,
         )
+
+
+def _roman_language(text: str) -> str:
+    """Guess whether text in English letters is Hindi, so that SAM can answer in kind."""
+    words = re.findall(r"[a-z]+", text.lower())
+    return "hi" if any(word in _HINDI_WORDS for word in words) else "en"
 
 
 def _samples(clip: AudioClip) -> Any:
