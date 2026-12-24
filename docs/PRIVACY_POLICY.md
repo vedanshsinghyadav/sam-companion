@@ -56,6 +56,7 @@ On modern SSDs/NVMe drives (like the target 1 TB laptop SSD), **wear-leveling** 
 - **Clear visual indicator** whenever the microphone or camera is actively listening/watching.
 - **V4 push-to-talk:** The microphone opens only during `sam voice listen`, after you press Enter. Audio stays in RAM and is dropped after recognition, and the text is never logged or added to memory (see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md#privacy)).
 - **V5 wake word:** Off until you run `sam voice wake on`. While `sam voice standby` runs, the microphone is open and live sound is checked for the wake phrases only. At most 3 seconds are held in RAM. Mute and quit close the microphone, and SAM never opens it again by herself (see [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md#privacy)).
+- **V6 conversation:** After an answer the microphone opens again for 8 seconds for a follow-up. While SAM speaks it stays open so that you can interrupt her; the screen says so, and `conversation.barge_in: "off"` turns it off. Conversations are kept in RAM only and answered by a model on this computer. A note enters encrypted memory only after your yes (see [V6_CONVERSATION_DESIGN.md](V6_CONVERSATION_DESIGN.md#privacy-and-safety)).
 - **Instant stop button / hotkey** plus automatic release when switching to Gaming/Focus Mode or closing SAM.
 - **No silent screenshots or keylogging.** Screen inspection only happens if you explicitly trigger it and approve it through the safety gate.
 
