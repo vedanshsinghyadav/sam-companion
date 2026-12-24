@@ -54,7 +54,7 @@ Run on Windows 11, Python `3.12.10` (`.venv`), `PYTHONPATH=src`, synthetic data 
 | `ruff check src tests` | `All checks passed!` |
 | `bandit -r src -q` | **`0` issues** |
 | `pip-audit` | `No known vulnerabilities found` |
-| `detect-secrets` (7 M8a changed files) | **`0` findings** (`"results": {}`) |
+| `detect-secrets` (8 M8a changed files) | **`0` findings** (`"results": {}`) |
 
 ---
 
@@ -77,7 +77,7 @@ Measured in isolated temporary directories on Windows 11 (`psutil.Process().memo
 Executed in disposable temp directories (zero mutation to active project or real user data):
 - **V1/V2 baseline intact:** `v0.1.0` → `85e5f7f937eee680c77fc80819c60cb9a34c9041`; `v0.2.0` / `main` → `a13b2ec69685269d62d97eb882b5d1152d4ad58f`.
 - **Legacy V2 config compatibility:** `V2_LEGACY_CONFIG_VALID=True` (no `memory` section required).
-- **Independent backup restore into empty directory:** `EMPTY_DIR_RESTORE_OK=True` — restored both DBs + fresh DPAPI `key.envelope` using only the backup passphrase, verified SQLite integrity, exact ID/HMAC correspondence, and decrypted payload contents.
+- **Independent backup restore into empty directory:** `EMPTY_DIR_RESTORE_OK=True` — executed via module-level `sam.memory.backup.restore_backup()`, which restored both DBs + fresh DPAPI `key.envelope` using only the backup passphrase and passed SQLite integrity, exact ID/HMAC correspondence, and payload decryption checks. By contrast, `MemoryManager.restore_backup()` requires an already-open/initialized store; an empty destination must either be initialized first or restored using the module-level helper.
 
 ---
 
