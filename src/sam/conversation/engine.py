@@ -92,11 +92,18 @@ class ConversationEngine:
         return {model.name: model.problem() for model in self.models}
 
     def prepare(self) -> None:
-        """Begin loading the first usable model, because a message is likely soon."""
-        for model in self.models:
-            if model.problem() is None:
-                model.prepare()
-                return
+        """Begin loading the first usable model, because a message is likely soon.
+
+        Returns at once: the first check of the graphics card alone can take seconds.
+        """
+        threading.Thread(target=self._prepare, name="sam-model-prepare", daemon=True).start()
+
+    def _prepare(self) -> None:
+        with self._lock:  # So that nothing is started after `close()`.
+            for model in [] if self._stopped else self.models:
+                if model.problem() is None:
+                    model.prepare()
+                    return
 
     # Answering
 
