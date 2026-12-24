@@ -23,6 +23,7 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 ### Fixed
 - **A-15:** A module that failed to start is now reported as unhealthy.
 - Recognized text made only of spaces now counts as "nothing heard".
+- Wake phrases are heard better with a quiet microphone.
 - A command with short pauses is recognized as one sentence instead of separate pieces.
 
 ## [Unreleased] — V4 Voice Foundation
