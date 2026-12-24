@@ -52,7 +52,7 @@
 
 ## 5. Consent, Incognito & Honest Deletion Guarantees
 
-- **No automatic permanent conversation storage.** `long_term` requires `user_approved = 1`; `short_term` uses `ttl` or `session` (**known gap:** no `24 h` default expiry is applied yet, and `session` rows survive a restart); `incognito=True` blocks all persistence.
+- **No automatic permanent conversation storage.** `long_term` requires `user_approved = 1`; `short_term` uses `ttl` or `session` (`24 h` by default; expired rows are deleted before any read, and `session` rows when the process that wrote them closes memory); `incognito=True` blocks all persistence.
 - **Two-phase delete:** Set `delete_state = 'pending_delete'` (immediately invisible) → delete vector + checkpoint + verify absent → hard-delete SQLite row + checkpoint + verify absent → return `deleted` only when both confirm absence (otherwise `partial`, finished by `reconcile()`).
 - **Five deletion levels:**
   1. Logical deletion (`pending_delete` hiding)
