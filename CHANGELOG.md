@@ -26,7 +26,7 @@ Measured with a real model in simulated conversations. One short conversation wi
 
 ## [Unreleased] — V5 Wake Word & Voice Activation
 
-Tested with synthetic voices and simulated devices only. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
+Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
 
 ### Added
 - **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
@@ -51,7 +51,7 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 - A mistake in the config file no longer turns modules back on that you had turned off.
 - Loud calls are no longer distorted by the amplification for quiet microphones.
 
-## [Unreleased] — V4 Voice Foundation
+## [0.4.0] — V4 (2026-12-25) — Voice Foundation
 
 ### Added
 - **`sam voice listen`:** Records only between two presses of Enter, recognizes Hindi or English offline, then lets you accept, edit, or discard the text. Audio is never saved.

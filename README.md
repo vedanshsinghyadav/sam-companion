@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.3.2%20(V3)-blue)
+![Version](https://img.shields.io/badge/version-v0.5.0%20(V5)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -73,11 +73,11 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam diagnose
 ```
 
-### V4 — Push-to-Talk Voice (in development, not released)
+### V4 — Push-to-Talk Voice (released in `v0.4.0`)
 
 Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, and audio is never saved. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
 
-### V5 — Wake Word (in development, not released)
+### V5 — Wake Word (released in `v0.5.0`)
 
 After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested with synthetic voices only; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
 
@@ -302,7 +302,7 @@ The following conversational activation cues represent SAM's intended wake-word 
 
 `SAM` · `Samriddhi` · `Hey Samriddhi` · `Baby` · `Baccha` · `Sunna` · `Sunooo` · `Yrrrrrrr`
 
-### Actual Repository Status (Implemented vs. In Development vs. Planned)
+### Actual Repository Status (Implemented vs. Planned)
 
 | Voice Capability | Status | Grounding in Repository |
 |---|---|---|
@@ -413,7 +413,7 @@ SAM's security posture is built around practical, verifiable defenses rather tha
 - **Local-first & free-by-default:** Core features operate offline (`modes.network_mode: "offline"`) with zero mandatory paid APIs or mandatory cloud hosting.
 - **Encrypted local data & strict key hygiene:** Sensitive memory records and vector embeddings are encrypted at rest; configuration validation rejects forbidden secret-like keys; no secrets, databases, logs, or personal backups are tracked in Git.
 - **Redacted logging:** `PrivacyRedactionFilter` and `redact_text` (`src/sam/core/logging_setup.py`) scrub tokens, passwords, `Authorization` headers, PEM blocks, passphrases, and private memory content from rotating logs.
-- **No hidden recording or unauthorized transfer:** Microphone access (in development under V4) is strictly explicit and RAM-only; optional cloud services for heavy workloads will require clear disclosure and explicit user authorization.
+- **No hidden recording or unauthorized transfer:** Microphone access is strictly explicit and RAM-only; optional cloud services for heavy workloads will require clear disclosure and explicit user authorization.
 - **Honest limitations:** No software can guarantee absolute security. Normal deletion cannot guarantee physical erasure on SSD/NVMe drives due to wear-leveling; live-only wipes cannot invalidate independently passphrase-wrapped backups or user-copied external files; losing the Windows DPAPI user profile without a valid backup passphrase renders live encrypted memory unrecoverable; decrypted Python strings cannot be guaranteed zero-wiped from process memory; and user-space `os.lstat` checks reduce — but cannot eliminate kernel-level — TOCTOU races.
 
 ---
@@ -469,7 +469,8 @@ SAM follows an incremental, version-based engineering model (`V{N} = v{N // 10}.
 | `v0.3.0` | `e7fb27a40b5caf56d9a7f9821216819b90bbdfc6` | V3 Encrypted Memory Foundation (SQLite + encrypted vector index, rotation, backup, wipe, CLI) | Released |
 | `v0.3.1` | `f26b2e43515f80bf9f76f1f9020f0dcaef263ad9` | V3 recovery, privacy, config/UTF-8 Hindi fixes, `restore-rollback`, stronger backup passphrases | Released |
 | `v0.3.2` | `98c270841b4daa068dea5117ea50bdda1d0c0d7b` | V3 short-term expiry, automatic index rebuild, damage-tolerant reads/backups | Tagged |
-| `feature/v4-voice` / `feature/v5-wake-word` | *(active development)* | Offline push-to-talk voice foundation and subsequent wake-word exploration | In Development / Planned |
+| `v0.4.0` | `fa8e62d6d03325ff7af54bf03fbdac7a48e3eeac` | V4 offline push-to-talk voice: Hindi/English recognition and stoppable speech | Tagged |
+| `v0.5.0` | *(this release)* | V5 offline wake word, standby, mute, and activation states | This release |
 
 ---
 

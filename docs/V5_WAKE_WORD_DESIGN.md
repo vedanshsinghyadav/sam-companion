@@ -1,6 +1,6 @@
 # SAM V5 — Wake Word & Voice Activation
 
-> **Status:** Built on 2026-12-24. Not released.
+> **Status:** Released in `v0.5.0` ([notes](releases/V005_RELEASE_NOTES.md)).
 > **Tested by:** automated tests with simulated audio. All accuracy numbers below come from synthetic voices.
 > **Not verified yet:** most real microphone use (see [Open checks](#open-checks)).
 

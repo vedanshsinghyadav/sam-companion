@@ -1,6 +1,6 @@
 # SAM V5 (`v0.5.0`) — Wake Word & Voice Activation: Release Notes
 
-> **Draft.** Nothing is tagged, pushed, or released. The program still reports `0.3.2`, and V4 is not released either.
+Tested on Windows 11 with Python 3.12: 625 automated tests passed, 3 skipped, 0 failed.
 
 ## What is new
 
@@ -17,15 +17,16 @@ Setup, results, and limits are in the [V5 design](../V5_WAKE_WORD_DESIGN.md).
 - Existing settings and memories work unchanged.
 - It needs one more package (`sherpa-onnx`) and one 33 MB model. Both are optional.
 
-## Must be done before release
+## Not fully tested
 
-1. Finish the V5 [open checks](../V5_WAKE_WORD_DESIGN.md#open-checks) with a real microphone.
-2. Finish the V4 [open checks](../V4_VOICE_DESIGN.md#open-checks).
-3. Approve merging V4 and V5, the version number, the tag, and the push.
+- With a real microphone, one person woke SAM with both phrases. Missed calls and mistaken wake-ups were not counted.
+- An hour of normal use and unplugging the microphone during standby. See the [open checks](../V5_WAKE_WORD_DESIGN.md#open-checks).
 
 ## Known limits
 
 - Loud noise or distance can stop SAM from hearing the phrase.
 - "SAM" woke her by mistake about 1.8 times per hour of non-stop synthetic talk. "Hey Samriddhi" did not.
 - She does not recognize who is speaking.
-- She cannot answer questions until she has an AI brain.
+- She cannot answer questions yet. That comes with `v0.6.0`.
+
+To go back, check out tag `v0.4.0`.
