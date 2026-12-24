@@ -8,7 +8,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ## [Unreleased] — V5 Wake Word & Voice Activation
 
-Tested with synthetic voices and simulated devices only. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
+Tested mostly with synthetic voices and simulated devices. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
 
 ### Added
 - **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
@@ -25,6 +25,10 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 - Recognized text made only of spaces now counts as "nothing heard".
 - Wake phrases are heard better with a quiet microphone.
 - A command with short pauses is recognized as one sentence instead of separate pieces.
+- A late cancel no longer drops the next command, and a short word right after "SAM" is no longer lost.
+- A speaker fault is no longer treated as a microphone fault, and muting works at once even while the wake model is busy.
+- An unplugged microphone is reported as a microphone fault, and one that was cancelled while opening is closed.
+- Loud calls are no longer distorted by the amplification for quiet microphones.
 
 ## [Unreleased] — V4 Voice Foundation
 
