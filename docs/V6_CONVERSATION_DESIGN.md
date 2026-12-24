@@ -172,10 +172,10 @@ Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repea
 | End of a question until SAM speaks, `hinglish` recognition, with a scripted model that starts after 0.3 s | 3.0–3.2 s; the version before early recognition and the shorter window took 9.0–9.4 s in the same test |
 | `hinglish` recognition of one short sentence | 0.9 s instead of 3.7 s on an idle computer; 1.2 s instead of 4.8 s while other programs were busy |
 | Wrong words with the shorter window, computer-made voices | 31 instead of 34 of 166 clean, 37 instead of 35 of 166 with loud noise, 24 and 24 of 101 in long messages |
-| Gemma 4 E4B: first word | median 0.17 s; about 0.8 s if the graphics card was idle, 0.4 s if it was woken before; 7–8 s if the model must load first |
+| Gemma 4 E4B: first word | median 0.17 s; 0.25–0.8 s if the graphics card was idle, 0.1–0.4 s if it was woken before; 7–8 s if the model must load first |
 | Gemma 4 E4B: a whole short answer | 0.4–1.6 s |
 | Gemma 4 E4B: memory | 2.9 GB graphics memory, all freed at the end; 3.2 GB RAM, mostly the model file, which Windows can take back |
-| End of a question until SAM speaks, `hinglish` recognition and Gemma 4 E4B | about 3 s in most of 9 turns, 2.8–4.7 s in all |
+| End of a question until SAM speaks, `hinglish` recognition and Gemma 4 E4B | usually 3–4 s, 2.8–5.7 s over 15 turns; slowest when other programs were busy |
 | Spoken Hindi that the model wrote in English letters, which the voice mispronounces | 0 of 24 answers; 18 of 24 with the first wording of the instruction |
 
 These times come from a simulated conversation: real engines, but a computer-made user and no real room.
