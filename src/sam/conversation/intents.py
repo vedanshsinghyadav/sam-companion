@@ -140,7 +140,7 @@ _LEANING = _exact(
     r"(?:क्यों|कैसे|फिर)(?: (?:है|नहीं|होता है))?",
     r"कौन ?सा (?:ज़्यादा |ज्यादा )?(?:तेज़|तेज|बेहतर|अच्छा|आसान|सस्ता)(?: है)?",
 )
-_CUT_OFF_RE = re.compile(r"(?:\.{3}|…|,|-)\s*$")
+_CUT_OFF_RE = re.compile(r"(?:\.{3}|…|-)\s*$")
 _CONNECTING = _words(
     "and or but because if the an than aur ya lekin kyunki agar और या लेकिन क्योंकि अगर कि"
 )

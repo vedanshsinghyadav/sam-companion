@@ -122,6 +122,7 @@ def test_only_a_plain_yes_is_a_yes(text: str, meaning: str) -> None:
         ("इसका क्या मतलब", False),
         ("Rahul ki", False),
         ("Explain Python.", False),
+        ("Open YouTube,", False),
         ("And?", False),
         ("", False),
     ],
@@ -148,6 +149,25 @@ def test_unfinished_speech(text: str, unfinished: bool) -> None:
 def test_sentences_for_speech(text: str, spoken: list[str]) -> None:
     assert list(sentences([text])) == spoken
     assert list(sentences(text)) == spoken, "the same if it arrives letter by letter"
+
+
+@pytest.mark.parametrize(
+    ("text", "spoken"),
+    [
+        ("Hi, I can help. Bye.", ["Hi, I can help.", "Bye."]),
+        ("It costs 1,500 rupees today.", ["It costs 1,500 rupees today."]),
+        ("Imagine you have a sorted list and you look for one.",
+         ["Imagine you have a sorted list", "and you look for one."]),
+        ("मैं तुम्हारे साथ हूँ, बताओ क्या हुआ।", ["मैं तुम्हारे साथ हूँ,", "बताओ क्या हुआ।"]),
+        ("ठीक है, अगर तुम बहुत सारे heavy software चला रहे हो और RAM कम है।",
+         ["ठीक है,", "अगर तुम बहुत सारे heavy software चला रहे हो", "और RAM कम है।"]),
+        ("That is a good question. One long part, and another part.",
+         ["That is a good question.", "One long part, and another part."]),
+    ],
+)  # fmt: skip
+def test_only_the_first_sentence_is_cut_at_a_pause(text: str, spoken: list[str]) -> None:
+    assert list(sentences([text], quick_start=True)) == spoken
+    assert list(sentences(text, quick_start=True)) == spoken
 
 
 def test_symbols_are_spoken_as_words() -> None:

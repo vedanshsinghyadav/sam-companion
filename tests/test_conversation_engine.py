@@ -121,7 +121,7 @@ def test_a_requested_language_is_used_and_kept() -> None:
     model = FakeModel()
     engine = _engine(model)
     session = engine.new_session()
-    hindi, english = "Reply in natural everyday Hindi, in Devanagari.", "Reply in natural English."
+    hindi, english = "Reply in natural everyday Hindi.", "Reply in natural English."
     for text, expected in (
         ("Explain gravity in Hindi", hindi),  # For this answer only.
         ("What is mass?", english),
@@ -458,3 +458,100 @@ def test_loading_ahead_never_waits_and_never_starts_after_the_end() -> None:
     engine.prepare()
     time.sleep(0.1)
     assert model.loads == before == 1
+
+
+# With a real model
+
+
+def test_the_newest_message_repeats_the_language_and_nothing_else_does() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    _say(engine, session, "mera laptop slow kyun hai?")
+    _say(engine, session, "Explain binary search")
+    texts = [m.text for m in model.seen[-1]]
+    assert texts[1] == "mera laptop slow kyun hai?", "the conversation itself stays as it was"
+    assert texts[-1] == "Explain binary search\n\n(Reply in natural English.)"
+    assert session.messages[-2].text == "Explain binary search"
+
+
+def test_spoken_hindi_is_asked_for_in_the_script_that_the_voice_can_read() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    for text in ("mera laptop slow kyun hai?", "मुझे चाय पसंद है"):
+        with engine.ask(engine.new_session(), text, spoken=True) as reply:
+            list(reply)
+        assert "Write every Hindi word in Devanagari" in model.seen[-1][-1].text
+
+
+def _wait_for(condition: Any) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+
+def test_warming_up_reads_the_conversation_but_leaves_no_trace() -> None:
+    model = FakeModel()
+    engine = _engine(model)
+    session = engine.new_session()
+    _say(engine, session, "Tell me a joke")
+    before = list(session.messages)
+    engine.warm_up(session)
+    _wait_for(lambda: len(model.seen) == 2 and model.ended == 2)
+    assert model.limits[-1].max_tokens == 1
+    assert ("user", "Tell me a joke") in model.turns
+    assert session.messages == before
+
+
+def test_warming_up_never_waits_and_never_disturbs() -> None:
+    class Slow(FakeModel):
+        go_on = threading.Event()
+
+        def problem(self) -> str | None:
+            self.go_on.wait(5)
+            return self.trouble
+
+    model = Slow(ModelError("broke"))
+    engine = _engine(model)
+    started = time.monotonic()
+    for _ in range(3):
+        engine.warm_up(engine.new_session())
+    assert time.monotonic() - started < 1
+    model.go_on.set()
+    _wait_for(lambda: model.ended == 1)
+    model.trouble = "Not installed."
+    engine.warm_up(engine.new_session())
+    engine.close()
+    engine.warm_up(engine.new_session())
+    assert model.ended == 1
+
+
+def test_closing_waits_for_the_warm_up_before_it_frees_the_model() -> None:
+    order: list[str] = []
+
+    class Recording(FakeModel):
+        def stream(self, *args: Any) -> Any:
+            try:
+                yield from super().stream(*args)
+            finally:
+                order.append("ended")
+
+        def unload(self) -> None:
+            order.append("unloaded")
+
+    model = Recording(["a", "b"])
+    model.hold = threading.Event()
+    engine = _engine(model)
+    engine.warm_up(engine.new_session())
+    assert model.waiting.wait(5)
+    engine.close()
+    assert order == ["ended", "unloaded"]
+
+
+def test_the_first_words_are_spoken_before_the_sentence_is_complete() -> None:
+    engine = _engine(FakeModel(["Well my friend, ", "this is a long story, ", "really. Yes."]))
+    with engine.ask(engine.new_session(), "Tell me a story", spoken=True) as reply:
+        assert list(reply.sentences()) == [
+            "Well my friend,", "this is a long story, really.", "Yes."
+        ]  # fmt: skip

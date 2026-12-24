@@ -14,7 +14,8 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sam.conversation.errors import (
@@ -26,7 +27,12 @@ from sam.conversation.errors import (
 from sam.conversation.intents import Intent, Understood, confirmation, understand
 from sam.conversation.interfaces import Cancellation, ChatModel, GenerationLimits, Message
 from sam.conversation.phrases import say
-from sam.conversation.prompt import build_system_prompt, reply_language, requested_language
+from sam.conversation.prompt import (
+    build_system_prompt,
+    language_rule,
+    reply_language,
+    requested_language,
+)
 from sam.conversation.recall import MAX_NOTE_CHARS, MemoryLink, is_secret
 from sam.conversation.reply import Reply
 from sam.conversation.session import Session, estimate_tokens
@@ -58,6 +64,8 @@ class EngineSettings:
         }
     )
 
+_WARM_UP_S = 10.0
+
 
 class ConversationEngine:
     """Creating it loads nothing. `models` are tried in order until one can answer."""
@@ -79,6 +87,7 @@ class ConversationEngine:
         self._lock = threading.RLock()
         self._active: Reply | None = None
         self._stopped = False
+        self._warming: tuple[threading.Thread, Cancellation] | None = None
 
     # Sessions
 
@@ -104,6 +113,46 @@ class ConversationEngine:
                 if model.problem() is None:
                     model.prepare()
                     return
+
+    def warm_up(self, session: Session) -> None:
+        """Let the model read the conversation so far, because a message is about to end.
+
+        A graphics card that was idle needs over half a second to get going. The model writes
+        one word that nobody gets. Returns at once, and does nothing if the engine is busy.
+        """
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            busy = self._warming is not None and self._warming[0].is_alive()
+            if self._stopped or busy or self._active is not None:
+                return
+            session.touch()
+            system = build_system_prompt(
+                self._constitution,
+                mode=self.settings.mode,
+                style=self.settings.style,
+                language=session.language or Language("english"),
+                spoken=True,
+            )
+            budget = self.settings.context_tokens // 2 - estimate_tokens(system)
+            messages = [Message("system", system), *(session.window(budget) or [])]
+            if messages[-1].role != "user":
+                messages.append(Message("user", "…"))
+            cancelled = Cancellation()
+
+            def run() -> None:
+                limits = GenerationLimits(1, 0.0, self.settings.context_tokens, _WARM_UP_S)
+                with suppress(ConversationError):  # The real request reports it.
+                    model = next((m for m in self.models if m.problem() is None), None)
+                    if model is not None and not cancelled:
+                        for _ in model.stream(messages, limits, cancelled):
+                            pass
+
+            thread = threading.Thread(target=run, name="sam-model-warm-up", daemon=True)
+            self._warming = (thread, cancelled)
+            thread.start()
+        finally:
+            self._lock.release()
 
     # Answering
 
@@ -220,7 +269,6 @@ class ConversationEngine:
             notes = self.memory.recall(f"{topic} {text}".strip())
             reply.memories_used = len(notes)
 
-
             def instructions(topic: str) -> str:
                 return build_system_prompt(
                     self._constitution,
@@ -233,13 +281,16 @@ class ConversationEngine:
                 )
 
             system = instructions(topic)
-            budget = settings.context_tokens - settings.max_reply_tokens - estimate_tokens(system)
+            rule = f"\n\n({language_rule(language)})"
+            budget = settings.context_tokens - settings.max_reply_tokens
+            budget -= estimate_tokens(system + rule)
             if estimate_tokens(text) > budget:
                 raise ConversationInputError("The message is too long for the language model.")
             recent = session.window(budget)
             if any(topic in m.text for m in recent if m.role == "user"):
                 system = instructions("")  # The model can see it, and judge better than a rule.
-            messages = [Message("system", system), *recent]
+            newest = replace(recent[-1], text=recent[-1].text + rule)
+            messages = [Message("system", system), *recent[:-1], newest]
             limits = GenerationLimits(
                 max_tokens=settings.max_reply_tokens,
                 temperature=settings.temperature,
@@ -360,6 +411,10 @@ class ConversationEngine:
             self._stopped = True
             if self._active is not None:
                 self._active.close()
+            warming = self._warming
+        if warming is not None:  # Or it could start a model again after the end.
+            warming[1].cancel()
+            warming[0].join()
         for model in self.models:
             model.unload()
 

@@ -29,14 +29,19 @@ _PLAYFULNESS = {
 _REPLY_IN = {
     ("english", False): "Reply in natural English.",
     ("hindi", False): "Reply in natural everyday Hindi written in English letters (Roman Hindi).",
-    ("hindi", True): "Reply in natural everyday Hindi, in Devanagari.",
+    ("hindi", True): (
+        "Reply in natural everyday Hindi. Write every Hindi word in Devanagari, never in "
+        "English letters."
+    ),
     ("hinglish", False): (
         "Reply in natural Hinglish written in English letters, mixing Hindi and English "
         "the way young Indians talk."
     ),
     ("hinglish", True): (
-        "Reply in natural everyday Hindi in Devanagari, and keep common English words "
-        "in English letters."
+        # Tested wording: asking for a mix as well brought back Hindi in English letters.
+        "Reply in natural everyday Hindi. Write every Hindi word in Devanagari, like "
+        "यह बहुत अच्छा है, and never in English letters. Only English words may be in English "
+        "letters."
     ),
 }
 
@@ -108,7 +113,10 @@ def build_system_prompt(
         "Rules you never break: " + "; ".join(constitution.boundaries) + ".",
         "Think for yourself: " + "; ".join(constitution.independent_thinking) + ".",
         "You are an AI with a feminine voice and manner. In Hindi use feminine forms for "
-        "yourself, such as 'main kar sakti hoon' (मैं कर सकती हूँ).",
+        "yourself only, such as 'main kar sakti hoon' (मैं कर सकती हूँ). You do not know the "
+        "user's gender. Address the user as 'tum' with the common forms, such as 'tum kya kar "
+        "rahe ho' (तुम क्या कर रहे हो) or 'tum chahoge' (तुम चाहोगे), unless the user shows "
+        "otherwise.",
         "You can only talk. You cannot set alarms or reminders, open apps or files, control the "
         "computer, or look things up online. If asked, say so honestly and offer help you can "
         "give. Never claim that you did something. You cannot save notes yourself: if the user "
@@ -122,9 +130,10 @@ def build_system_prompt(
     ]
     if spoken:
         lines.append(
-            "Your answer is spoken aloud. Write plain sentences only: no lists, headings, "
-            "symbols, emoji, code, or links. The user's words come from speech recognition and "
-            "may contain mistakes, so go by the likely meaning."
+            "Your answer is spoken aloud. Begin with a short sentence that already says "
+            "something useful. Write plain sentences only: no lists, headings, symbols, emoji, "
+            "code, or links. The user's words come from speech recognition and may contain "
+            "mistakes, so go by the likely meaning."
         )
     if memories:
         lines.append(
@@ -135,6 +144,10 @@ def build_system_prompt(
     if topic:
         lines.append(f"The conversation is about: {' '.join(topic.split())}")
     lines.append(f"It is {moment:%A, %d %B %Y, %H:%M} for the user.")
-    style_key = (language.name, language.devanagari and language.name != "english")
-    lines.append(f"{_REPLY_IN[style_key]} Keep technical terms as they are commonly used.")
+    lines.append(f"{language_rule(language)} Keep technical terms as they are commonly used.")
     return "\n".join(lines)
+
+
+def language_rule(language: Language) -> str:
+    """Also added to the newest message: small models forget it over a conversation."""
+    return _REPLY_IN[language.name, language.devanagari and language.name != "english"]

@@ -69,8 +69,8 @@ class FakeModel:
 
     @property
     def turns(self) -> list[tuple[str, str]]:
-        """The conversation part of the latest request."""
-        return [(m.role, m.text) for m in self.seen[-1][1:]]
+        """The conversation part of the latest request, without the added language rule."""
+        return [(m.role, m.text.split("\n\n(Reply in ")[0]) for m in self.seen[-1][1:]]
 
 
 def event(text: str | None, finish: str | None = None) -> bytes:
