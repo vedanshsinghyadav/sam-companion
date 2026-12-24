@@ -114,6 +114,10 @@ sam chat / standby ─► SamApp ─► ConversationEngine ─► ChatModel ─�
 - A session forgets everything after 30 minutes without a message, on "new conversation", and when the program ends.
 - A cancelled answer stays in the context as far as it was received. A message whose answer failed is removed.
 
+### Tested with real speech engines
+
+One simulated conversation used the real wake word, speech recognition, and voice, with a computer-made user, SAM's echo 25 dB quieter than the user, and a scripted language model. SAM woke up, answered, understood a follow-up without a wake phrase, stopped when "SAM!" was said over her answer, answered the new question, and returned to standby with the microphone closed. This is one run, not an accuracy measurement.
+
 ### Language model process
 
 - Starts when a wake phrase or a message arrives, and ends after 5 minutes without use or with SAM, even if she crashes.
@@ -162,6 +166,8 @@ Target laptop: Core Ultra 9 275HX, 15.4 GB RAM, RTX 5060 Laptop with 8 GB. Repea
 | Finding notes among 10 saved ones | 1–2 ms |
 | Right note found for a question about it | 9 of 10 |
 | First check of the graphics card after a pause | 2.5 s, in the background; later 0.04 s |
+| Whole voice process at its peak, `small` recognition and Kokoro voice, without the language model | 1.0 GB |
+| End of a question until SAM speaks, with a scripted model that starts after 0.3 s | about 5 s, of which speech recognition took 2–3 s and the end-of-speech pause 1.2 s |
 | Speed, memory, and quality of a real language model | **Not measured yet** |
 
 Notes are matched by similar words, not by meaning: "koi achhi movie batao" did not find "mujhe horror movies pasand nahi hai". Of 8 unrelated messages, 2 found a note that shares common words with them.
