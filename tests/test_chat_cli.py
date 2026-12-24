@@ -114,6 +114,19 @@ def test_the_users_own_server_comes_first(tmp_path: Path) -> None:
     app.shutdown()
 
 
+def test_gaming_mode_starts_no_model(tmp_path: Path) -> None:
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["modes"]["resource_mode"] = "gaming_focus"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "local_config.json").write_text(json.dumps(config), encoding="utf-8")
+    app = SamApp(root=tmp_path)
+    app.start()
+    assert "Gaming mode" in app.conversation_status()["models"][0]["problem"]
+    with pytest.raises(ModelUnavailableError, match="Gaming mode"):
+        app.conversation.models[0]._start()  # type: ignore[union-attr,attr-defined]
+    app.shutdown()
+
+
 def test_turning_the_module_off(tmp_path: Path, model: FakeModel) -> None:
     app = SamApp(root=tmp_path)
     app.start()
