@@ -1,6 +1,6 @@
 # SAM V3 (`v0.3.0`) — Approved Memory Foundation Design
 
-> **Status:** Released in `v0.3.0`; recovery and privacy fixes in `v0.3.1` ([release report](releases/V003_1_RELEASE_REPORT.md)).
+> **Status:** Released in `v0.3.0`; recovery and privacy fixes in `v0.3.1` ([report](releases/V003_1_RELEASE_REPORT.md)) and `v0.3.2` ([report](releases/V003_2_RELEASE_REPORT.md)).
 > **Branch:** `version/v003-memory` (branched from V2 `main` @ `a13b2ec`)
 
 ---
