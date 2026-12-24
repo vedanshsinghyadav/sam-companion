@@ -75,11 +75,15 @@ $env:PYTHONPATH = "src"
 
 ### V4 — Push-to-Talk Voice (in development, not released)
 
-Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, audio is never saved, and SAM cannot reply yet because her AI brain comes later. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
+Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, and audio is never saved. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
 
 ### V5 — Wake Word (in development, not released)
 
-After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens to one command, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested with synthetic voices only; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
+After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested with synthetic voices only; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
+
+### V6 — Conversation (in development, not released)
+
+`sam chat` holds a typed conversation, and `sam voice standby` a spoken one: SAM answers in Hindi, English, or Hinglish, takes follow-up questions without a wake phrase, and can be interrupted. It needs an optional AI model that runs on your computer; nothing is downloaded without your yes. Real answers and real-voice conversations have not been evaluated yet; see the [V6 Conversation Design](docs/V6_CONVERSATION_DESIGN.md).
 
 ### Everyday CLI Commands
 
@@ -120,6 +124,10 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam voice wake on    # Allow standby (off by default)
 .\.venv\Scripts\python.exe -m sam voice wake list  # Show wake phrases
 .\.venv\Scripts\python.exe -m sam voice standby    # Wait for a wake phrase; M mutes, Q quits
+
+# V6 conversation (optional setup needed)
+.\.venv\Scripts\python.exe -m sam chat status   # Is an AI model ready?
+.\.venv\Scripts\python.exe -m sam chat          # Talk by typing; /new, /quit, Ctrl+C stops an answer
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -147,6 +155,7 @@ sam-companion/
 │   ├── monitoring/            # Lazy CPU/RAM/disk/battery/GPU monitor
 │   ├── memory/                # V3 encrypted SQLite + vector store, rotation, backup, wipe, fs_safety
 │   ├── voice/                 # V4 microphone, speaker, speech engines; V5 wake word and standby
+│   ├── conversation/          # V6 conversation engine, sessions, and local AI models
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
 ├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
@@ -300,8 +309,8 @@ The following conversational activation cues represent SAM's intended wake-word 
 | Push-to-talk offline STT (`faster-whisper`) | **In Development** | Built in `src/sam/voice/` (`feature/v4-voice`, optional models via `tools/get_voice_models.py`); real-voice checks still open |
 | Offline TTS (`kokoro` default, optional `piper`) | **In Development** | `src/sam/voice/tts.py`; speech stops immediately on Enter via worker thread |
 | Explicit recording indicators & RAM-only audio | **In Development** | `● RECORDING` / `■ Microphone off`; zero audio saved to disk or logged |
-| Wake-word detection (`SAM`, `Samriddhi`, etc.) | **Planned** | Not part of any released version (`feature/v5-wake-word` active) |
-| Full-duplex barge-in & conversational AI replies | **Planned** | Awaits future AI/conversation engine plugged into `SamApp.text_handler` |
+| Wake-word detection (`SAM`, `Samriddhi`, etc.) | **In Development** | `sam voice standby` (off by default, optional model); real-voice checks still open |
+| Conversational AI replies & interruptions | **In Development** | `src/sam/conversation/` (`feature/v6-conversation`, optional local model); not yet tested with real voices. No echo removal: use headphones |
 | Speaker/voice-identity verification | **Planned** | Requires explicit privacy & consent design before implementation |
 
 ---
