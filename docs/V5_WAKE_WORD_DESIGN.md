@@ -64,6 +64,21 @@ More conditions for the two default phrases:
 - **Delay after the phrase ends:** SAM 0.34 s (95% within 0.49 s), Hey Samriddhi 0.07 s (95% within 0.34 s).
 - **Any length of silence or talk before the call** (0.6 to 15 s, tuning voices): SAM 93%, Hey Samriddhi 85%. All five calls hidden in a 43-minute stream of talk were heard.
 
+### Quiet microphones
+
+On 2026-12-24 one person said "Hey Samriddhi" six times to a laptop microphone, and SAM missed all six. The loudest part of the voice was only about -38 dB of full scale, in a very quiet room (-80 dB). The tables above were measured before the change below, with louder voices.
+
+SAM now amplifies the wake model's copy of the sound, up to 10 times, when both the voice and the room are quiet. The phrase "Hey Samriddhi" is also favoured more (boost 2.5 instead of 1.5). Before and after, on the seven voices that were not used to choose settings:
+
+| Voice, room | Hey Samriddhi | SAM | False wake-ups |
+|---|---:|---:|---:|
+| -20 dB, quiet | 13 and 13 of 14 | 27 and 26 of 28 | 13 and 14 |
+| -38 dB, quiet | 10 and 12 of 14 | 22 and 25 of 28 | 12 and 14 |
+| -44 dB, quiet | 5 and 12 of 14 | 15 and 23 of 28 | 5 and 14 |
+| -20 dB, noisy (-40 dB) | 11 and 11 of 14 | 17 and 19 of 28 | 10 and 13 |
+
+False wake-ups are counted in the same kind of look-alike sentences as above. The numbers per hour below were not measured again. Synthetic voices at the same loudness were often heard before the change, so loudness may not be the only reason for the six misses. The change still needs a test with the real voice.
+
 ### False wake-ups per hour
 
 43 minutes of synthetic Hindi and English talk without a call, default phrases:
@@ -235,6 +250,7 @@ The first command takes about 25 minutes. `data/` is never committed.
 ## Open checks
 
 - [x] `sam voice standby` with a real microphone: on 2026-12-24 SAM's log showed that one person woke her with "SAM" and with "Hey Samriddhi". Missed calls were not counted, and two sessions were running for part of the time.
+- [ ] Is "Hey Samriddhi" heard with a real, quiet voice after the amplification change? Before it: 0 of 6.
 - [ ] Is the command after the phrase recognized correctly, in Hindi and English? First try on 2026-12-24: one of three was. See the [V4 limits](V4_VOICE_DESIGN.md#known-limits).
 - [ ] An hour of normal use: how often does she wake by mistake?
 - [ ] Mute with `M`: does the Windows microphone icon disappear? SAM's log shows that the microphone stayed closed for a 22-minute mute.
