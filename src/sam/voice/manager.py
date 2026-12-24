@@ -281,14 +281,16 @@ class VoiceManager:
         texts: Iterable[str],
         *,
         should_stop: Callable[[], bool] = _never,
+        on_start: Callable[[], bool] = lambda: True,
         on_clip: Callable[[str, AudioClip], None] = _ignore,
         on_stop: Callable[[], None] = _ignore,
         strict: bool = False,
     ) -> bool:
         """Speak texts as they arrive; return False if stopped early.
 
-        The next piece is generated while the current one plays. `on_clip` runs right after
-        a clip started, with the text it belongs to. `on_stop` must make `texts` end soon.
+        The next piece is generated while the current one plays. `on_start` runs once before
+        the first clip and may refuse. `on_clip` runs right after a clip started, with the
+        text it belongs to. `on_stop` must make `texts` end soon.
         A text that cannot be pronounced is skipped unless `strict`.
         """
         with self._operation("speaking"):
@@ -296,7 +298,7 @@ class VoiceManager:
             complete = False
             try:
                 self._load(self.tts)
-                complete = self._play_all(texts, should_stop, on_clip, on_stop, strict)
+                complete = self._play_all(texts, should_stop, on_start, on_clip, on_stop, strict)
             finally:
                 if not complete:
                     on_stop()
@@ -306,13 +308,14 @@ class VoiceManager:
         self,
         texts: Iterable[str],
         should_stop: Callable[[], bool],
+        on_start: Callable[[], bool],
         on_clip: Callable[[str, AudioClip], None],
         on_stop: Callable[[], None],
         strict: bool,
     ) -> bool:
         pieces: queue.Queue[tuple[str, AudioClip] | BaseException | None] = queue.Queue(maxsize=2)
         quit_worker = threading.Event()
-        complete = False
+        complete = started = False
 
         def put(item: tuple[str, AudioClip] | BaseException | None) -> bool:
             while not quit_worker.is_set():
@@ -357,6 +360,10 @@ class VoiceManager:
                 if isinstance(piece, BaseException):
                     raise piece
                 text, clip = piece
+                if not started:
+                    started = True
+                    if not on_start():
+                        return False
                 self.speaker.play(clip)
                 on_clip(text, clip)
                 deadline = time.monotonic() + clip.duration_s + _SPEAKER_GRACE_S
