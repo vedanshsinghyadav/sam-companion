@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — planned 0.3.1 — Recovery, Privacy & Hindi Fixes
+## [0.3.1] — V3 (2026-12-24) — Recovery, Privacy & Hindi Fixes
 
 ### Fixed
 - **A-01:** Rotating keys while another SAM process was open could lock every process out. Each operation now checks that its keys still match the envelope, a failed rotation closes the store so the next operation recovers it, and stores with mixed key versions recover when both keys still exist.
@@ -27,6 +27,10 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 - `sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"` to undo an interrupted restore.
 - `sam memory` commands print configuration warnings to stderr.
 
+### Changed
+- Corrected documents that still described the published `v0.3.0` release as pending.
+- [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V003_1_RELEASE_REPORT.md) — verification results, known open issues, upgrade and rollback steps.
+
 ### Compatibility
 - Database, envelope, and backup formats are unchanged. Existing backups still open, including those with a short passphrase, but backups made by v0.3.0 already hold the backup date instead of the original dates.
 - Creating or opening a new backup briefly needs about 128 MiB of RAM.
@@ -34,7 +38,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation (Local Release Prep)
+## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation
 
 ### Added
 - [docs/V3_MEMORY_DESIGN.md](docs/V3_MEMORY_DESIGN.md) — Canonical approved design covering SQLite primary store, encrypted rebuildable vector index, `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), DPAPI envelope, crash-safe key rotation, generation-locked authenticated backups, consent/incognito rules, and honest deletion guarantees.
