@@ -2,7 +2,7 @@
 
 > **Status:** Built on 2026-12-24. Not released.
 > **Tested by:** automated tests with simulated audio. All accuracy numbers below come from synthetic voices.
-> **Not verified yet:** a real microphone, a real room, and real voices (see [Open checks](#open-checks)).
+> **Not verified yet:** most real microphone use (see [Open checks](#open-checks)).
 
 Say "Hey Samriddhi" or "SAM", then speak. SAM shows what she heard and answers aloud. Everything runs on this computer. She has no AI brain yet, so for now the answer is an honest "I heard you, but I can't answer yet."
 
@@ -146,6 +146,7 @@ DISABLED ─► STANDBY ─► WAKE_DETECTED ─► LISTENING ─► PROCESSING 
 Every active state can go to `MUTED`, `ERROR`, or `DISABLED`. `MUTED` leads only to `STANDBY` or `DISABLED`. The microphone is open only in `STANDBY`, `WAKE_DETECTED`, and `LISTENING`.
 
 - Listening ends after 1.2 s of silence, after 20 s, or after 5 s if nobody speaks.
+- Only one standby can run per SAM folder. A second one is refused before it opens the microphone, because two would answer together and could wake each other. The lock (`data/standby.lock`) is freed even if SAM crashes.
 - If the microphone fails, SAM retries after 1, 2, 5, 10, and 30 s, then stops and says why.
 - A command from before a mute is dropped, even if you unmute at once.
 
@@ -216,6 +217,7 @@ The GPU is not used: one CPU core is already mostly idle.
 | "is damaged or was changed" | Run the setup script again |
 | "The microphone could not be opened" | Windows Settings > Privacy & security > Microphone |
 | "delivers no sound at all" | Check the mute key or switch, and the input device |
+| "Standby is already running in another window" | Press `Q` in the other terminal, or close it |
 | SAM does not wake up | Pause before the phrase, come closer, or use "Hey Samriddhi" |
 | SAM wakes up by herself | `sam voice wake disable sam` |
 | "Not enough free memory" | Close some apps. Standby keeps running. |
@@ -232,9 +234,8 @@ The first command takes about 25 minutes. `data/` is never committed.
 
 ## Open checks
 
-Not confirmed yet. On 2026-12-24 the project owner reported these as fine, but SAM's log on that computer shows no standby session, so they need to be repeated:
-
-- [ ] `sam voice standby` with a real microphone: is "Hey Samriddhi" heard, and "SAM"?
+- [x] `sam voice standby` with a real microphone: on 2026-12-24 SAM's log showed that one person woke her with "SAM" and with "Hey Samriddhi". Missed calls were not counted, and two sessions were running for part of the time.
+- [ ] Is the command after the phrase recognized correctly, in Hindi and English?
 - [ ] An hour of normal use: how often does she wake by mistake?
 - [ ] Mute with `M`: does the Windows microphone icon disappear?
 - [ ] Unplug and block the microphone while standby runs.
