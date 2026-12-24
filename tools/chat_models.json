@@ -1,0 +1,33 @@
+[
+ {
+  "set": "runtime-cuda",
+  "file": "llama-b13368-bin-win-cuda-13.5-x64.zip",
+  "bytes": 229711961,
+  "sha256": "587ec596e095bfdfa796197e47a8cd7116e580bf654d853f46fa5dd6e4efe70e",
+  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cuda-13.5-x64.zip",
+  "unpack_to": "llama-server"
+ },
+ {
+  "set": "runtime-cuda",
+  "file": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+  "bytes": 426314199,
+  "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
+  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/cudart-llama-bin-win-cuda-13.5-x64.zip",
+  "unpack_to": "llama-server"
+ },
+ {
+  "set": "runtime-vulkan",
+  "file": "llama-b13368-bin-win-vulkan-x64.zip",
+  "bytes": 30696248,
+  "sha256": "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
+  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-vulkan-x64.zip",
+  "unpack_to": "llama-server"
+ },
+ {
+  "set": "gemma-4-e4b",
+  "file": "gemma-4-e4b.gguf",
+  "bytes": 4215695776,
+  "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+  "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
+ }
+]
