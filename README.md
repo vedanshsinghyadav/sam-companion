@@ -96,11 +96,18 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam memory create --tier long_term --approve --text-stdin
 .\.venv\Scripts\python.exe -m sam memory list              # Metadata-only by default
 .\.venv\Scripts\python.exe -m sam memory search "query"    # Lexical/subword + vector search
-.\.venv\Scripts\python.exe -m sam memory export --out export.json --confirm-plaintext
+.\.venv\Scripts\python.exe -m sam memory export --out data\memory_export.json --confirm-plaintext  # Unencrypted: never commit or share
 .\.venv\Scripts\python.exe -m sam memory backup --passphrase-stdin
 .\.venv\Scripts\python.exe -m sam memory verify <BACKUP_DIR> --passphrase-stdin
 .\.venv\Scripts\python.exe -m sam memory restore <BACKUP_DIR> --confirm "RESTORE SAM MEMORY" --passphrase-stdin
+.\.venv\Scripts\python.exe -m sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"  # Undo an interrupted restore
 .\.venv\Scripts\python.exe -m sam memory wipe --confirm "WIPE SAM MEMORY"
+```
+
+Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 ```
 
 ---
