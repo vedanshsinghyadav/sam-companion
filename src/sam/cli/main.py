@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
 from sam.core.app import SamApp
 from sam.core.config import validate_config
 from sam.core.errors import ResourceMonitorError, SamError
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser("shutdown", help="Record clean shutdown state (V1 runs no background daemon).")
+    add_memory_subparser(sub)
     return parser
 
 
@@ -215,6 +217,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             result_stop = app.shutdown()
             _emit(result_stop, as_json=args.as_json, title="SAM Shutdown")
             return 0 if result_stop["ok"] else 1
+
+        if cmd == "memory":
+            return handle_memory_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2

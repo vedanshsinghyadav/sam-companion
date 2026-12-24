@@ -16,9 +16,9 @@
 
 | Era | Versions | Theme | Core Outcome | Key Open Decisions Needed |
 |---|---|---|---|---|
-| **1. Core Foundation** | `V1`–`V5` (`v0.1.0`–`v0.5.0`) | Trustworthy Skeleton | Separated repo, Python 3.12 env, minimal config+atomic writes+backup-before-write, core lifecycle, minimal registry (expanded `V2`), immutable personality loader, lazy resource monitor, privacy-safe logs, CLI diagnostics, full snapshot backup/restore (`V4`), baseline benchmarks (`V5`) | `OQ-01`, `OQ-02`, `OQ-10` |
+| **1. Core & Memory Foundation** | `V1`–`V5` (`v0.1.0`–`v0.5.0`) | Trustworthy Skeleton & Memory | Separated repo, Python 3.12 env, config+atomic writes, core lifecycle, registry (`V2`), **encrypted local Memory Foundation (`V3`)**, resource/network policy engine (`V4`), full config backup/restore & baseline hardening (`V5`) | `OQ-01`, `OQ-02`, `OQ-09`, `OQ-10`, `OQ-12` |
 | **2. First Desktop UI & Modes** | `V6`–`V10` (`v0.6.0`–`v1.0.0`) | Clean Local Window | Lightweight dashboard, mode switcher (`personality_mode` / `resource_mode` / `network_mode`), module toggles, permissions viewer, resource/thermal display, Gaming/Focus Mode | `OQ-05` |
-| **3. Encrypted Memory Foundation** | `V11`–`V15` (`v1.1.0`–`v1.5.0`) | User-Owned Memory | Encrypted local storage, view/edit/delete/export UI, crypto-shredding note, incognito chat, encrypted backup/restore snapshots, memory consent rules | `OQ-09`, `OQ-12` |
+| **3. Memory UI & Deep Context** | `V11`–`V15` (`v1.1.0`–`v1.5.0`) | Rich Memory UX | Dashboard memory viewer/editor/exporter, relation graph UI, optional neural embedding adapter exploration, memory consent & retention controls | `OQ-09`, `OQ-12` |
 | **4. AI Brain & Personality Integration** | `V16`–`V25` (`v1.6.0`–`v2.5.0`) | Real Conversations | Pluggable local AI model adapter, Hindi/English/Hinglish tuning, streaming responses, personality + prompt-injection regression suite, optional opt-in cloud adapter (if approved) | `OQ-03`, `OQ-04`, `OQ-15` |
 | **5. Voice Engine & Profiles** | `V26`–`V35` (`v2.6.0`–`v3.5.0`) | Hearing & Speaking | Consent-gated mic indicator, local STT, natural feminine TTS, dashboard voice switcher, speed/pitch/expression controls, importable compatible voice profiles | `OQ-06`, `OQ-07` |
 | **6. Avatar & Expressive Presence** | `V36`–`V45` (`v3.6.0`–`v4.5.0`) | Visual Companion | Modular avatar loader, appearance packs, mood/lip-sync hooks, Eco/Gaming zero-GPU fallback | `OQ-08` |
@@ -38,10 +38,10 @@
 | **Pre-V1 (Audit)** | Read-only documentation audit & pre-development checks | **Complete** |
 | **Pre-V1 (Finalization)** | Doc finalization, `.gitignore` narrowing, `.gitattributes`, `V1`–`V100` SemVer lock, public `sam-companion` setup | **Complete** |
 | **V1 (`v0.1.0`)** | Separated repo, Python 3.12 `.venv`, minimal config + Windows atomic write + backup-before-write, core lifecycle + discovery & **minimal** module registry, read-only Personality Constitution Rev `2.0` loader (7 modes + SHA-256 check), read-only lazy resource monitor, redacted rotating logger, diagnostic CLI (`version`/`--version` + 8 commands), baseline tests/scans | **Released (`v0.1.0`, `51/51` tests pass)** |
-| **V2 (`v0.2.0`)** | **Expanded** module registry (dependency graph, SemVer bounds, cycle/missing detection, deterministic init/reverse shutdown, fault isolation, recovery hints, `modules --graph` CLI) + V1 backward compatibility | **Implemented on `version/v002-modules` (`67/67` tests pass; awaiting review & release approval)** |
-| **V3 (`v0.3.0`)** | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |
-| **V4 (`v0.4.0`)** | **Full** configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + automated config fuzz tests | Planned |
-| **V5 (`v0.5.0`)** | Era 1 hardening, complete beginner setup guide, baseline performance report locked into `OQ-10` thresholds | Planned |
+| **V2 (`v0.2.0`)** | **Expanded** module registry (dependency graph, SemVer bounds, cycle/missing detection, deterministic init/reverse shutdown, fault isolation, recovery hints, `modules --graph` CLI) + V1 backward compatibility | **Released (`v0.2.0`, `a13b2ec`, `67/67` tests pass)** |
+| **V3 (`v0.3.0`)** | **Encrypted Memory Foundation** (SQLite + encrypted vector index, `AES-256-GCM`, DPAPI + `HKDF` subkeys, crash-safe rotation, two-phase delete, generation-locked authenticated backups, consent/incognito, `sam memory` CLI) | **M1–M7b complete on `version/v003-memory`; M7c in progress, M8 pending** |
+| **V4 (`v0.4.0`)** | Resource & network policy engine (`normal` / `eco` / `low_resource` / `gaming_focus` + `offline` / `online_approved`) + battery/thermal checks | Planned |
+| **V5 (`v0.5.0`)** | Full configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + Era 1 hardening & `OQ-10` baseline lock | Planned |
 
 ---
 

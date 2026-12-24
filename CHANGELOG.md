@@ -4,11 +4,27 @@ All notable changes to **SAM — Personal AI Companion** will be documented in t
 
 Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Official version mapping (`OQ-16`): **`V1 = v0.1.0`, `V2 = v0.2.0`, …, `V10 = v1.0.0`, …, `V100 = v10.0.0`**.
 
-> **Honest Status Notice:** No application code, `.venv`, automated tests, or dedicated security-scanner runs exist yet. Prompts 01–03 cover environment inspection, audit, and documentation finalization only.
+---
+
+## [0.3.0] — V3 (2026-12-24) — Encrypted Memory Foundation (Local Release Prep)
+
+### Added
+- [docs/V3_MEMORY_DESIGN.md](docs/V3_MEMORY_DESIGN.md) — Canonical approved design covering SQLite primary store, encrypted rebuildable vector index, `HKDF-SHA256` subkeys (`CEK`, `VEK`, `IK`, `BIK`), DPAPI envelope, crash-safe key rotation, generation-locked authenticated backups, consent/incognito rules, and honest deletion guarantees.
+- Runtime dependency `cryptography>=51.0,<52.0` (`51.0.1` installed in `.venv` for Python 3.12).
+- `src/sam/memory/` — `errors.py`, `crypto.py` (DPAPI multi-version DEK envelope, AES-256-GCM, HKDF, validated `scrypt` backup wrap/unwrap, directory ACL helper), `models.py`, `database.py` (encrypted SQLite WAL store + `reencrypt_all`), `embeddings.py` (`hashed_ngram_v1` lexical/subword provider), `vector_index.py` (encrypted vector DB + `reencrypt_all` + `is_open`), `manager.py` (`MemoryManager`, `AdvisoryFileLock`, consent/incognito, hybrid search, two-phase delete, `reconcile`, `inspect_status`, `export_memories`), `rotation.py` (6-stage crash-safe coordinated DEK rotation + reality-first recovery), `backup.py` (independent encrypted snapshots, authenticated `manifest.hmac`, staged Windows restore + rollback, cryptographically verified retention pruning), `fs_safety.py` (canonical path & Windows NTFS junction/reparse-point guard), and `wipe.py` (exact-phrase consent-gated wipe + durable `wipe_journal.json`).
+- `src/sam/cli/memory_cli.py` — 15 `sam memory` subcommands (`status`, `init`, `create`, `get`, `list`, `search`, `update`, `delete`, `reconcile`, `rotate`, `export`, `backup`, `verify`, `restore`, `wipe`) using stdin/TTY input only (no plaintext text or passphrases via CLI argv).
+- Optional validated `memory` section in `config/default_config.json` and `src/sam/core/config.py` (full V1/V2 config backward compatibility).
+- Lazy built-in `memory` module in `src/sam/core/app.py` (zero disk IO, zero DPAPI calls, zero background threads at startup).
+- Comprehensive test suites: `test_memory_crypto.py`, `test_memory_database.py`, `test_memory_vector.py`, `test_memory_manager.py`, `test_memory_rotation.py`, `test_memory_backup.py`, `test_memory_wipe.py`, `test_memory_integration.py`, `test_memory_cli.py`.
+
+### Changed
+- Reordered **Encrypted Memory Foundation** into **`V3 (v0.3.0)`** across [docs/VERSION_ROADMAP.md](docs/VERSION_ROADMAP.md) (shifted Resource/network policy engine to `V4` and config backup manager to `V5`).
+- Resolved `OQ-09` and `OQ-12` in [docs/SAM_MASTER_BLUEPRINT.md](docs/SAM_MASTER_BLUEPRINT.md), [docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md), and [docs/SECURITY_POLICY.md](docs/SECURITY_POLICY.md).
+- Hardened `.gitignore` with `*.sqlite-wal`, `*.sqlite-shm`, `*.sqlite3-wal`, `*.sqlite3-shm`, `*.envelope`, `rotation_journal.json`, `wipe_journal.json`, `.write.lock`, `manifest.hmac`, `*.rotating.*`, `*.prev.*`, `.staging-*/`, `restore_staging/`, and `memory_export*`.
 
 ---
 
-## [0.2.0] — V2 (2026-12-22) — Module Intelligence & Reliability *(pending review)*
+## [0.2.0] — V2 (2026-12-22) — Module Intelligence & Reliability
 
 ### Added
 - `DependencySpec` & `parse_semver()` in `src/sam/core/modules.py` — strict validated dependency IDs (traversal-safe) and `MAJOR.MINOR.PATCH` version range checks.

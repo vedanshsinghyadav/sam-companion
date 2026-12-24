@@ -32,7 +32,7 @@
 
 ## 3. Your Memory Rights (Full User Control)
 
-Whenever the Memory module is active (planned for **`V11–V15`** in [VERSION_ROADMAP.md](VERSION_ROADMAP.md)), SAM must give you easy controls to:
+Whenever the Memory module is active (moved to **`V3 / v0.3.0`** — see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) and [VERSION_ROADMAP.md](VERSION_ROADMAP.md)), SAM must give you easy controls to:
 
 1. **View** every memory stored about you in plain language (including why it was saved and when).
 2. **Edit** or correct any memory.
@@ -41,8 +41,11 @@ Whenever the Memory module is active (planned for **`V11–V15`** in [VERSION_RO
 5. **Pause / Incognito Chat** so sensitive conversations are never saved to long-term memory.
 6. **Consent Before Saving Sensitive Facts** (such as health, finances, private relationships, or passwords — passwords must never be saved to memory at all).
 
-### Honest Note on SSD Deletion & Crypto-Shredding
-On modern SSDs/NVMe drives (like the target 1 TB laptop SSD), **wear-leveling** means normal file deletion does not guarantee raw flash blocks are immediately overwritten. Therefore, SAM relies on **encryption at rest** for sensitive memories (`OQ-09`) so that a full memory wipe can perform **crypto-shredding** (destroying the encryption key in addition to deleting the encrypted database), making old residual blocks unreadable.
+### Honest Note on SSD Deletion, Backups & Crypto-Shredding
+On modern SSDs/NVMe drives (like the target 1 TB laptop SSD), **wear-leveling** means normal file deletion does not guarantee raw flash blocks are immediately overwritten.
+- `sam memory wipe` deletes the live DPAPI `key.envelope`, live DBs, and `-wal`/`-shm` sidecars — rendering **live** ciphertext unreadable, **but NOT invalidating independently passphrase-wrapped backups** under `backups/memory/`.
+- `sam memory wipe --include-backups` also removes all SAM-managed snapshots and their wrapped backup keys in `backups/memory/` (cannot track external copies manually moved by the user).
+- Physical SSD erasure is **never** promised.
 
 ---
 
@@ -86,5 +89,5 @@ SAM is free and offline-first by default. If you later *choose* to enable an onl
 ## 7. Open Privacy Questions
 
 - **`OQ-04`** Optional cloud AI fallback policy (strictly offline vs. opt-in per-request cloud).
-- **`OQ-09`** Memory encryption recovery UX (what happens if you forget your local passphrase).
-- **`OQ-12`** Encrypted backup retention policy and whether you want manual off-device backups.
+- **`OQ-09`** *(DECIDED for V3)* `AES-256-GCM` + `HKDF-SHA256` subkeys + Windows DPAPI envelope + optional `scrypt` passphrase backup export (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md)).
+- **`OQ-12`** *(DECIDED for V3)* Local-only `backups/memory/`, retain last `5` generation-locked snapshots, user-initiated off-device copy.
