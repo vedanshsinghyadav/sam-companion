@@ -110,7 +110,7 @@ class Reply:
 
     def sentences(self) -> Iterator[str]:
         """Yield speakable sentences as soon as each one is complete."""
-        return sentences(self)
+        return sentences(self, hindi=self.answer_language.name != "english")
 
     def cancel(self) -> None:
         """Stop generating, from any thread. Returns at once."""

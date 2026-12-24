@@ -8,10 +8,30 @@ from collections.abc import Iterable, Iterator
 
 _THINK_OPEN, _THINK_CLOSE = "<think>", "</think>"
 _SENTENCE_END_RE = re.compile(r"[.!?।॥…]+[\"')\]*_]*\s+|\n+")
-_LIST_MARK_RE = re.compile(r"^\s*(?:[-*•#>]+|\d{1,2}[.)])\s+")
+_LIST_MARK_RE = re.compile(r"^\s*[-*•#>]+\s+")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MAX_SPOKEN = 200
 _KEPT_MARKS = set(".,!?;:'\"()-%/&+=।॥ ")
+_MONEY_RE = re.compile(r"([₹$€£])\s?(\d(?:[\d,.]*\d)?)")
+# English and Hindi names of symbols that the voices would leave out.
+_MONEY = {
+    "₹": ("rupees", "रुपये"),
+    "$": ("dollars", "डॉलर"),
+    "€": ("euros", "यूरो"),
+    "£": ("pounds", "पाउंड"),
+}
+_SYMBOLS = (
+    (re.compile(r"\b([CF])#"), r"\1 sharp", r"\1 sharp"),
+    (re.compile(r"\s?°\s?C\b"), " degrees Celsius", " डिग्री सेल्सियस"),
+    (re.compile(r"\s?°"), " degrees", " डिग्री"),
+    (re.compile(r"\s?×\s?"), " times ", " गुणा "),
+    (re.compile(r"\s?÷\s?"), " divided by ", " भाग "),
+    (re.compile(r"(?<=\w) ?[<] ?(?=\w)"), " is less than ", " is less than "),
+    (re.compile(r"(?<=\w) ?[>] ?(?=\w)"), " is greater than ", " is greater than "),
+)
+_TITLE_RE = re.compile(r"(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|Prof|St|Sr|Jr|vs|e\.g|i\.e|U\.S|U\.K)$")
+_BEFORE_NUMBER_RE = re.compile(r"(?:^|[\s(])(?:Rs|No|Fig)$", re.IGNORECASE)
+_TIME_RE = re.compile(r"(?:^|[\s\d])[ap]\.m$", re.IGNORECASE)
 
 
 def without_thinking(pieces: Iterable[str]) -> Iterator[str]:
@@ -36,9 +56,12 @@ def without_thinking(pieces: Iterable[str]) -> Iterator[str]:
         yield waiting
 
 
-def speakable(text: str) -> str:
+def speakable(text: str, *, hindi: bool = False) -> str:
     """Remove formatting, emoji, and letters that the voice engines cannot pronounce."""
     text = _LINK_RE.sub(r"\1", _LIST_MARK_RE.sub("", text)).replace("*", "").replace("`", "")
+    text = _MONEY_RE.sub(lambda m: f"{m[2]} {_MONEY[m[1]][hindi]}", text)
+    for pattern, in_english, in_hindi in _SYMBOLS:
+        text = pattern.sub(in_hindi if hindi else in_english, text)
     kept = "".join(char if _pronounced(char) else " " for char in text)
     return " ".join(kept.split()) if any(char.isalnum() for char in kept) else ""
 
@@ -49,7 +72,7 @@ def _pronounced(char: str) -> bool:
     return char.isalpha() and unicodedata.name(char, "").startswith("LATIN")
 
 
-def sentences(pieces: Iterable[str]) -> Iterator[str]:
+def sentences(pieces: Iterable[str], *, hindi: bool = False) -> Iterator[str]:
     """Group streamed text into speakable sentences as soon as each one is complete."""
     waiting = ""
     for piece in pieces:
@@ -59,9 +82,9 @@ def sentences(pieces: Iterable[str]) -> Iterator[str]:
             if end is None:
                 break
             ready, waiting = waiting[:end], waiting[end:]
-            if spoken := speakable(ready):
+            if spoken := speakable(ready, hindi=hindi):
                 yield spoken
-    if spoken := speakable(waiting):
+    if spoken := speakable(waiting, hindi=hindi):
         yield spoken
 
 
@@ -69,11 +92,19 @@ def _sentence_end(text: str) -> int | None:
     start = 0
     while match := _SENTENCE_END_RE.search(text, start):
         # "1. " starts a list item and "Dr. " a name; neither ends a sentence.
-        if text[: match.end()].strip(" .)#*-\n").isdigit() or text[: match.start()].endswith(
-            ("Dr", "Mr", "Mrs", "Ms", "vs", "e.g", "i.e")
+        before, after = text[: match.start()], text[match.end() :]
+        if text[match.start()] != "\n" and (
+            text[: match.end()].strip(" .)#*-\n").isdigit() or _TITLE_RE.search(before)
         ):
             start = match.end()
             continue
+        by_number, by_time = _BEFORE_NUMBER_RE.search(before), _TIME_RE.search(before)
+        if by_number or by_time:
+            if not after:  # The next piece decides.
+                return None
+            if after[0].isdigit() if by_number else after[0].islower():
+                start = match.end()
+                continue
         return match.end()
     if len(text) > _MAX_SPOKEN:
         cut = max(text.rfind(mark, 0, _MAX_SPOKEN) for mark in (", ", "; ", " "))
