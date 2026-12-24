@@ -56,7 +56,9 @@ _CONVERSATION_RANGES = {
     "keep_loaded_minutes": (0, 1440),
     "follow_up_seconds": (0, 30),
 }
-_LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}/?\Z")
+_LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/?\Z")
+# Ollama passes messages for such models on to the internet.
+_CLOUD_MODEL_RE = re.compile(r"[:-]cloud\Z", re.IGNORECASE)
 
 # Security rule: never allow secrets/credentials to be stored in config/.
 _FORBIDDEN_KEY_NAMES = frozenset(
@@ -302,17 +304,22 @@ def _validate_conversation(cfg: Any) -> list[str]:
     ):
         errors.append("conversation.models must be a list of plain names without a path.")
     server = cfg.get("own_server")
-    if server is not None and not (
-        isinstance(server, dict)
-        and set(server) == {"url", "model"}
-        and isinstance(server["url"], str)
-        and _LOOPBACK_URL_RE.match(server["url"])
-        and _is_plain_text(server["model"])
-    ):
-        errors.append(
-            "conversation.own_server must be null or have a 'model' and a 'url' on this "
-            "computer, such as http://127.0.0.1:11434."
+    if server is not None:
+        address = (
+            _LOOPBACK_URL_RE.match(server["url"])
+            if isinstance(server, dict)
+            and set(server) == {"url", "model"}
+            and isinstance(server["url"], str)
+            and _is_plain_text(server["model"])
+            else None
         )
+        if address is None or not 1 <= int(address[1]) <= 65_535:
+            errors.append(
+                "conversation.own_server must be null or have a 'model' and a 'url' on this "
+                "computer, such as http://127.0.0.1:11434."
+            )
+        elif _CLOUD_MODEL_RE.search(server["model"]):
+            errors.append("conversation.own_server must not use a cloud model.")
     if not isinstance(cfg.get("use_memory", True), bool):
         errors.append("conversation.use_memory must be a boolean.")
     barge_in = cfg.get("barge_in", "off")
@@ -508,10 +515,11 @@ def _read_config_json(path: Path) -> Any:
 
 
 def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, Any]:
-    """Return safe defaults that never silently switch incognito off.
+    """Return safe defaults that never silently undo a private choice.
 
     A readable boolean `memory.incognito` is kept even when other values are invalid.
     If the user's choice cannot be determined, incognito is forced on (fail private).
+    Memory use in conversations and modules that were turned off stay off.
     """
     recovered = copy.deepcopy(defaults)
     memory = raw.get("memory", {}) if isinstance(raw, dict) else None
@@ -521,6 +529,15 @@ def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, 
     else:
         incognito = True
     recovered["memory"]["incognito"] = incognito
+    if isinstance(raw, dict):
+        talk = raw.get("conversation", {})
+        use = talk.get("use_memory", True) if isinstance(talk, dict) else False
+        recovered["conversation"]["use_memory"] = use is True
+        modules = raw.get("modules", {})
+        for name, default in recovered["modules"].items():
+            module = modules.get(name, default) if isinstance(modules, dict) else default
+            if isinstance(module, dict) and module.get("enabled") is False:
+                default["enabled"] = False
     return recovered
 
 

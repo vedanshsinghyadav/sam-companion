@@ -15,9 +15,13 @@ import pytest
 import sam.core.app as app_module
 from conversation_fakes import SECRET, FakeModel
 from sam.cli.main import main
-from sam.conversation.errors import ModelError, ModelUnavailableError
+from sam.conversation.errors import (
+    ConversationInputError,
+    ModelError,
+    ModelUnavailableError,
+)
 from sam.core.app import SamApp
-from sam.core.config import DEFAULT_CONFIG, validate_config
+from sam.core.config import DEFAULT_CONFIG, ConfigManager, validate_config
 from sam.voice.interfaces import Transcript
 
 
@@ -60,6 +64,9 @@ def _stdin(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
         ("own_server", {"url": "http://127.0.0.1.evil.com:80", "model": "m"}),
         ("own_server", {"url": "https://127.0.0.1:80", "model": "m"}),
         ("own_server", {"url": "http://127.0.0.1:80"}),
+        ("own_server", {"url": "http://127.0.0.1:99999", "model": "m"}),
+        ("own_server", {"url": "http://127.0.0.1:0", "model": "m"}),
+        ("own_server", {"url": "http://127.0.0.1:11434", "model": "gpt-oss:120b-cloud"}),
         ("own_server", {"url": "http://127.0.0.1:80", "model": "m", "api_key": "x"}),
         ("use_memory", "yes"),
         ("barge_in", "always"),
@@ -86,7 +93,45 @@ def test_good_settings_and_older_files_are_accepted() -> None:
     assert validate_config(config) == []
 
 
+def test_a_mistake_in_the_file_never_turns_private_choices_back_on(tmp_path: Path) -> None:
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["conversation"] |= {"use_memory": False, "temperature": 9}
+    config["modules"]["conversation"]["enabled"] = False
+    config["modules"]["memory"]["enabled"] = False
+    (tmp_path / "local_config.json").write_text(json.dumps(config), encoding="utf-8")
+    loaded = ConfigManager(tmp_path / "local_config.json").load(recover=True)
+    assert loaded.recovered
+    assert loaded.config["conversation"]["use_memory"] is False
+    assert loaded.config["conversation"]["temperature"] == 0.7
+    assert loaded.config["modules"]["conversation"]["enabled"] is False
+    assert loaded.config["modules"]["memory"]["enabled"] is False
+    assert loaded.config["modules"]["voice"]["enabled"] is True
+
+
 # The app
+
+
+def test_turning_memory_off_also_counts_for_conversations(tmp_path: Path) -> None:
+    app = SamApp(root=tmp_path)
+    app.start()
+    assert app.conversation_status()["memory"] == "not_set_up"
+    app.set_module_enabled("memory", False)
+    assert app.conversation_status()["memory"] == "off"
+    app.shutdown()
+
+
+def test_sam_starts_even_if_the_conversation_engine_cannot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise ConversationInputError("Bad address.")
+
+    monkeypatch.setattr(app_module, "create_engine", broken)
+    app = SamApp(root=tmp_path)
+    assert app.start()["ok"] is True
+    assert app.conversation is None
+    assert "Conversation is off: Bad address." in app.startup_warnings
+    app.shutdown()
 
 
 def test_starting_sam_starts_no_model_and_creates_no_memory(tmp_path: Path) -> None:
