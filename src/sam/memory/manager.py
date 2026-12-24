@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from sam.memory.crypto import KeyManager
+from sam.memory.crypto import KeyManager, restrict_envelope_permissions
 from sam.memory.embeddings import EmbeddingProvider, HashedNgramEmbedder
 from sam.memory.errors import (
     MemoryBusyError,
@@ -49,6 +49,15 @@ from sam.memory.errors import (
     MemoryValidationError,
 )
 from sam.memory.models import MemoryPayload, MemoryRecord
+from sam.memory.rotation import (
+    JOURNAL_FILENAME,
+    RecoveryResult,
+    RotationResult,
+    _prev_vector_path,
+    _rotating_vector_path,
+)
+from sam.memory.rotation import recover_rotation as _recover_rotation
+from sam.memory.rotation import rotate_keys as _rotate_keys
 from sam.memory.vector_index import VectorIndex
 
 if sys.platform == "win32":
@@ -138,8 +147,11 @@ class AdvisoryFileLock:
         """Acquire exclusive lock within `timeout_s` or raise `MemoryBusyError`."""
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.timeout_s
+        existed_before = self.lock_path.exists()
 
         fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR)
+        if not existed_before:
+            restrict_envelope_permissions(self.lock_path)
         try:
             # Ensure at least 1 byte exists for msvcrt byte-range locking (no secrets).
             if os.fstat(fd).st_size == 0:
@@ -332,10 +344,57 @@ class MemoryManager:
             self._db.open()
             try:
                 self._vectors.open()
+                if self._needs_rotation_recovery():
+                    _recover_rotation(
+                        self.base_dir,
+                        self._key_manager,
+                        self._db,
+                        self._vectors,
+                    )
             except Exception:
+                self._vectors.close()
                 self._db.close()
                 raise
             self._is_open = True
+
+    def _needs_rotation_recovery(self) -> bool:
+        if len(self._key_manager.available_key_versions) > 1:
+            return True
+        if (self.base_dir / JOURNAL_FILENAME).exists():
+            return True
+        if _rotating_vector_path(self.vector_db_path).exists():
+            return True
+        if _prev_vector_path(self.vector_db_path).exists():
+            return True
+        p_versions = self._db.distinct_key_versions()
+        v_versions = self._vectors.distinct_key_versions()
+        if len(p_versions) > 1 or len(v_versions) > 1:
+            return True
+        return bool(p_versions and v_versions and p_versions != v_versions)
+
+    def rotate_keys(self) -> RotationResult:
+        """Execute crash-safe coordinated DEK rotation across both databases."""
+        self._reject_incognito("rotate_keys")
+        with self._locked_operation():
+            self._ensure_open("rotate_keys")
+            return _rotate_keys(
+                self.base_dir,
+                self._key_manager,
+                self._db,
+                self._vectors,
+            )
+
+    def recover_rotation(self) -> RecoveryResult:
+        """Run explicit reality-first rotation recovery across both databases."""
+        self._reject_incognito("recover_rotation")
+        with self._locked_operation():
+            self._ensure_open("recover_rotation")
+            return _recover_rotation(
+                self.base_dir,
+                self._key_manager,
+                self._db,
+                self._vectors,
+            )
 
     def close(self) -> None:
         """Close both databases cleanly (never creates files in incognito mode)."""
