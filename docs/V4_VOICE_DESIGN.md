@@ -2,7 +2,7 @@
 
 > **Status:** Built on `feature/v4-voice`, not released. Real-voice accuracy and a listening check are still open (see [Open checks](#open-checks)).
 
-V4 lets you press Enter, speak, check the recognized text, and hear text spoken aloud. Everything runs on your PC. V4 is not a conversation: SAM's AI brain comes later, so recognized text gets no reply yet.
+V4 lets you press Enter, speak, check the recognized text, and hear text spoken aloud. Everything runs on your PC. V4 itself is not a conversation; answers come with the [V6 conversation engine](V6_CONVERSATION_DESIGN.md).
 
 ## Setup (optional)
 
@@ -83,13 +83,13 @@ sam voice (CLI) ──> VoiceManager ──> AudioInput    (Microphone)
 
 Design decisions:
 
-- **One model at a time.** Loading speech recognition unloads the voice, and the other way round. A model loads only if its measured memory need is free.
+- **One model at a time.** Loading speech recognition unloads the voice, and the other way round. During a V6 conversation both stay loaded if enough RAM is free. A model loads only if its measured memory need is free.
 - **Load before recording.** Missing files or low memory show up before you speak, not after.
 - **Speech stops at once.** Audio is generated on a worker thread, so stopping does not wait for the model.
 - **Recordings are cut at pauses.** Whisper cuts off or repeats long Hindi and uses one language per call. Short parts fix both, so Hindi and English sentences can follow each other.
 - **Hindi or English only.** Whisper can label spoken Hindi as Urdu. SAM then uses the more likely of Hindi and English.
 - **Mixed text keeps one voice.** Kokoro pronounces Devanagari words with Hindi rules and Latin words with English rules in the same sentence.
-- **Ready for later versions.** `SamApp.text_handler` is where a conversation engine will plug in. A wake word can call the same `VoiceManager.start_recording()`.
+- **Replaceable answers.** `SamApp.text_handler` can replace the V6 conversation engine. A wake word can call the same `VoiceManager.start_recording()`.
 
 To add an engine, implement `SpeechToText` or `TextToSpeech`, then add its name to the allowed list in `core/config.py` and to `create_voice_manager()`.
 
