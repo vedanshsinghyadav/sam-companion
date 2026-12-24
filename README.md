@@ -77,6 +77,10 @@ $env:PYTHONPATH = "src"
 
 Speak and listen offline with `sam voice`. The microphone opens only after you press Enter, audio is never saved, and SAM cannot reply yet because her AI brain comes later. Engines and models are optional; see the [V4 Voice Design](docs/V4_VOICE_DESIGN.md) for setup, measured results, and limits.
 
+### V5 — Wake Word (in development, not released)
+
+After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens to one command, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested with synthetic voices only; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
+
 ### Everyday CLI Commands
 
 ```powershell
@@ -111,6 +115,11 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam voice status   # Are voice packages and models ready?
 .\.venv\Scripts\python.exe -m sam voice listen   # Enter to start and stop, then review the text
 .\.venv\Scripts\python.exe -m sam voice say      # Speak typed text; Enter stops
+
+# V5 wake word (optional setup needed)
+.\.venv\Scripts\python.exe -m sam voice wake on    # Allow standby (off by default)
+.\.venv\Scripts\python.exe -m sam voice wake list  # Show wake phrases
+.\.venv\Scripts\python.exe -m sam voice standby    # Wait for a wake phrase; M mutes, Q quits
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -137,9 +146,9 @@ sam-companion/
 │   ├── personality/           # constitution.json (Rev 2.0) + SHA-256 loader
 │   ├── monitoring/            # Lazy CPU/RAM/disk/battery/GPU monitor
 │   ├── memory/                # V3 encrypted SQLite + vector store, rotation, backup, wipe, fs_safety
-│   ├── voice/                 # V4 microphone, speaker, speech engines, VoiceManager
+│   ├── voice/                 # V4 microphone, speaker, speech engines; V5 wake word and standby
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
-├── tools/                     # Opt-in voice model setup + voice benchmark
+├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
 └── docs/                      # Architecture, Constitution, policies, roadmap & release reports
 ```
@@ -176,6 +185,7 @@ See release reports in [docs/releases/V003_2_RELEASE_REPORT.md](docs/releases/V0
 | [GitHub Workflow](docs/GITHUB_WORKFLOW.md) | `V1`–`V100` ↔ SemVer mapping, branching, release artifacts & rollback |
 | [Version Roadmap](docs/VERSION_ROADMAP.md) | 11-era roadmap (`V1` / `v0.1.0` through `V100` / `v10.0.0`) |
 | [V4 Voice Design](docs/V4_VOICE_DESIGN.md) | Voice setup, commands, config, benchmarks, limits, troubleshooting |
+| [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) | Wake phrases, standby, privacy, measured accuracy, limits, troubleshooting |
 | [Changelog](CHANGELOG.md) | Full chronological history |
 
 ---
