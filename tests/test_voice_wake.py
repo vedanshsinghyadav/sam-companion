@@ -216,6 +216,33 @@ def test_only_three_seconds_of_audio_are_kept(models: Path) -> None:
     assert detector._listeners == []
 
 
+@pytest.mark.parametrize(
+    ("room", "voice", "gain"),
+    [
+        (0.0001, 0.012, 8.3),  # A quiet laptop microphone.
+        (0.0001, 0.001, 10.0),  # Never more than the limit.
+        (0.0001, 0.2, 1.0),  # A loud voice stays as it is.
+        (0.01, 0.012, 1.0),  # Noise must not be amplified.
+        (0.0, 0.0, 10.0),
+    ],
+)
+def test_only_a_quiet_voice_in_a_quiet_room_is_amplified(
+    models: Path, room: float, voice: float, gain: float
+) -> None:
+    detector = _loaded(models)
+    _feed(detector, np.concatenate([_sound(1.0, room), _sound(0.5, voice)]))
+    assert detector._gain == pytest.approx(gain, rel=0.1)
+    detector.reset()
+    assert detector._gain == wake._MAX_GAIN
+
+
+def test_amplified_sound_never_overflows() -> None:
+    loud = wake._amplify(np.full(1600, 0.9, np.float32), 1.0, 10.0)
+    assert loud.dtype == np.float32
+    assert loud[0] == pytest.approx(0.9)
+    assert loud.max() == 1.0
+
+
 def test_a_call_right_after_the_microphone_opens_counts() -> None:
     assert _paused_before(_sound(0.6, 0.2), 1000)
 
@@ -272,6 +299,17 @@ def test_real_model_hears_the_names_and_ignores_the_rest(
     assert _feed(detector, np.concatenate([spoken["talk"], gap])) == []
     assert _feed(detector, np.zeros(5 * RATE, np.float32)) == []
     assert _feed(detector, _sound(5, 0.1)) == []
+
+
+@real
+@pytest.mark.parametrize("name", ["sam", "hey_samriddhi"])
+def test_real_model_hears_a_quiet_microphone(
+    detector: SherpaWakeDetector, spoken: dict[str, Any], name: str
+) -> None:
+    """One laptop delivered a voice at 1% of full scale, and every call was missed."""
+    quiet = spoken[name] / max(map(wake._level, np.array_split(spoken[name], 10))) * 0.012
+    room = _sound(1.0, 0.0001)
+    assert _feed(detector, np.concatenate([room, quiet, room])) == [name]
 
 
 @real
