@@ -129,7 +129,10 @@ class SpeechToText(SpeechModel, Protocol):
 
 @runtime_checkable
 class SpokenAnswer(Protocol):
-    """An answer that may still be growing while its first sentences are spoken."""
+    """An answer that may still be growing while its first sentences are spoken.
+
+    It may also have `pace` (1.0 is normal) and `pause_s` (silence after each sentence).
+    """
 
     def sentences(self) -> Iterator[str]:
         """Yield each sentence as soon as it is complete. Ends soon after `cancel()`."""
@@ -166,6 +169,9 @@ class WakeDetector(SpeechModel, Protocol):
 
 @runtime_checkable
 class TextToSpeech(SpeechModel, Protocol):
-    def synthesize(self, text: str) -> Iterator[AudioClip]:
-        """Yield audio piece by piece, so playback can start early and stop quickly."""
+    def synthesize(self, text: str, *, pace: float = 1.0) -> Iterator[AudioClip]:
+        """Yield audio piece by piece, so playback can start early and stop quickly.
+
+        `pace` multiplies the speed from the settings.
+        """
         ...
