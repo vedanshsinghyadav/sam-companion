@@ -19,10 +19,10 @@ Setup, results, and limits are in the [V5 design](../V5_WAKE_WORD_DESIGN.md).
 
 ## Must be done before release
 
-1. Test with a real microphone and voice, including mute, unplugging, and a blocked microphone.
-2. Measure false wake-ups during an hour of normal use.
-3. Finish the V4 [open checks](../V4_VOICE_DESIGN.md#open-checks).
-4. Approve merging V4 and V5, the version number, the tag, and the push.
+1. Finish the V4 [open checks](../V4_VOICE_DESIGN.md#open-checks).
+2. Approve merging V4 and V5, the version number, the tag, and the push.
+
+The [real microphone checks](../V5_WAKE_WORD_DESIGN.md#real-microphone-checks) are done.
 
 ## Known limits
 
