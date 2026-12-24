@@ -76,6 +76,7 @@ class VoiceManager:
         self._models = threading.RLock()
         self._state = "idle"
         self._stop_speaking = threading.Event()
+        self._recording: object | None = None  # Identifies the recording in progress.
 
     @property
     def state(self) -> str:
@@ -147,11 +148,15 @@ class VoiceManager:
         `rolling` is for standby: only the newest seconds are kept, for `read_audio()`.
         """
         self._begin("recording")
+        this = self._recording = object()
         try:
             self.microphone.start(rolling=rolling)
         except BaseException:
-            self._end()
+            self.cancel_recording()
             raise
+        if self._recording is not this:  # Cancelled while the microphone was opening.
+            self.microphone.cancel()
+            raise AudioDeviceError("The microphone was closed while it was opening.")
         logger.info("Microphone on.")
 
     def recording_active(self) -> bool:
@@ -189,7 +194,8 @@ class VoiceManager:
             self.microphone.cancel()
         finally:
             with self._recording_end:  # Mute and the session may both get here at once.
-                if self._state == "recording":
+                if self._recording is not None:
+                    self._recording = None
                     self._end()
 
     # Wake-word standby
