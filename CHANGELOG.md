@@ -12,6 +12,7 @@ Tested with synthetic voices and simulated devices only. See the [V5 design](doc
 
 ### Added
 - **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
+- **One standby at a time:** A second `sam voice standby` in the same SAM folder is refused with an explanation.
 - **`sam voice wake`:** Turns the wake word on or off (off by default) and lists, adds, removes, enables, and disables phrases. Phrases that cannot work are refused with a reason.
 - **Built-in phrases that are off by default:** Samriddhi, Baby, Baccha, Sunna, and Sunooo. They wake up by mistake more often or are heard less reliably.
 - **`voice.wake` config section:** Older config files work unchanged.
