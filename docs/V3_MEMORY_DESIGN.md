@@ -1,6 +1,6 @@
 # SAM V3 (`v0.3.0`) — Approved Memory Foundation Design
 
-> **Status:** **M1–M7b Implemented & Audited** on `version/v003-memory` (`M7c` docs/tests in progress; `M8` release gate pending).
+> **Status:** Released in `v0.3.0`; recovery and privacy fixes in `v0.3.1` ([release report](releases/V003_1_RELEASE_REPORT.md)).
 > **Branch:** `version/v003-memory` (branched from V2 `main` @ `a13b2ec`)
 
 ---
@@ -47,12 +47,12 @@
 - Snapshot acquires in-process `threading.RLock` + cross-process Windows `msvcrt.locking` (`data/memory/.write.lock`), runs `reconcile()`, verifies `pending_delete_count == 0` and matching `generation_id == G`.
 - Snapshots both DBs via SQLite `Connection.backup()` into `backups/memory/.staging-<backup_id>/`.
 - Verifies `PRAGMA integrity_check`, `generation_id == G`, `key_version`, and exact `(memory_id, payload_hmac)` set equality across **both staged DBs**.
-- Writes `backup_key.envelope` (`scrypt(N=2**17, r=8, p=1)`; v0.3.0 used `N=2**15`, and each envelope stores its own parameters + `AES-256-GCM` wrapped snapshot DEK), canonical `manifest.json`, and `manifest.hmac` (`HMAC-SHA256` via `BIK`), then atomically renames `.staging-<backup_id>/` → `<backup_id>/`.
+- Writes `backup_key.envelope` (`scrypt(N=2**17, r=8, p=1)` + `AES-256-GCM` wrapped snapshot DEK; `v0.3.0` used `N=2**15`, and each envelope stores its own parameters), canonical `manifest.json`, and `manifest.hmac` (`HMAC-SHA256` via `BIK`), then atomically renames `.staging-<backup_id>/` → `<backup_id>/`.
 - On any failure: never publish partial backup; clean staging; always release locks in `finally`. On restore: unwrap DEK → verify `manifest.hmac` with `hmac.compare_digest()` **before trusting manifest fields** → verify file SHA-256 hashes → stage & integrity-check → swap.
 
 ## 5. Consent, Incognito & Honest Deletion Guarantees
 
-- **No automatic permanent conversation storage.** `long_term` requires `user_approved = 1`; `short_term` uses ephemeral `ttl` (`24 h`) or `session`; `incognito=True` blocks all persistence.
+- **No automatic permanent conversation storage.** `long_term` requires `user_approved = 1`; `short_term` uses `ttl` or `session` (**known gap:** no `24 h` default expiry is applied yet, and `session` rows survive a restart); `incognito=True` blocks all persistence.
 - **Two-phase delete:** Set `delete_state = 'pending_delete'` (immediately invisible) → delete vector + checkpoint + verify absent → hard-delete SQLite row + checkpoint + verify absent → return `deleted` only when both confirm absence (otherwise `partial`, finished by `reconcile()`).
 - **Five deletion levels:**
   1. Logical deletion (`pending_delete` hiding)
@@ -71,5 +71,6 @@
 - **M6 A–F (`629eadb` → `a46a432`):** Multi-version DEK envelope, transactional primary & vector `reencrypt_all()`, crash-safe coordinated rotation + advisory `rotation_journal.json`, `scrypt` independent encrypted backups/verify/staged restore, `fs_safety.py` (canonical path & Windows NTFS junction/reparse-point guard), startup detection for `restore_staging/` & `.prev.restore.*`, consent-gated `wipe.py` (`wipe_journal.json`), and post-wipe lifecycle synchronization.
 - **M7a (`bb6fd4b`):** `VectorIndex.is_open`, `restrict_directory_permissions()`, truthful `inspect_status(*, verify=False)`, consent-gated `export_memories()`, optional `memory` config schema, and lazy `SamApp` integration.
 - **M7b (`5039441`):** Full ancestor reparse-point walk for exports + `sam memory` CLI (`status`, `init`, `create`, `get`, `list`, `search`, `update`, `delete`, `reconcile`, `rotate`, `export`, `backup`, `verify`, `restore`, `wipe`).
-- **M7c (Current):** Documentation reconciliation, `detect-secrets` fixture cleanup, and targeted CLI/V2-config integration coverage.
-- **M8 (Pending):** Version bump to `0.3.0`, full release verification, rollback drill, `V003_RELEASE_REPORT.md`, and final approval gate.
+- **M7c (`798388c`):** Documentation reconciliation, `detect-secrets` fixture cleanup, and targeted CLI/V2-config integration coverage.
+- **M8 (`2ccfbfa` → `e7fb27a`):** Version bump to `0.3.0`, release verification, rollback drill, `V003_RELEASE_REPORT.md`, and release.
+- **`v0.3.1`:** Restore journal, stale-key detection between processes, UTF-8 CLI, and backup passphrase rules (see [CHANGELOG](../CHANGELOG.md)).
