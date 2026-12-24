@@ -201,6 +201,8 @@ class SherpaWakeDetector:
         self._history = np.concatenate([earlier, frame])[-int(_HISTORY_S * WAKE_RATE) :]
         self._since_onset += len(frame)
         previous, self._gain = self._gain, self._choose_gain()
+        # Rise slowly, but drop at once, or the start of a loud call would be distorted.
+        previous = min(previous, self._gain)
         if self._is_onset(frame):
             self._since_onset = 0
             fresh = _Listener(self._spotter.create_stream())
