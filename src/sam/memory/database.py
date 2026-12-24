@@ -118,6 +118,15 @@ def _migration_checksum(statements: tuple[str, ...]) -> str:
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
 
+# Raised when a stored row cannot be decrypted, authenticated, or parsed.
+UNREADABLE_RECORD_ERRORS = (
+    MemoryDecryptionError,
+    MemoryIntegrityError,
+    MemoryKeyError,
+    MemoryValidationError,
+)
+
+
 class MemoryDatabase:
     """Thread-safe encrypted SQLite primary memory store."""
 
@@ -502,6 +511,32 @@ class MemoryDatabase:
                 ).fetchall()
             return [self._row_to_record(row) for row in rows]
 
+    def read_active(
+        self, *, tier: str | None = None, limit: int = 1_000_000
+    ) -> tuple[list[MemoryRecord], list[str]]:
+        """Like `list_active()`, but return `(records, unreadable_ids)` instead of failing.
+
+        One damaged row must not hide every healthy memory. Callers must report the IDs.
+        """
+        if limit < 1:
+            return [], []
+        records: list[MemoryRecord] = []
+        unreadable: list[str] = []
+        with self._lock:
+            conn = self._require_conn()
+            self._require_unlocked_keys()
+            rows = conn.execute(
+                "SELECT * FROM memories WHERE delete_state = 'active' "
+                "AND (? IS NULL OR tier = ?) ORDER BY created_at DESC LIMIT ?",
+                (tier, tier, int(limit)),
+            ).fetchall()
+            for row in rows:
+                try:
+                    records.append(self._row_to_record(row))
+                except UNREADABLE_RECORD_ERRORS:
+                    unreadable.append(str(row["memory_id"]))
+        return records, sorted(unreadable)
+
     def list_metadata(self, *, include_pending_delete: bool = False) -> list[MemoryMetadata]:
         """Return operational-only metadata without decrypting payloads."""
         with self._lock:
@@ -870,13 +905,16 @@ class MemoryDatabase:
         ref = (now_utc or datetime.now(tz=UTC)).astimezone(UTC).isoformat()
         with self._lock:
             conn = self._require_conn()
+            expired_query = (
+                "SELECT memory_id FROM memories "
+                "WHERE tier = 'short_term' AND expires_at IS NOT NULL AND expires_at <= ?"
+            )
             try:
+                # Runs before every read, so avoid a write transaction when nothing expired.
+                if conn.execute(expired_query, (ref,)).fetchone() is None:
+                    return []
                 conn.execute("BEGIN IMMEDIATE")
-                rows = conn.execute(
-                    "SELECT memory_id FROM memories "
-                    "WHERE tier = 'short_term' AND expires_at IS NOT NULL AND expires_at <= ?",
-                    (ref,),
-                ).fetchall()
+                rows = conn.execute(expired_query, (ref,)).fetchall()
                 expired_ids = [str(r["memory_id"]) for r in rows]
                 if expired_ids:
                     conn.executemany(
@@ -885,6 +923,7 @@ class MemoryDatabase:
                     )
                     self._bump_generation(conn)
                 conn.execute("COMMIT")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 return expired_ids
             except sqlite3.Error as exc:
                 if conn.in_transaction:
