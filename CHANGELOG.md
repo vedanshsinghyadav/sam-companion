@@ -6,6 +6,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — V8 — Lightweight 2D Avatar
+
+Not yet tried in a spoken conversation with a real person. See the [V8 design](docs/V8_AVATAR_DESIGN.md).
+
+### Added
+- **A 2D figure of SAM on the desktop:** She blinks, looks around, shows ten expressions, and moves her mouth with the sound of her voice. Off by default; turn it on with `sam avatar on`.
+- **Signs for what SAM is doing:** Listening, thinking, muted, a problem, and an open microphone.
+- **A face that fits the mood** V7 noticed. Weak signs keep it neutral, and answers do not change.
+- **A see-through window** you can drag, resize, minimize, and close. It takes no keyboard focus and remembers its place.
+- **`sam avatar`, key `V` in standby, and `/avatar` in `sam chat`.**
+- **`avatar` module and config section:** Size, place, animation, lip-sync, intensity, and performance. Older config files work unchanged.
+- **Your own characters** as one checked JSON file that cannot run code.
+
+No new package. The figure needs 2 to 6% of one processor core and 5 MB of RAM.
+
 ## [0.7.0] — V7 (2026-12-25) — Emotional Intelligence & Adaptive Personality
 
 Measured with typed messages and computer-made voices, not yet with a real person. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
