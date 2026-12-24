@@ -12,7 +12,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.conversation.engine import ConversationEngine
+from sam.conversation.errors import ConversationError, ModelUnavailableError
+from sam.conversation.intents import is_unfinished
+from sam.conversation.phrases import say
+from sam.conversation.session import Session
+from sam.conversation.setup import create_engine
+from sam.conversation.spoken import SpokenReply
 from sam.core.config import ConfigManager, atomic_write_json
 from sam.core.errors import (
     ConfigError,
@@ -20,6 +29,7 @@ from sam.core.errors import (
     ResourceMonitorError,
     SamError,
 )
+from sam.core.language import Language
 from sam.core.logging_setup import close_logging, configure_logging
 from sam.core.modules import BuiltinModule, ModuleRegistry
 from sam.core.paths import ProjectPaths
@@ -30,7 +40,7 @@ from sam.personality.loader import PersonalityConstitution, PersonalityLoader
 from sam.voice import VoiceManager, create_standby, create_voice_manager
 from sam.voice.activation import ActivationState
 from sam.voice.errors import VoiceBusyError, VoiceError
-from sam.voice.interfaces import Transcript
+from sam.voice.interfaces import SpokenAnswer, Transcript
 from sam.voice.phrases import phrases_from_config
 from sam.voice.standby import StandbySession
 from sam.voice.wake import SherpaWakeDetector
@@ -59,7 +69,9 @@ class SamApp:
         self._voice_manager: VoiceManager | None = None
         self._standby: StandbySession | None = None
         self._config_recovered = False
-        # Set by the future conversation engine; receives `(text, source)`, returns a reply.
+        self._conversation: ConversationEngine | None = None
+        self._voice_session: Session | None = None  # One conversation per run, in RAM only.
+        # Replaces the conversation engine if set; receives `(text, source)`.
         self.text_handler: Callable[[str, str], str] | None = None
         self.registry = ModuleRegistry(allowed_base_dir=self.paths.root)
         self.config: dict[str, Any] = {}
@@ -134,6 +146,20 @@ class SamApp:
             self.safe_mode = True
             self.startup_errors.append(str(exc))
             self.logger.error("Personality integrity check failed: %s", exc)
+
+        # 4b. Construct the conversation engine (starts and loads no model). Without a verified
+        # personality SAM does not talk at all.
+        self._voice_session = None
+        self._conversation = None
+        if self.constitution is not None:
+            self._conversation = create_engine(
+                self.config,
+                self.paths.data_dir / "models" / "chat",
+                self.constitution,
+                memory=self.memory_manager,
+                free_gpu_mb=self._free_gpu_mb,
+                free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
+            )
 
         # 5. Discover and register V1 built-in modules safely (no untrusted plugin execution)
         for builtin_mod in self.discover_builtin_modules():
@@ -222,6 +248,14 @@ class SamApp:
                 health_fn=self._voice_health_check,
                 shutdown_fn=self._shutdown_voice,
             ),
+            BuiltinModule(
+                module_id="conversation",
+                name="Conversation Engine",
+                version=__version__,
+                description="Local AI conversation; nothing is stored without a yes.",
+                health_fn=self._conversation_health_check,
+                shutdown_fn=self._shutdown_conversation,
+            ),
         ]
 
     def _memory_health_check(self) -> dict[str, object]:
@@ -268,7 +302,7 @@ class SamApp:
     def create_standby(
         self,
         *,
-        reply: Callable[[Transcript], str | None],
+        reply: Callable[[Transcript], str | SpokenAnswer | None],
         on_change: Callable[[ActivationState], None],
         on_problem: Callable[[str], None],
     ) -> StandbySession:
@@ -281,14 +315,24 @@ class SamApp:
             raise VoiceError("Wake word is turned off. Turn it on with: sam voice wake on")
         if self._standby is not None:
             self._standby.stop()  # Never two sessions.
+        talk = self.config.get("conversation", {}) if self.conversation is not None else {}
+
+        def changed(state: ActivationState) -> None:
+            if state is ActivationState.WAKE_DETECTED and self.conversation is not None:
+                self.conversation.prepare()  # The model loads while the user speaks.
+            on_change(state)
+
         self._standby = create_standby(
             config,
             self.paths.data_dir / "models" / "voice",
             manager,
             reply=reply,
-            on_change=on_change,
+            on_change=changed,
             on_problem=on_problem,
             guard=self._only_standby,
+            follow_up_s=float(talk.get("follow_up_seconds", 0)),
+            barge_in=str(talk.get("barge_in", "off")),
+            is_unfinished=is_unfinished if talk else lambda _text: False,
         )
         return self._standby
 
@@ -353,14 +397,87 @@ class SamApp:
         if self._voice_manager is not None:
             self._voice_manager.close()
 
+    # Conversation
+
+    @property
+    def conversation(self) -> ConversationEngine | None:
+        """The engine, or None before start, in safe mode, and while the module is off."""
+        if self._conversation is None or not self.registry.get("conversation").enabled:
+            return None
+        return self._conversation
+
+    def _free_gpu_mb(self) -> float | None:
+        if self.resource_monitor is None:
+            return None
+        gpu = self.resource_monitor.snapshot(include_gpu=True).gpu or {}
+        return float(gpu["memory_free_mb"]) if gpu.get("available") else None
+
+    def conversation_status(self) -> dict[str, Any]:
+        """Describe models and memory use. Starts, loads, and unlocks nothing."""
+        engine = self.conversation
+        if engine is None:
+            return {"enabled": False, "ready": False}
+        problems = engine.problems()
+        return {
+            "enabled": True,
+            "ready": any(problem is None for problem in problems.values()),
+            "models": [{"name": n, "problem": p} for n, p in problems.items()],
+            "memory": engine.memory.available(),
+        }
+
+    def _conversation_health_check(self) -> dict[str, object]:
+        """A missing optional model is reported by `sam chat status`, not as a fault."""
+        if self.conversation is None:
+            return {"ok": True, "status": "disabled"}
+        return {"ok": True, "memory": self.conversation.memory.available()}
+
+    def _shutdown_conversation(self) -> None:
+        self._voice_session = None
+        if self._conversation is not None:
+            self._conversation.close()
+
+    def _spoken_session(self, engine: ConversationEngine) -> Session:
+        if self._voice_session is None:
+            self._voice_session = engine.new_session()
+        return self._voice_session
+
+    def answer_aloud(
+        self,
+        heard: Transcript,
+        *,
+        on_sentence: Callable[[str], None],
+        on_problem: Callable[[str], None],
+    ) -> SpokenAnswer | None:
+        """Start an answer to recognized speech. None if there is no conversation engine."""
+        engine = self.conversation
+        if engine is None:
+            return None
+        try:
+            reply = engine.ask(self._spoken_session(engine), heard.text, spoken=True)
+        except ConversationError as exc:
+            on_problem(str(exc))
+            return None
+        hindi = heard.language == "hi"
+        excuse = say("cannot_answer", Language("hindi" if hindi else "english", devanagari=hindi))
+        return SpokenReply(
+            reply, excuse=excuse, on_sentence=on_sentence, on_problem=on_problem
+        )
+
     def submit_text(self, text: str, *, source: str) -> str | None:
-        """Hand approved user text to the conversation engine; None if there is none yet.
+        """Return SAM's whole answer to approved user text, or None without an AI model.
 
         Text is neither logged nor written to memory here.
         """
-        if self.text_handler is None:
+        if self.text_handler is not None:
+            return self.text_handler(text, source)
+        engine = self.conversation
+        if engine is None:
             return None
-        return self.text_handler(text, source)
+        try:
+            with engine.ask(self._spoken_session(engine), text) as reply:
+                return "".join(reply)
+        except ModelUnavailableError:
+            return None
 
     def _resource_health_check(self) -> dict[str, object]:
         if self.resource_monitor is None:

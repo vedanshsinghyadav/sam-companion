@@ -94,10 +94,11 @@ def test_cli_modules_graph_succeeds(
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert set(payload["start_order"]) == {
+        "conversation",
         "diagnostics",
         "memory",
         "personality",
         "resources",
         "voice",
     }
-    assert len(payload["shutdown_order"]) == 5
+    assert len(payload["shutdown_order"]) == 6
