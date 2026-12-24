@@ -365,3 +365,29 @@ def test_problems_lists_every_model() -> None:
     first, second = FakeModel(name="a"), FakeModel(name="b")
     first.trouble = "Not running."
     assert _engine(first, second).problems() == {"a": "Not running.", "b": None}
+
+
+def test_loading_ahead_never_waits_and_never_starts_after_the_end() -> None:
+    checked, go_on = threading.Event(), threading.Event()
+
+    class Slow(FakeModel):
+        loads = 0
+
+        def problem(self) -> str | None:
+            checked.set()
+            go_on.wait(5)
+            return None
+
+        def prepare(self) -> None:
+            self.loads += 1
+
+    model = Slow()
+    engine = ConversationEngine([model], CONSTITUTION)
+    engine.prepare()  # Returns while the check still runs.
+    assert checked.wait(5)
+    go_on.set()
+    engine.close()
+    before = model.loads
+    engine.prepare()
+    time.sleep(0.1)
+    assert model.loads == before == 1
