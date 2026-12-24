@@ -549,20 +549,12 @@ def recover_rotation(
     p_versions = db.distinct_key_versions()
     v_versions = vectors.distinct_key_versions()
 
-    if len(p_versions) > 1:
-        raise MemoryRotationError(
-            f"Primary DB has mixed key versions {sorted(p_versions)}; failing closed."
-        )
-    if len(v_versions) > 1:
-        raise MemoryRotationError(
-            f"Vector DB has mixed key versions {sorted(v_versions)}; failing closed."
-        )
-
     env_set = set(env_versions)
     missing_from_env = (p_versions | v_versions) - env_set
     if missing_from_env:
         raise MemoryKeyError(
-            f"Required key version(s) {sorted(missing_from_env)} missing from envelope."
+            f"Required key version(s) {sorted(missing_from_env)} missing from envelope; "
+            "restore a verified backup."
         )
 
     # Case 1: Clean single-key envelope.
@@ -584,33 +576,17 @@ def recover_rotation(
 
     # Case 2: Dual-key envelope {low_kv, high_kv} -> infer authoritative transition state.
     low_kv, high_kv = env_versions
-    p_kv = next(iter(p_versions)) if p_versions else None
-    v_kv = next(iter(v_versions)) if v_versions else None
-
-    if p_kv is None and v_kv is None:
-        need_primary = False
-        need_vector = False
-    elif p_kv == low_kv and v_kv in (low_kv, None):
-        need_primary = True
-        need_vector = True
-    elif p_kv == high_kv and v_kv == low_kv:
-        need_primary = False
-        need_vector = True
-    elif p_kv == high_kv and v_kv in (high_kv, None):
-        need_primary = False
-        need_vector = False
-    elif p_kv is None and v_kv == low_kv:
-        need_primary = False
-        need_vector = True
-    elif p_kv is None and v_kv == high_kv:
-        need_primary = False
-        need_vector = False
-    else:
-        # e.g., primary still on low_kv while vector already moved ahead to high_kv.
+    if p_versions == {low_kv} and high_kv in v_versions:
+        # Rotation always moves the primary first, so this state has no safe explanation.
         raise MemoryRotationError(
             "Ambiguous cross-database key-version state detected; failing closed "
             "without discarding either key."
         )
+    # Mixed versions within one DB mean another process wrote with the old key midway.
+    # Both keys are still here and re-encryption authenticates each row, so moving
+    # forward is lossless.
+    need_primary = low_kv in p_versions
+    need_vector = need_primary or low_kv in v_versions
 
     # Never blindly overwrite an unverified previous vector DB file during recovery.
     prev_path = _prev_vector_path(vectors.db_path)
