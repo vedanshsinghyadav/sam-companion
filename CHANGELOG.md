@@ -8,7 +8,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ## [Unreleased] — V5 Wake Word & Voice Activation
 
-Tested with synthetic voices and simulated devices only. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md) for measured results.
+Accuracy was measured with synthetic voices. One person also checked it with a real microphone. See the [V5 design](docs/V5_WAKE_WORD_DESIGN.md).
 
 ### Added
 - **`sam voice standby`:** Waits for "Hey Samriddhi" or "SAM" offline, listens to one command, answers aloud, and waits again. `M` mutes by closing the microphone, `C` cancels, and `Q` quits.
