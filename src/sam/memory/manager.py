@@ -43,9 +43,11 @@ from sam.memory.backup import (
     RestoreResult,
     assert_no_interrupted_restore,
     detect_interrupted_restore,
+    finish_committed_restore,
 )
 from sam.memory.backup import create_backup as _create_backup
 from sam.memory.backup import restore_backup as _restore_backup
+from sam.memory.backup import rollback_interrupted_restore as _rollback_interrupted_restore
 from sam.memory.backup import verify_backup as _verify_backup
 from sam.memory.crypto import (
     KeyManager,
@@ -333,6 +335,11 @@ class MemoryManager:
 
     def _ensure_open(self, operation: str) -> None:
         self._reject_incognito(operation)
+        if self._is_open and not self._key_manager.matches_envelope_on_disk():
+            # Another process rotated or replaced the store. Writing with the old key would
+            # leave rows that no surviving key can decrypt, so reopen with the current keys.
+            logger.warning("Memory keys changed on disk; reopening the store.")
+            self.close()
         if not self._is_open:
             self.open()
 
@@ -353,18 +360,21 @@ class MemoryManager:
                 return
             # Fail closed BEFORE unlocking keys or opening DBs if wipe/restore was interrupted.
             assert_no_interrupted_wipe(self.base_dir)
-            assert_no_interrupted_restore(self.base_dir)
-            if not self._key_manager.is_unlocked:
-                if self.envelope_path.exists():
+            # A verified restore only needs its cleanup finished; an unverified one blocks.
+            if not finish_committed_restore(self.base_dir):
+                assert_no_interrupted_restore(self.base_dir)
+            # Never reuse in-memory keys the envelope no longer holds.
+            if self.envelope_path.exists():
+                if not self._key_manager.matches_envelope_on_disk():
                     self._key_manager.unlock()
-                elif self.allow_init:
-                    # initialize_new() refuses if any existing DB file is present.
-                    self._key_manager.initialize_new()
-                    restrict_directory_permissions(self.base_dir)
-                else:
-                    raise MemoryKeyError(
-                        "Key envelope is missing and allow_init=False; refusing to initialize."
-                    )
+            elif self.allow_init:
+                # initialize_new() refuses if any existing DB file is present.
+                self._key_manager.initialize_new()
+                restrict_directory_permissions(self.base_dir)
+            else:
+                raise MemoryKeyError(
+                    "Key envelope is missing and allow_init=False; refusing to initialize."
+                )
 
             self._db.open()
             try:
@@ -402,12 +412,18 @@ class MemoryManager:
         self._reject_incognito("rotate_keys")
         with self._locked_operation():
             self._ensure_open("rotate_keys")
-            return _rotate_keys(
-                self.base_dir,
-                self._key_manager,
-                self._db,
-                self._vectors,
-            )
+            try:
+                return _rotate_keys(
+                    self.base_dir,
+                    self._key_manager,
+                    self._db,
+                    self._vectors,
+                )
+            except Exception:
+                # The store may be half rotated: the next operation must reopen and recover
+                # before it writes. Closing also releases files another process may need.
+                self.close()
+                raise
 
     def recover_rotation(self) -> RecoveryResult:
         """Run explicit reality-first rotation recovery across both databases."""
@@ -462,15 +478,43 @@ class MemoryManager:
         """Verify and crash-safely restore an encrypted backup over live memory DBs."""
         self._reject_incognito("restore_backup")
         with self._locked_operation():
-            self._ensure_open("restore_backup")
-            return _restore_backup(
+            # The live store is deliberately not opened first: restoring must work when it is
+            # corrupt, wiped, or missing its key.
+            assert_no_interrupted_wipe(self.base_dir)
+            was_missing_key = not self.envelope_path.exists()
+            try:
+                res = _restore_backup(
+                    self.base_dir,
+                    Path(backup_dir),
+                    passphrase,
+                    confirmation=confirmation,
+                    key_manager=self._key_manager,
+                    db=self._db,
+                    vectors=self._vectors,
+                )
+            except Exception:
+                self._is_open = self._db.is_open and self._vectors.is_open
+                if not self._is_open:
+                    self._vectors.close()
+                    self._db.close()
+                raise
+            self._is_open = True
+            if was_missing_key:
+                restrict_directory_permissions(self.base_dir)
+            # Leftovers of an interrupted rotation belonged to the replaced store.
+            if self._needs_rotation_recovery():
+                _recover_rotation(self.base_dir, self._key_manager, self._db, self._vectors)
+            return res
+
+    def rollback_interrupted_restore(self, *, confirmation: str) -> list[str]:
+        """Undo a restore interrupted midway (requires exact confirmation phrase)."""
+        self._reject_incognito("rollback_interrupted_restore")
+        with self._locked_operation():
+            self.close()
+            return _rollback_interrupted_restore(
                 self.base_dir,
-                Path(backup_dir),
-                passphrase,
                 confirmation=confirmation,
-                key_manager=self._key_manager,
-                db=self._db,
-                vectors=self._vectors,
+                protector=self._key_manager._get_protector(),
             )
 
     def wipe(
