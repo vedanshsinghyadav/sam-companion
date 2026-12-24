@@ -150,7 +150,7 @@ Word errors count every spelling difference except a missing nukta dot. An Engli
 |---|---|---|
 | "मेरा laptop बहुत slow चल रहा है" | मेरा लाप्टाब बहुत स्लोग चल रहा है | Mera laptop bahut slow chal raha hai. |
 | Commands fully right | Not counted: many small spelling errors in Hindi | 24 of 32 |
-| Time for one command | 1.9–5.7 s | 3.3–3.6 s |
+| Time for one command (V6 needs about a quarter to a third of it) | 1.9–5.7 s | 3.3–3.6 s |
 | Memory, loaded and peak | 440 and 693 MB | 1,024 and 1,629 MB |
 | Silence or hiss | Nothing invented | Nothing invented |
 
