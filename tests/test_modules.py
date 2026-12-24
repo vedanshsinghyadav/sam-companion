@@ -101,3 +101,20 @@ def test_module_health_exception_is_isolated() -> None:
     health = reg.check_health()
     assert health["flaky_mod"]["ok"] is False
     assert reg.get("flaky_mod").status == "error"
+
+
+def test_a_module_that_failed_to_start_is_not_reported_healthy() -> None:
+    def fail() -> None:
+        raise RuntimeError("no start")
+
+    registry = ModuleRegistry()
+    registry.register(
+        BuiltinModule(
+            module_id="demo", name="Demo", version="1", description="", init_fn=fail
+        )
+    )
+    registry.initialize_all()
+    for _ in range(2):  # The first check used to clear the error for the second one.
+        health = registry.check_health()["demo"]
+        assert health["ok"] is False
+        assert health["error"] == "no start"
