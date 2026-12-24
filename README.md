@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.3.1%20(V3)-blue)
+![Version](https://img.shields.io/badge/version-v0.3.2%20(V3)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -26,7 +26,7 @@
 
 ---
 
-## V3 (`v0.3.1`) — What Works Today
+## V3 (`v0.3.2`) — What Works Today
 
 Extends the released **V2 (`v0.2.0`)** module reliability foundation with the encrypted local **Memory Foundation**:
 
@@ -148,7 +148,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pip-audit.exe --progress-spinner off
 ```
 
-See release reports in [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V003_1_RELEASE_REPORT.md), [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003_RELEASE_REPORT.md), [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md), and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
+See release reports in [docs/releases/V003_2_RELEASE_REPORT.md](docs/releases/V003_2_RELEASE_REPORT.md), [docs/releases/V003_1_RELEASE_REPORT.md](docs/releases/V003_1_RELEASE_REPORT.md), [docs/releases/V003_RELEASE_REPORT.md](docs/releases/V003_RELEASE_REPORT.md), [docs/releases/V002_RELEASE_REPORT.md](docs/releases/V002_RELEASE_REPORT.md), and [docs/releases/V001_RELEASE_REPORT.md](docs/releases/V001_RELEASE_REPORT.md).
 
 ---
 
