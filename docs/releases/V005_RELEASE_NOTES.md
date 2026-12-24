@@ -19,10 +19,9 @@ Setup, results, and limits are in the [V5 design](../V5_WAKE_WORD_DESIGN.md).
 
 ## Must be done before release
 
-1. Finish the V4 [open checks](../V4_VOICE_DESIGN.md#open-checks).
-2. Approve merging V4 and V5, the version number, the tag, and the push.
-
-The [real microphone checks](../V5_WAKE_WORD_DESIGN.md#real-microphone-checks) are done.
+1. Finish the V5 [open checks](../V5_WAKE_WORD_DESIGN.md#open-checks) with a real microphone.
+2. Finish the V4 [open checks](../V4_VOICE_DESIGN.md#open-checks).
+3. Approve merging V4 and V5, the version number, the tag, and the push.
 
 ## Known limits
 
