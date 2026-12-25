@@ -19,7 +19,7 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 
 ## Tests
 
-2,017 passed, 0 failed, 4 skipped, over 53 files. V8 had 1,511 passed. No earlier test was
+2,062 passed, 0 failed, 4 skipped, over 53 files. V8 had 1,511 passed. No earlier test was
 weakened; three that count modules or name the version were updated. New code is covered to 76–100%
 per file, all of SAM to 92%. Ruff, Bandit, and `pip check` report nothing.
 
@@ -37,7 +37,10 @@ Found by rereading the code, fixed, and covered by tests:
 - A look that turned into a change before it ran did not ask again.
 - "Undo last" could pick the wrong one of two actions in the same second.
 - "Mic off" by voice left the microphone on while the AI model claimed to be quiet (seen in the
-  user's test). A fixed rule now closes it. The user confirmed it with their own voice.
+  user's test). A fixed rule now closes it. Not yet
+  confirmed with a real voice: the SAM in the user's terminal still ran the old code.
+- "Chup" did not end the conversation, and "Theek hai. Open calculator" was not understood (seen in
+  the user's test). Not yet tried again with a real voice.
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules
   now answer with the command to type.
 - "Mera laptop slow kyun hai" got no normal answer while PC control was off.
