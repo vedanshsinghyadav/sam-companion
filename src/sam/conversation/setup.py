@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from sam.companion.adapt import CompanionSettings
-from sam.conversation.engine import ConversationEngine, EngineSettings
+from sam.conversation.engine import ConversationEngine, EngineSettings, PCLink
 from sam.conversation.interfaces import ChatModel
 from sam.conversation.local_server import LocalServerModel
 from sam.conversation.managed_server import ManagedServerModel
@@ -25,6 +25,7 @@ def create_engine(
     free_gpu_mb: Callable[[], float | None],
     free_ram_mb: Callable[[], float],
     memory_on: Callable[[], bool] = lambda: True,
+    pc: Callable[[], PCLink | None] = lambda: None,
 ) -> ConversationEngine:
     """Use the user's own server first, if one is set, then the installed models in order."""
     cfg = config.get("conversation", {})
@@ -52,6 +53,7 @@ def create_engine(
     return ConversationEngine(
         models,
         constitution,
+        pc=pc,
         memory=MemoryLink(
             memory, enabled=lambda: bool(cfg.get("use_memory", True)) and memory_on()
         ),

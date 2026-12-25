@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from sam.companion.adapt import Mood
 from sam.conversation.interfaces import Message
@@ -37,12 +38,14 @@ class Session:
         self.mood = Mood()
         self._to_remember = ""
         self._to_forget = ("", "")
+        self._to_do: Any = None
         self._asked_at = 0.0
 
     def clear(self) -> None:
         self.messages.clear()
         self.topic = self._to_remember = self.mode = ""
         self._to_forget = ("", "")
+        self._to_do = None
         self.mood.clear()
         self.has_answers = False
         self.language = self.chosen_language = None
@@ -50,12 +53,22 @@ class Session:
     def ask_to_remember(self, note: str) -> None:
         """Note that the user was asked, and has heard, whether to keep `note`."""
         self._to_remember, self._asked_at = note, self._clock()
-        self._to_forget = ("", "")
+        self._to_forget, self._to_do = ("", ""), None
 
     def ask_to_forget(self, memory_id: str, note: str) -> None:
         """Note that the user was asked, and has heard, whether to delete this saved note."""
         self._to_forget, self._asked_at = (memory_id, note), self._clock()
-        self._to_remember = ""
+        self._to_remember, self._to_do = "", None
+
+    def ask_to_do(self, pending: Any) -> None:
+        """Note that the user was asked, and has heard, whether to do this on the PC."""
+        self._to_do, self._asked_at = pending, self._clock()
+        self._to_remember, self._to_forget = "", ("", "")
+
+    def take_to_do(self) -> Any:
+        """Return the action that waits for a yes, once, and only for a short time."""
+        pending, self._to_do = self._to_do, None
+        return pending if self._clock() - self._asked_at <= _YES_WITHIN_S else None
 
     def take_to_forget(self) -> tuple[str, str]:
         """Return the id and text of the note that waits for a yes, once."""

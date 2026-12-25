@@ -126,6 +126,12 @@ def reply_language(
     return language
 
 
+_PC_ON = (
+    " SAM's program, not you, can open and close allowed apps when the user says plainly, for "
+    "example, 'open notepad'. Never say that this has happened."
+)
+
+
 def build_system_prompt(
     constitution: PersonalityConstitution,
     *,
@@ -141,6 +147,7 @@ def build_system_prompt(
     address: str = "neutral",
     about_user: Sequence[str] = (),
     brief: bool = False,
+    pc_on: bool = False,
 ) -> str:
     """Put the parts that rarely change first, so a model can reuse its work on them.
 
@@ -160,7 +167,8 @@ def build_system_prompt(
         "You can only talk. You cannot set alarms or reminders, open apps or files, control the "
         "computer, or look things up online. If asked, say so honestly and offer help you can "
         "give. Never claim that you did something. You cannot save notes yourself: if the user "
-        "wants you to remember something, ask them to say 'Remember that' and the fact.",
+        "wants you to remember something, ask them to say 'Remember that' and the fact."
+        + (_PC_ON if pc_on else ""),
         f"Current manner: {constitution.modes.get(mode, '')} {manner}".rstrip(),
         *([] if brief else [_WARMTH[style["warmth"]], _PLAYFULNESS[style["playfulness"]]]),
         _LENGTH[style["response_length"]],
