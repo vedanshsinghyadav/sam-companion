@@ -66,6 +66,7 @@ flowchart LR
 - Audio/video must be processed locally by default and never saved to disk or transmitted remotely without explicit user opt-in.
 - Closing or switching to **Gaming/Focus Mode** immediately releases hardware devices.
 - Voice models are never downloaded by SAM. The separate setup script asks first and checks pinned SHA-256 values. Model files are data from third parties, so use only files that pass this check. SAM checks the wake-word model again every time she loads it and refuses changed files.
+- **Built in V10:** One screen picture per request, with the `screen` permission. The camera needs its own permission and a typed yes each time, and lives in a process that SAM ends after one picture. Pressing a button that SAM sees needs the `input` permission and a typed yes. Text in pictures is never a request. See [V10_VISION_DESIGN.md](V10_VISION_DESIGN.md#6-protection).
 - A wake phrase only starts listening. It is not proof of who is speaking and must never approve an action.
 
 ---

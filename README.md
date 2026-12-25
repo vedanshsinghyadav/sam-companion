@@ -97,6 +97,10 @@ SAM fits her words and the pace of her voice to how a message sounds, and has mo
 
 With your permission, SAM looks at your PC, opens apps, sorts files, writes documents, uses websites you allowed, and runs project tests. She shows every change first and needs your yes to exactly that; the AI model cannot start anything. It is off by default; see the [V9 PC Automation Design](docs/V9_PC_AUTOMATION_DESIGN.md).
 
+### V10 — Vision and Connected Devices (complete, not released yet)
+
+When you ask, SAM looks once at a window, a picture, or a document, reads the text, and explains errors. She can press a button or take one camera picture only after your typed yes. An Android phone (over ADB) and a Home Assistant server can be connected, but neither has been tried with a real device yet. Everything is off by default and stays on your computer; see the [V10 Vision Design](docs/V10_VISION_DESIGN.md).
+
 ### Everyday CLI Commands
 
 ```powershell
@@ -155,6 +159,11 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam pc do system.health   # Why is my PC slow?
 .\.venv\Scripts\python.exe -m sam pc actions            # List everything SAM can do
 .\.venv\Scripts\python.exe -m sam pc history            # What SAM did
+
+# V10 vision
+.\sam vision on             # Off by default
+.\sam vision read           # Read the front window once
+.\sam vision status         # What SAM may see, and which optional parts are missing
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -186,6 +195,8 @@ sam-companion/
 │   ├── companion/             # V7 signs of feelings, fitting answers, and modes
 │   ├── avatar/                # V8 2D figure: character, animation, and window
 │   ├── pc_control/            # V9 permission gate, PC actions, workflows, and action log
+│   ├── vision/                # V10 screenshots, text recognition, window parts, errors, camera
+│   ├── devices/               # V10 phone and smart home
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
 ├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
@@ -404,7 +415,7 @@ Long-term, SAM is envisioned as a helpful, permission-gated Windows desktop part
 - Launching and managing applications, files, and folders.
 - Assisting with Windows settings and read-only system diagnostics *(read-only resource checks already exist in `src/sam/monitoring/resources.py`)*.
 - Browser, VS Code, terminal, and software-development workflow assistance.
-- Office documents. Screenshot workflows and email/messaging drafts are still planned.
+- Office documents and screenshots *(V10)*. Email/messaging drafts are still planned.
 - Gaming-friendly assistance (automatic quiet/low-resource awareness via `gaming_focus`).
 
 ### Mandatory Safety Workflow for Every Sensitive Action

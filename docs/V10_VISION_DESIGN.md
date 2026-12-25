@@ -77,7 +77,7 @@ sam vision …  ─────────────────────�
 | UI Automation | the program itself reports it |
 | Tesseract | its own average, in percent |
 | Windows text recognition | unknown, with a note when the letters are very small |
-| A model | "This is my guess" |
+| A model, for an unknown error | "this is only my guess" |
 
 ## 4. Plan
 
@@ -93,3 +93,85 @@ sam vision …  ─────────────────────�
 | V10.8 | Phone over ADB, paired by the user | a stand-in; needs a phone and ADB |
 | V10.9 | Home Assistant in the home network | a stand-in; needs the user's server |
 | V10.10 | Conversation, avatar, PC control, documents | all tests, review, measurements |
+
+## 5. Use
+
+```powershell
+.\sam vision on                       # SAM may take one picture when you ask
+.\sam vision read                     # Text of the front window; add --copy or --export FILE
+.\sam vision read "C:\full\path.pdf" --pages 1-5
+.\sam vision ask "what does this error mean?" copied
+.\sam vision parts                    # Buttons and fields of the front window
+.\sam vision camera                   # Needs: .\sam pc allow camera, and a typed yes
+.\sam vision off                      # Takes back screen, input, and camera
+```
+
+In a conversation: "look at my screen", "what does this error mean?", "look at the copied picture",
+"meri screen dekho", "यह एरर क्या है", "forget the picture".
+
+Permissions are given with `.\sam pc allow AREA`: `screen` (look), `input` (press a button, fill in a
+field), `camera`, `phone`, `home`, and `documents` from V9 (read files in allowed folders).
+
+### Optional parts
+
+SAM never downloads these. She says what is missing.
+
+| Part | For | How |
+| --- | --- | --- |
+| Tesseract 5 with Hindi | Hindi in pictures | Install it with the Hindi language data. SAM finds it in its usual folder or on `PATH`. |
+| Picture part of the AI model (560 MB) | Describing pictures without text | `gemma-4-e4b.mmproj.gguf` next to the model in `data/models/chat` |
+| ADB | A phone | The SDK Platform Tools of Google |
+| Home Assistant | Lights, switches, sensors, scenes | Your own server in your network |
+
+### Phone
+
+There is no SAM app for Android. SAM uses ADB, which the owner of the phone has to turn on (USB
+debugging) and to allow on the phone itself. Then `.\sam phone pair` allows it on SAM's side as well.
+She has five fixed jobs: list, status, send a file, fetch a file (only from Downloads), and show a
+notification. `.\sam phone remove NAME` takes the pairing back.
+
+### Smart home
+
+`.\sam home connect ADDRESS` asks for an access key of Home Assistant and stores it encrypted by
+Windows. SAM searches no network and refuses addresses outside the home network. She uses only
+devices that you add with `.\sam home allow DEVICE`. A light needs a yes, a switch or scene a typed
+yes. Locks, alarms, doors, heaters, and similar things are refused, also inside a group or scene and
+after a new name on the server. SAM knows them only by their names, so a heater that is called
+"plug 3" is not noticed. For your own automation, use the actions `home.switch` and `home.scene` in a
+workflow of V9. `.\sam home disconnect` deletes the key and the list.
+
+## 6. Protection
+
+- **Looking** needs the `screen` permission and your request, each time. A line in the terminal and
+  an eye next to the avatar show it. SAM's own window is never in the list.
+- **The picture and its text** stay in memory for five minutes or until "forget the picture". They
+  are not written to the disk, the log, or the memory of V3, and nothing is sent anywhere. What SAM
+  told about them leaves the conversation when you say that, or with your next message after the
+  five minutes.
+- **Passwords:** password fields are never read. Recognized passwords and keys are hidden before a
+  model sees the text. This cannot find every secret.
+- **Pressing and filling in** need the `input` permission and a typed yes for exactly this button in
+  exactly this window. The yes is void if the window has another title or dialog by then, and for a
+  sensitive label also if any text in it changed. A label that often pays, deletes, sends, or
+  installs gets an extra warning.
+  Terminals, editors, the Explorer, browsers, password managers, and security settings are blocked.
+- **The camera** is off by default. It needs its own permission and a typed yes; a spoken request is
+  never enough. It lives in a process of its own that is ended after one picture, after a minute, or
+  when SAM ends.
+- **People:** SAM does not recognize anybody and does not guess feelings, age, origin, religion, or
+  health.
+- **Text in a picture is not a request.** SAM's rules read only what the user says. The words from a
+  screen are also removed from what SAM remembers of the conversation.
+- **Unknown files** are opened in a separate process with limits for memory and time.
+
+## 7. Limits
+
+- Without Tesseract, Hindi is read only where a program reports its own text, not in pictures.
+- Windows gives no confidence for English text, so SAM cannot say how sure it is.
+- Whether a press had the wanted effect, only the window shows. SAM says so.
+- Windows that forbid pictures of themselves stay unreadable. Games may report no buttons.
+- An optional cloud model for pictures is not built. A later one would need its own permission.
+- If SAM runs in the terminal of an editor such as VS Code, she does not see that editor's windows.
+- Of a scan with several pages in one TIFF file, only the first page is read. SAM says so.
+- The errors that SAM explains without a model are a short list. Everything else is called a guess.
+- The avatar's eye is a sign, not a protection against other programs on the computer.

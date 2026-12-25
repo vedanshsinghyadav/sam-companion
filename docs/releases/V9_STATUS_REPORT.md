@@ -1,6 +1,6 @@
 # V9 PC Intelligence & Automation — Status Report
 
-Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or released. State on 2026-12-25.
+Complete on `feature/v9-pc-automation`, built on V8. Pushed, not merged or released. State on 2026-12-25.
 
 ## Result per milestone
 
