@@ -34,6 +34,7 @@ _START_LIMIT_S = 120.0
 _STOP_WAIT_S = 5.0
 _EXTRA_MB = 900  # Conversation memory (4k-8k tokens) and work space next to the model file.
 _NO_LIMIT = 10**9
+_IMAGE_TOKENS = 1120  # The usual 280 are too few to read a screen.
 
 
 def no_gpu() -> float | None:
@@ -57,12 +58,15 @@ class ManagedServerModel:
         free_ram_mb: Callable[[], float] = lambda: _NO_LIMIT,
         paused: str = "",
         command: Sequence[str] = (),
+        sees: bool = False,
     ) -> None:
         self.name = name
         self._paused = paused  # Why this model may not be used now, for example gaming mode.
         models_dir = models_dir.resolve()  # The process runs in another folder.
         self.program = models_dir / SERVER_DIR / _PROGRAM
         self.model_file = models_dir / f"{name}.gguf"
+        # The part that turns a picture into something the model understands.
+        self.picture_file = models_dir / f"{name}.mmproj.gguf" if sees else None
         self._context_tokens = context_tokens
         self._keep_loaded_s = keep_loaded_s
         self._free_gpu_mb = free_gpu_mb
@@ -80,6 +84,7 @@ class ManagedServerModel:
 
     def missing(self) -> list[str]:
         files = [self.model_file] if self._command else [self.program, self.model_file]
+        files += [self.picture_file] if self.picture_file else []
         return [f"{path.parent.name}/{path.name}" for path in files if not path.is_file()]
 
     @property
@@ -93,8 +98,8 @@ class ManagedServerModel:
 
     @property
     def required_mb(self) -> int:
-        size = self.model_file.stat().st_size if self.model_file.is_file() else 0
-        return size // 2**20 + _EXTRA_MB
+        files = [f for f in (self.model_file, self.picture_file) if f and f.is_file()]
+        return sum(file.stat().st_size for file in files) // 2**20 + _EXTRA_MB
 
     def problem(self) -> str | None:
         if self._paused:
@@ -209,7 +214,12 @@ class ManagedServerModel:
             *("--gpu-layers", layers, "--cache-ram", "0"),
             *("--reasoning", "off", "--cors-origins", "localhost"),
             *("--offline", "--no-ui", "--no-slots", "--log-disable"),
-        ]
+            *(
+                ("--mmproj", str(self.picture_file), "--image-max-tokens", str(_IMAGE_TOKENS),
+                 "--batch-size", "2048", "--ubatch-size", "2048")
+                if self.picture_file else ()
+            ),
+        ]  # fmt: skip
 
     def _wait_until_ready(self, client: LocalServerModel, cancelled: Cancellation) -> bool:
         """Wait for the model to load. False if cancelled; the loading then goes on."""
@@ -258,9 +268,9 @@ class ManagedServerModel:
 class _Job:
     """A Windows job object: when its last handle closes, Windows ends its processes."""
 
-    _KILL_ON_CLOSE, _EXTENDED_LIMITS = 0x2000, 9
+    _KILL_ON_CLOSE, _PROCESS_MEMORY, _EXTENDED_LIMITS = 0x2000, 0x100, 9
 
-    def __init__(self, process_handle: int) -> None:
+    def __init__(self, process_handle: int, memory_mb: int = 0) -> None:
         import ctypes
         from ctypes import wintypes
 
@@ -294,6 +304,9 @@ class _Job:
         self._api.CloseHandle.argtypes = [wintypes.HANDLE]
         limits = Extended()
         limits.Basic.LimitFlags = self._KILL_ON_CLOSE
+        if memory_mb:
+            limits.Basic.LimitFlags |= self._PROCESS_MEMORY
+            limits.Memory[0] = memory_mb * 2**20
         self._handle = self._api.CreateJobObjectW(None, None)
         self.works = bool(
             self._handle
@@ -309,10 +322,10 @@ class _Job:
             self._handle = None
 
 
-def _end_with_this_process(process: subprocess.Popen[bytes]) -> _Job | None:
+def _end_with_this_process(process: subprocess.Popen[bytes], memory_mb: int = 0) -> _Job | None:
     if sys.platform != "win32":
         return None
-    job = _Job(int(process._handle))  # type: ignore[attr-defined]
+    job = _Job(int(process._handle), memory_mb)  # type: ignore[attr-defined]
     if not job.works:
-        logger.warning("The model process could not be tied to SAM; it is stopped on exit.")
+        logger.warning("A helper process could not be tied to SAM; it is stopped on exit.")
     return job

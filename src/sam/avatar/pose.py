@@ -35,6 +35,7 @@ CONTROLS: dict[str, tuple[float, float]] = {
     "sign_thinking": (0.0, 1.0),
     "sign_muted": (0.0, 1.0),
     "sign_error": (0.0, 1.0),
+    "sign_looking": (0.0, 1.0),
 }
 
 Pose = Mapping[str, float]

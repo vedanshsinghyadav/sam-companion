@@ -23,6 +23,7 @@ from sam.avatar.pose import CONTROLS, limited
 from sam.voice.interfaces import AudioClip
 
 STARTLED_S = 0.7
+LOOK_SHOWN_S = 2.0  # A picture takes less time than an eye needs to notice the sign.
 FEELING_LASTS_S = 90.0  # Without anything new.
 FEELING_AFTER_TALK_S = 8.0
 # Sound is heard this long after `Speaker.play` returns: measured as 0.21 to 0.24 s, minus the
@@ -67,6 +68,8 @@ class Animator:
         now = clock()
         self._state = AvatarState.IDLE
         self._microphone = False
+        self._looking = False
+        self._looked_until = -math.inf
         self._startled_until = -math.inf
         self._feeling = Expression.NEUTRAL
         self._feeling_until = -math.inf
@@ -95,6 +98,13 @@ class Animator:
             if state in (AvatarState.IDLE, AvatarState.MUTED):
                 self._feeling_until = min(self._feeling_until, now + FEELING_AFTER_TALK_S)
             self._state, self._microphone = state, microphone
+
+    def look(self, on: bool) -> None:
+        """Show an eye while SAM looks at the screen or the camera is on, and a moment longer."""
+        with self._lock:
+            if self._looking and not on:
+                self._looked_until = self._clock() + LOOK_SHOWN_S
+            self._looking = on
 
     def interrupt(self) -> None:
         """React to being interrupted. Only possible while SAM is speaking."""
@@ -173,6 +183,7 @@ class Animator:
         if state in STATE_SIGNS:
             target[STATE_SIGNS[state]] = 1.0
         target["sign_microphone"] = float(self._microphone)
+        target["sign_looking"] = float(self._looking or now < self._looked_until)
         if self._mouth is not None and now >= self._mouth.end_s:
             self._mouth = None
         if state is AvatarState.SPEAKING:

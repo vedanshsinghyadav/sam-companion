@@ -17,6 +17,7 @@ class Message:
     role: Role
     text: str = field(repr=False)
     interrupted: bool = False  # SAM was stopped; `text` holds only what the user received.
+    picture: bytes = field(default=b"", repr=False)  # A JPEG file made by SAM's own helper.
 
 
 @dataclass(frozen=True, slots=True)

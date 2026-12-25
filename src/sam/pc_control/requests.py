@@ -107,7 +107,8 @@ _AREAS = {
     "app": "apps", "apps": "apps", "applications": "apps", "ऐप": "apps", "ऐप्स": "apps",
     "file": "files", "files": "files", "फ़ाइल": "files", "फाइल": "files", "documents": "documents",
     "browser": "browser", "ब्राउज़र": "browser", "development": "development",
-    "terminal": "terminal", "settings": "settings",
+    "terminal": "terminal", "settings": "settings", "screen": "screen", "स्क्रीन": "screen",
+    "camera access": "camera", "webcam": "camera", "phone": "phone", "smart home": "home",
 }  # fmt: skip
 # Said while PC control is off, these get an honest "it is off" and not a guess by a model.
 WELL_KNOWN = frozenset(
@@ -133,7 +134,8 @@ def allow_command(name: str) -> str:
 @dataclass(frozen=True, slots=True)
 class Request:
     # open, close, switch, site, sort, health, undo, workflow, not_allowed, unknown, or permission.
-    # The name of a permission is the command that the user has to type.
+    # The name of a permission is the command that the user has to type. Vision adds look, trouble,
+    # parts, copied, again, person, forget_look, press, and camera; the smart home adds home.
     kind: str
     name: str = ""
     params: Mapping[str, str] = field(default_factory=dict)
@@ -185,7 +187,7 @@ _NO_APP_RE = re.compile(
 )
 
 
-def _core(text: str) -> str:
+def core_of(text: str) -> str:
     """The request without the small words around it."""
     match = _LEAD.match(text := text.strip())
     return _POLITE_END.sub("", text[match.end() if match else 0 :].strip(" \t\n.!?,।"))
@@ -193,7 +195,7 @@ def _core(text: str) -> str:
 
 def unknown_app(text: str, *, words: int = 3) -> str:
     """The name in a short "open X" that fits no app, or "". Ask only if nothing else fits."""
-    name = _said(_OPEN_ONLY, _core(text))
+    name = _said(_OPEN_ONLY, core_of(text))
     return "" if len(name.split()) > words or len(name) > 40 or _NO_APP_RE.search(name) else name
 
 
@@ -213,14 +215,14 @@ def several_apps(text: str) -> tuple[str, ...]:
 
     Separate sentences each need their own "open", so that talk after a request is no name.
     """
-    core = _core(text)
+    core = core_of(text)
     if len(core) > 200 or "\n" in core:
         return ()
     core = re.sub(r"^(open|oper|launch),\s+", r"\1 ", core, flags=re.I)
     sentences = [part for part in re.split(r"[.!?।]\s+", core) if part]
     names: list[str] = []
     for sentence in sentences:
-        parts = [_core(part) for part in _NEXT.split(sentence)]
+        parts = [core_of(part) for part in _NEXT.split(sentence)]
         found = [_said(_OPEN_ONLY, part) for part in parts]
         if not (found[0] or found[-1]):
             return ()
@@ -261,7 +263,7 @@ def understand_request(
 
     `any_app`: apps that are not in `apps` may be opened too.
     """
-    core = _core(text)
+    core = core_of(text)
     if not core or len(core) > 120 or "\n" in core:
         return None
     if _TURN_ON.fullmatch(core):
@@ -296,4 +298,28 @@ def understand_request(
             known = aliases.get(name, name)
             may_open = any_app and kind == "open" and known not in _KNOWN_SITES
             return Request("open" if may_open else "not_allowed", known)
+    return None
+
+
+_HOME = (
+    re.compile(r"(?:turn|switch) (?P<s>on|off) (?:the |my )?(?P<x>.+)", re.I),
+    re.compile(r"(?:turn|switch) (?:the |my )?(?P<x>.+) (?P<s>on|off)", re.I),
+    re.compile(
+        rf"(?P<x>.+?) (?:ko )?(?P<s>on|off|chalu|band|bandh|jala|bujha) (?:{_DO}|do|dena)", re.I
+    ),
+    re.compile(rf"(?P<x>.+?) (?:को )?(?P<s>ऑन|चालू|ऑफ़|ऑफ|बंद|जला|बुझा) (?:{_DO_HINDI}|दो)"),
+)
+_ON = ("on", "chalu", "jala", "ऑन", "चालू", "जला")
+
+
+def home_request(text: str, devices: Mapping[str, str]) -> Request | None:
+    """Find "turn on the kitchen light", but only for a device that the user allowed."""
+    core = core_of(text)
+    names = {name.casefold(): device for device, name in devices.items()}
+    for pattern in _HOME if len(core) <= 120 else ():
+        if match := pattern.fullmatch(core):
+            wanted = " ".join(match["x"].casefold().split())
+            if wanted in names and names[wanted].split(".")[0] in ("light", "switch"):
+                state = "on" if match["s"].casefold() in _ON else "off"
+                return Request("home", wanted, {"device": names[wanted], "state": state})
     return None

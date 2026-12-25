@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.9.0",
-    "roadmap_version": "V9"
+    "version": "1.0.0",
+    "roadmap_version": "V10"
   },
   "modes": {
     "personality_mode": "companion",
@@ -124,7 +124,12 @@
       "browser": false,
       "development": false,
       "terminal": false,
-      "settings": false
+      "settings": false,
+      "screen": false,
+      "input": false,
+      "camera": false,
+      "phone": false,
+      "home": false
     },
     "confirm": "changes",
     "open_apps": "listed",
@@ -132,6 +137,8 @@
     "folders": [],
     "apps": [],
     "sites": [],
-    "workflows": {}
+    "workflows": {},
+    "phones": {},
+    "home": { "address": "", "devices": {} }
   }
 }

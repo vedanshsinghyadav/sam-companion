@@ -85,8 +85,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.9.0",
-        "roadmap_version": "V9",
+        "version": "1.0.0",
+        "roadmap_version": "V10",
     },
     "modes": {
         "personality_mode": "companion",
@@ -207,6 +207,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "apps": [],
         "sites": [],
         "workflows": {},
+        "phones": {},
+        "home": {"address": "", "devices": {}},
     },
 }
 
@@ -435,13 +437,17 @@ def _validate_avatar(cfg: Any) -> list[str]:
     return errors
 
 
+_PHONE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{3,79}\Z")
+_DEVICE_RE = re.compile(r"(?:light|switch|sensor|binary_sensor|scene)\.[a-z0-9_]{1,120}\Z")
+
+
 def _validate_pc(cfg: Any) -> list[str]:
     """Validate the optional `pc` section: what SAM may do on this computer."""
     if not isinstance(cfg, dict):
         return ["pc section must be an object."]
     errors: list[str] = []
     known = {"enabled", "permissions", "confirm", "approval_seconds", "folders", "apps", "sites",
-             "workflows", "open_apps"}  # fmt: skip
+             "workflows", "open_apps", "phones", "home"}  # fmt: skip
     if set(cfg) - known:
         errors.append(f"pc may only contain {sorted(known)}.")
     if not isinstance(cfg.get("enabled", False), bool):
@@ -475,6 +481,22 @@ def _validate_pc(cfg: Any) -> list[str]:
         isinstance(site, str) and SITE_RE.match(site) for site in sites
     ):
         errors.append("pc.sites must be a list of website names such as wikipedia.org.")
+    phones = cfg.get("phones", {})
+    if not isinstance(phones, dict) or not all(
+        _PHONE_RE.match(serial) and _is_plain_text(name, 60) for serial, name in phones.items()
+    ):
+        errors.append("pc.phones must give each serial number a name.")
+    home = cfg.get("home", {})
+    devices = home.get("devices", {}) if isinstance(home, dict) else None
+    if (
+        not isinstance(home, dict)
+        or set(home) - {"address", "devices"}
+        or not isinstance(home.get("address", ""), str)
+        or not re.match(r"(?:https?://[A-Za-z0-9.:\[\]-]{1,200})?\Z", home.get("address", ""))
+        or not isinstance(devices, dict)
+        or not all(_DEVICE_RE.match(d) and _is_plain_text(n, 80) for d, n in devices.items())
+    ):
+        errors.append("pc.home must have an 'address' and 'devices' such as light.kitchen.")
     return errors + _validate_workflows(cfg.get("workflows", {}))
 
 

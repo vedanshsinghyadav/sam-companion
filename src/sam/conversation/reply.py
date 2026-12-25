@@ -53,6 +53,7 @@ class Reply:
         self.finished = False
         self.error: ConversationError | None = None
         self.model = ""  # Set by the engine: who answered.
+        self.quotes: tuple[str, ...] = ()  # Set by the engine: words from a screen in the text.
         self.memories_used = 0
         self.first_piece_s: float | None = None
         self.heard: str | None = None

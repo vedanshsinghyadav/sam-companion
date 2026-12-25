@@ -214,6 +214,7 @@ def _change(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
         from sam.core.config import DEFAULT_CONFIG
 
         app.save_pc_config(json.loads(json.dumps(DEFAULT_CONFIG["pc"])))
+        _pc(app).home_key.remove()
     elif command == "folder":
         app.save_pc_config({"folders": _folders(app, args, list(pc.get("folders", [])))})
     elif command in ("workflow-add", "workflow-remove"):

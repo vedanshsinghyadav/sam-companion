@@ -25,6 +25,11 @@ AREAS = {
     "development": "inspect projects, open VS Code, and run tests",
     "terminal": "run commands from a short list of known ones",
     "settings": "change a few reversible Windows settings",
+    "screen": "take one picture of the screen or a window when you ask, and read it",
+    "input": "press a button or fill in a field in an app, each time after your typed yes",
+    "camera": "take one picture with the camera, each time after your typed yes",
+    "phone": "exchange files with the phones you paired, and see their battery",
+    "home": "see and switch the smart-home devices you allowed",
 }
 ACCESS = ("read", "write", "run")  # Each level includes the ones before it.
 CONFIRM = ("changes", "everything")
@@ -150,6 +155,9 @@ class Policy:
     apps: frozenset[str] = frozenset()  # Names in lower case.
     sites: tuple[str, ...] = ()
     online: bool = False
+    phones: Mapping[str, str] = field(default_factory=dict)  # Serial number -> name.
+    home_address: str = ""
+    home_devices: Mapping[str, str] = field(default_factory=dict)  # Id -> name.
     workflows: Mapping[str, Any] = field(default_factory=dict)
     protected: Protected = Protected()
 
@@ -168,6 +176,9 @@ class Policy:
             apps=frozenset(name.casefold() for name in pc.get("apps", [])),
             sites=tuple(pc.get("sites", [])),
             online=config.get("modes", {}).get("network_mode") == "online_approved",
+            phones=pc.get("phones", {}),
+            home_address=str(pc.get("home", {}).get("address", "")),
+            home_devices=pc.get("home", {}).get("devices", {}),
             workflows=pc.get("workflows", {}),
             protected=protected,
         )
