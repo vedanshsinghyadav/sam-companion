@@ -379,6 +379,89 @@ def test_open_in_ordinary_talk_goes_to_the_model(talk: Any, text: str) -> None:
     assert _say(engine, engine.new_session(), text) == "Just talk."
 
 
+@pytest.fixture
+def opened(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Installed apps, of which none is on the list. Opening one only writes it down."""
+    names = ("Notepad", "Blender 4.2", "Opera GX Browser", "Red Dead Redemption 2")
+    menu = build_apps({"apps": [{"Name": n, "AppID": f"id.{n}"} for n in names]})
+    monkeypatch.setattr(AppCatalog, "all", lambda _self: menu)
+    started: list[str] = []
+    monkeypatch.setattr("sam.pc_control.windows.open_with_shell", started.append)
+    desk.allow(open_any_app=True)
+    return started
+
+
+@pytest.mark.parametrize(
+    ("text", "app"),
+    [
+        ("Open Notepad.", "Notepad"), ("open blender", "Blender 4.2"),
+        ("Theek hai. Opera GX kholo", "Opera GX Browser"), ("नोटपैड खोलो", "Notepad"),
+        ("Open Notepad. Adios.", "Notepad"),
+        ("Open Red Dead Redemption 2.", "Red Dead Redemption 2"),
+        ("red dead redemption kholo", "Red Dead Redemption 2"),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("spoken", [True, False])
+def test_any_app_opens_without_a_question(
+    talk: Any, opened: list[str], text: str, app: str, spoken: bool
+) -> None:
+    desk, engine, model, _ = talk
+    session = engine.new_session()
+    answer = _say(engine, session, text, spoken=spoken)
+    assert opened == [f"shell:AppsFolder\\id.{app}"]
+    assert app in answer
+    assert "yes or no" not in answer
+    assert model.seen == []
+    assert "allowed by the settings" in desk.log
+    _say(engine, session, "yes", spoken=spoken)  # Nothing waits for a yes.
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize(
+    "text", ["open photoshop", "open the door", "Close Notepad", "open youtube"]
+)
+def test_only_installed_apps_open_and_nothing_else(
+    talk: Any, opened: list[str], text: str
+) -> None:
+    _, engine, _, _ = talk
+    _say(engine, engine.new_session(), text, spoken=True)
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"open_any_app": False}, {"confirm_everything": True}, {"enabled": False},
+        {"permissions": frozenset({"files"})},
+    ],
+)  # fmt: skip
+def test_without_the_setting_apps_do_not_open_unasked(
+    talk: Any, opened: list[str], changes: dict[str, Any]
+) -> None:
+    desk, engine, _, _ = talk
+    desk.allow(**changes)
+    _say(engine, engine.new_session(), "open notepad", spoken=True)
+    assert opened == []
+
+
+def test_taking_the_setting_back_counts_at_once(desk: Desk, opened: list[str]) -> None:
+    proposal = desk.plan("apps.open", name="notepad")
+    assert not proposal.needs_approval
+    desk.allow(open_any_app=False, apps=frozenset({"notepad"}))
+    with pytest.raises(ApprovalError):
+        desk.engine.run(proposal)
+    assert opened == []
+
+
+def test_other_changes_still_need_a_yes(desk: Desk, opened: list[str]) -> None:
+    probe = desk.add(Probe())
+    proposal = desk.plan("test.probe", x="1")
+    assert proposal.needs_approval
+    with pytest.raises(ApprovalError):
+        desk.engine.run(proposal)
+    assert probe.runs == 0
+
+
 def test_a_false_claim_is_replaced_and_not_kept(desk: Desk) -> None:
     desk.allow()
     engine, _ = _engine(desk, "ठीक है। मैं Opera खोल रही हूँ। और कुछ?", "Sure. I'm opening it. Bye.")
@@ -485,7 +568,8 @@ def _config(**changes: Any) -> dict[str, Any]:
     "changes",
     [
         {"enabled": "yes"}, {"extra": 1}, {"permissions": {"root": True}},
-        {"permissions": {"files": 1}}, {"confirm": "never"}, {"approval_seconds": 5},
+        {"permissions": {"files": 1}}, {"confirm": "never"}, {"open_apps": "all"},
+        {"approval_seconds": 5},
         {"approval_seconds": 9999}, {"approval_seconds": True}, {"folders": ["C:\\x"]},
         {"folders": [{"path": "x", "access": "read"}]},
         {"folders": [{"path": "\\\\server\\x", "access": "read"}]},
@@ -608,10 +692,26 @@ def test_lists_can_be_changed_and_revoked(ready: Path, capsys: Any) -> None:
     assert _run(ready, "pc", "folder", "add", str(ready)) == 1
     assert _run(ready, "pc", "site", "remove", "example.org") == 1
     assert _run(ready, "pc", "confirm", "everything") == 0
+    assert _run(ready, "pc", "open-apps", "any") == 0
     assert _run(ready, "pc", "revoke") == 0
     config = json.loads((ready / "config" / "local_config.json").read_text(encoding="utf-8"))
     assert config["pc"] == DEFAULT_CONFIG["pc"]
     capsys.readouterr()
+
+
+def test_opening_any_app_is_the_users_own_setting(ready: Path, capsys: Any) -> None:
+    def status() -> dict[str, Any]:
+        capsys.readouterr()
+        assert _run(ready, "--json", "pc") == 0
+        return dict(json.loads(capsys.readouterr().out))
+
+    assert status()["open_apps"] == "listed"
+    assert _run(ready, "pc", "open-apps", "any") == 0
+    assert "sam pc allow apps" in capsys.readouterr().err
+    assert status()["open_apps"] == "any"
+    assert "except opening an app" in status()["privacy"]
+    assert _run(ready, "pc", "open-apps", "listed") == 0
+    assert "except" not in status()["privacy"]
 
 
 def test_apps_are_added_by_their_real_name(

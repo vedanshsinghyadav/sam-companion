@@ -19,6 +19,7 @@ will happen. It is off by default and adds no package.
 | `folder add PATH --access read\|write\|run` | Folders SAM may use. The innermost rule counts | none |
 | `app add`, `site add` | Apps and websites SAM may open | none |
 | `confirm changes\|everything` | Ask before changes, or also before looking | changes |
+| `open-apps listed\|any` | `any`: open every installed app without a question | listed |
 | `revoke` | Takes back every permission and empties all lists | |
 
 Only these commands change permissions. Nothing said in a conversation, and no workflow, can.
@@ -36,9 +37,13 @@ A permission you take back counts at once, even for an action that was already a
 | Risk | Examples | Approval |
 |---|---|---|
 | read-only | list files, `git status`, PC health | permission only |
-| low | open an app, new folder, sort files with undo | yes, typed or spoken |
+| low | open an app, new folder, sort files with undo | yes, typed or spoken; none for opening apps with `open-apps any` |
 | sensitive | Recycle Bin, edit a file, run project code, send a form, end a program | typed yes only |
 | prohibited | shells, `git push`, disk tools, passwords, payments, security software | always refused |
+
+`open-apps any` is a standing permission that you give by typing it. It covers opening installed apps
+only. SAM cannot tell voices apart, so anybody she hears can then open an app. The log still names each
+one. `confirm everything` is stronger and brings the question back.
 
 One change runs at a time. An action with an unclear result is never repeated by itself. If SAM
 runs with administrator rights, she only looks.

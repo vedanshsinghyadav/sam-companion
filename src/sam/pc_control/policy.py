@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sam.pc_control.errors import BlockedError, NotAllowedError, PCControlError
+from sam.pc_control.model import Risk
 
 AREAS = {
     "system": "look at CPU, memory, disks, network, and startup apps",
@@ -27,6 +28,7 @@ AREAS = {
 }
 ACCESS = ("read", "write", "run")  # Each level includes the ones before it.
 CONFIRM = ("changes", "everything")
+OPEN_APPS = ("listed", "any")  # "any": every installed app, and without a question.
 SITE_RE = re.compile(
     r"(?=.{1,253}\Z)(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62})\Z"
 )
@@ -142,6 +144,7 @@ class Policy:
     enabled: bool = False
     permissions: frozenset[str] = frozenset()
     confirm_everything: bool = False
+    open_any_app: bool = False
     approval_s: float = 120.0
     folders: tuple[Folder, ...] = ()
     apps: frozenset[str] = frozenset()  # Names in lower case.
@@ -157,6 +160,7 @@ class Policy:
             enabled=pc.get("enabled") is True,
             permissions=frozenset(k for k, on in pc.get("permissions", {}).items() if on is True),
             confirm_everything=pc.get("confirm") != "changes",
+            open_any_app=pc.get("open_apps") == "any",
             approval_s=float(pc.get("approval_seconds", 120)),
             folders=tuple(
                 Folder(Path(item["path"]), item["access"]) for item in pc.get("folders", [])
@@ -167,6 +171,18 @@ class Policy:
             workflows=pc.get("workflows", {}),
             protected=protected,
         )
+
+    @property
+    def opens_any_app(self) -> bool:
+        return self.enabled and self.open_any_app and "apps" in self.permissions
+
+    def needs_yes(self, action: str, risk: Risk) -> bool:
+        """Every change needs a yes. The one exception is opening an app, if the user chose that."""
+        if self.confirm_everything:
+            return True
+        if action == "apps.open" and risk == Risk.LOW and self.opens_any_app:
+            return False
+        return risk > Risk.READ
 
     def require(self, permission: str) -> None:
         if not self.enabled:

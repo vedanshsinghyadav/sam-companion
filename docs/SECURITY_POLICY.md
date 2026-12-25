@@ -37,7 +37,7 @@ flowchart LR
 | **4. EXECUTE** | **Re-verify the target hash immediately before acting (TOCTOU protection).** If the target changed since `SCAN`, **abort and re-scan**. Run only the approved action inside scoped permissions, backing up recoverable targets first where possible. | Cannot expand scope mid-execution; token is invalidated immediately upon use or failure. |
 | **5. VERIFY** | Check the actual result (file state, exit code, hash/existence), log an audit entry, and report honestly to the user. | Never report "done" without verifying! |
 
-**Built in V9:** `sam.pc_control.engine` enforces these stages for all PC and browser actions. Read-only actions need a permission but no yes, unless `sam pc confirm everything` is set. A spoken yes is enough only for low risk. See [V9_PC_AUTOMATION_DESIGN.md](V9_PC_AUTOMATION_DESIGN.md).
+**Built in V9:** `sam.pc_control.engine` enforces these stages for all PC and browser actions. Read-only actions need a permission but no yes, unless `sam pc confirm everything` is set. A spoken yes is enough only for low risk. Opening installed apps needs no yes after the user typed `sam pc open-apps any`; this is off by default. See [V9_PC_AUTOMATION_DESIGN.md](V9_PC_AUTOMATION_DESIGN.md).
 
 ### Forbidden Actions (Always Blocked by Policy)
 - Disabling Windows Defender, firewall, UAC, or security tools.

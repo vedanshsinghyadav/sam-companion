@@ -1,4 +1,7 @@
-"""Find, open, switch, and close apps. Only the ones the user allowed, never by force unasked."""
+"""Find, open, switch, and close apps. Only the ones the user allowed, never by force unasked.
+
+With the setting `open_apps: any`, every installed app may be opened, but not closed.
+"""
 
 from __future__ import annotations
 
@@ -200,6 +203,9 @@ class OpenApp(_AppAction):
     id = "apps.open"
     about = "open an allowed app"
     params = {"name": "name of the app"}
+
+    def allowed(self, ctx: Context, name: str) -> App:
+        return self.catalog.find(name) if ctx.policy.opens_any_app else super().allowed(ctx, name)
 
     def scan(self, ctx: Context, params: Mapping[str, str]) -> Plan:
         app = self.allowed(ctx, params["name"])

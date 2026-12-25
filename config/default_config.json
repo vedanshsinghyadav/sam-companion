@@ -127,6 +127,7 @@
       "settings": false
     },
     "confirm": "changes",
+    "open_apps": "listed",
     "approval_seconds": 120,
     "folders": [],
     "apps": [],

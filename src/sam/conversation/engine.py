@@ -411,8 +411,14 @@ class ConversationEngine:
             return None
         found: list[Any] = []
 
-        def look(_reply: Reply, _cancelled: Cancellation) -> Iterator[str]:
+        def look(_reply: Reply, cancelled: Cancellation) -> Iterator[str]:
             answer, pending = pc.ask(request, language, spoken=spoken)
+            if pending is not None and not pending.needs_yes:
+                session.acted = True
+                answer = pc.do(
+                    pending, language, spoken=spoken, is_cancelled=lambda: bool(cancelled)
+                )
+                pending = None
             found.append(pending)
             yield answer
 

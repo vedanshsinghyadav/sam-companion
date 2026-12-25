@@ -7,7 +7,7 @@ Draft. V9 is not released yet.
 - SAM can look at this PC, open and close apps, sort files, write documents, use websites, run
   project tests, and run your own workflows.
 - Everything is off until you allow it, area by area, folder by folder, and app by app.
-- Every change is shown first and needs your yes to exactly that. Bigger changes need a typed yes.
+- Every change is shown first and needs your yes to exactly that. Only opening apps can go without, if you turn that on. Bigger changes need a typed yes.
 - Files are never overwritten or deleted permanently. Moves, copies, and new files can be undone.
 - `sam pc history` shows everything SAM did.
 

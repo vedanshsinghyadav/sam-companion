@@ -32,7 +32,7 @@ class Session:
         self.messages: list[Message] = []
         self.topic = ""  # The last message that stood on its own, for later follow-ups.
         self.has_answers = False  # Something was said that "why?" could refer to.
-        self.acted = False  # Something was tried on the PC after a yes.
+        self.acted = False  # Something was tried on the PC.
         self.chosen_language: Language | None = None  # "Reply in Hindi", until changed.
         self.language: Language | None = None
         self.mode = ""  # Chosen in this conversation; empty means the one from the settings.

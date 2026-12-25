@@ -2,6 +2,7 @@
 
 Rules enforced here, for every action:
 - The user's permissions are read again before each step, so taking one back works at once.
+- Every change needs a yes. Only opening apps can go without, if the user typed that setting.
 - An approval belongs to one exact plan. It works once, for a short time.
 - Right before acting, SAM looks again. If anything changed, the approval is void.
 - What is approved by voice can only be small, because anybody in the room can say "yes".
@@ -93,8 +94,7 @@ class ActionEngine:
                     permission=action.permission, approval="none", result=str(exc),
                 )  # fmt: skip
             raise
-        policy = self.policy()
-        needs = plan.risk > Risk.READ or policy.confirm_everything
+        needs = self.policy().needs_yes(plan.action, plan.risk)
         if needs:
             self._log(proposal_id, plan, "proposed", approval="waiting")
         return Proposal(proposal_id, plan, needs)
@@ -178,7 +178,7 @@ class ActionEngine:
         """Use up the approval. Returns how it was given."""
         with self._lock:
             found = self._approvals.pop(_key(code), None) if code else None
-        needed = proposal.plan.risk > Risk.READ or self.policy().confirm_everything
+        needed = self.policy().needs_yes(proposal.plan.action, proposal.plan.risk)
         problem = ""
         if found is None:
             problem = "There is no approval for this." if needed else ""
@@ -189,7 +189,9 @@ class ActionEngine:
         if problem:
             self._log(proposal.id, proposal.plan, "refused", approval="invalid", result=problem)
             raise ApprovalError(problem)
-        return found.channel if found else "not needed"
+        if found is not None:
+            return found.channel
+        return "not needed" if proposal.plan.risk == Risk.READ else "allowed by the settings"
 
     def _act(
         self, proposal: Proposal, approval: str, is_cancelled: Callable[[], bool]
@@ -201,7 +203,7 @@ class ActionEngine:
             now = self._scan(action, plan.params, ctx)
             # Looking may give new results. A look that became a change needs a yes.
             if max(plan.risk, now.risk) > Risk.READ and now.digest != plan.digest:
-                raise PlanChangedError("Something changed since you said yes, so I did nothing.")
+                raise PlanChangedError("Something changed since I looked, so I did nothing.")
         except PCControlError as exc:
             self._log(proposal.id, plan, "refused", approval=approval, result=str(exc))
             raise

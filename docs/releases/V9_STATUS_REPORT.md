@@ -10,16 +10,16 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 | V9.2 Applications | PASS | Tests; Calculator opened, brought to the front, and closed for real | Other real apps |
 | V9.3 Files and folders | PASS | Tests on real files, links, and once with the real Recycle Bin | Moving between two drives |
 | V9.4 Browser | PASS | Real Edge without a visible window, against a website on this computer | Real websites, the visible window, DuckDuckGo |
-| V9.5 Development | PASS | Tests with real Git, Python, and pytest | Opening the real VS Code; `explain` with the real AI model |
+| V9.5 Development | PASS | Tests with real Git, Python, and pytest | `explain` with the real AI model |
 | V9.6 Documents | PASS | The installed Word, Excel, and PowerPoint opened the files | LibreOffice, looking at a PDF by eye |
 | V9.7 Commands | PASS | Blocked list, options, timeouts, output, exit codes | npm and Node projects |
 | V9.8 Settings and troubleshooting | PASS | Tests; startup switch tested on its own registry key | Switching a real startup app, opening a real settings page |
 | V9.9 Workflows | PASS | Tests for order, failure, stop, and unclear results | |
-| V9.10 Integration | PASS | Full suite, scans, measurements; the user opened Notepad and Opera GX by voice with a spoken yes | Other spoken requests |
+| V9.10 Integration | PASS | Full suite, scans, measurements; the user opened Notepad, Opera GX, and VS Code by voice with a spoken yes | Other spoken requests |
 
 ## Tests
 
-2,142 passed, 0 failed, 4 skipped, over 55 files. V8 had 1,511 passed. No earlier test was
+2,168 passed, 0 failed, 4 skipped, over 55 files. V8 had 1,511 passed. No earlier test was
 weakened; three that count modules or name the version were updated. New code is covered to 76–100%
 per file, all of SAM to 92%. Ruff, Bandit, and `pip check` report nothing.
 
@@ -47,6 +47,8 @@ Found by rereading the code, fixed, and covered by tests:
   the user's test). Not yet tried again with a real voice.
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules
   now answer with the command to type.
+- The question before every app was too much for the user. `sam pc open-apps any` now opens installed
+  apps at once. Tried with Calculator from the terminal, not yet by voice.
 - "Mera laptop slow kyun hai" got no normal answer while PC control was off.
 
 This was a review by the developer, not by an independent person.
@@ -74,4 +76,4 @@ you allow to run has all your Windows rights.
 ## Before a release
 
 1. Release V8 first, because V9 is built on it.
-2. Try one real website and VS Code.
+2. Try one real website.

@@ -39,6 +39,11 @@ class Pending:
     name: str
     plan: Proposal | WorkflowPlan
 
+    @property
+    def needs_yes(self) -> bool:
+        """False only for opening an app, if the user's settings allow that without a question."""
+        return self.kind != "open" or self.plan.needs_approval
+
 
 class PCControl:
     """Everything SAM can do on the PC. Creating it starts and reads nothing."""
@@ -78,17 +83,23 @@ class PCControl:
             sites=policy.sites,
             workflows=self.workflows.known() if policy.enabled else (),
             aliases=apps.ALIASES,
+            any_app=policy.opens_any_app,
         )
         found = understand(text) or request_among_talk(understand, text)
-        if found is None and policy.enabled and (name := unknown_app(text)):
-            return Request("unknown", name)
+        if found is None and policy.enabled:
+            freely = policy.opens_any_app
+            if name := unknown_app(text, words=5 if freely else 3):
+                return Request("open" if freely else "unknown", name)
         clear = ("open", "close", "site", "not_allowed", "permission")
         return found if policy.enabled or (found and found.kind in clear) else None
 
     def ask(
         self, request: Request, language: Language, *, spoken: bool
     ) -> tuple[str, Pending | None]:
-        """Scan, and return what to say. With a `Pending` it is a question about exactly that."""
+        """Scan, and return what to say. With a `Pending` it is a question about exactly that.
+
+        If the pending action needs no yes, the caller does it at once instead of asking.
+        """
         if request.kind == "permission":  # Only the user's own typed command changes these.
             if request.name == "sam pc on" and self.is_on():
                 return say("pc_is_on", language), None
@@ -137,14 +148,14 @@ class PCControl:
         spoken: bool,
         is_cancelled: Callable[[], bool],
     ) -> str:
-        """Call this only after the user said yes to the question. Returns what to say."""
+        """Call this only after a yes, or if `pending` needs none. Returns what to say."""
         channel, plan = "voice" if spoken else "typed", pending.plan
         try:
             if isinstance(plan, WorkflowPlan):
                 codes = self.workflows.approve(plan, channel=channel)
                 outcome = self.workflows.run(plan, codes, is_cancelled=is_cancelled)
                 return _without_hint(outcome.message)
-            code = self.engine.approve(plan, channel=channel)
+            code = self.engine.approve(plan, channel=channel) if plan.needs_approval else ""
             result = self.engine.run(plan, code, is_cancelled=is_cancelled)
         except PCControlError as exc:
             return self._problem(exc, language)

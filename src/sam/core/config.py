@@ -17,7 +17,7 @@ from typing import Any
 
 from sam.companion.modes import custom_mode_errors
 from sam.core.errors import ConfigError
-from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, SITE_RE
+from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, OPEN_APPS, SITE_RE
 
 SCHEMA_VERSION = 1
 
@@ -201,6 +201,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enabled": False,
         "permissions": {area: False for area in AREAS} | {"system": True},
         "confirm": "changes",
+        "open_apps": "listed",
         "approval_seconds": 120,
         "folders": [],
         "apps": [],
@@ -440,7 +441,7 @@ def _validate_pc(cfg: Any) -> list[str]:
         return ["pc section must be an object."]
     errors: list[str] = []
     known = {"enabled", "permissions", "confirm", "approval_seconds", "folders", "apps", "sites",
-             "workflows"}  # fmt: skip
+             "workflows", "open_apps"}  # fmt: skip
     if set(cfg) - known:
         errors.append(f"pc may only contain {sorted(known)}.")
     if not isinstance(cfg.get("enabled", False), bool):
@@ -452,6 +453,8 @@ def _validate_pc(cfg: Any) -> list[str]:
         errors.append(f"pc.permissions must have booleans for {list(AREAS)}.")
     if cfg.get("confirm", "changes") not in CONFIRM:
         errors.append(f"pc.confirm must be one of {list(CONFIRM)}.")
+    if cfg.get("open_apps", "listed") not in OPEN_APPS:
+        errors.append(f"pc.open_apps must be one of {list(OPEN_APPS)}.")
     if not _is_number(cfg.get("approval_seconds", 120), 10, 600):
         errors.append("pc.approval_seconds must be between 10 and 600.")
     folders = cfg.get("folders", [])

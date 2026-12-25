@@ -20,6 +20,7 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 - **A log of all actions** without contents, in `data/pc/audit.jsonl`.
 - **`pc_control` module and `pc` config section.** Older config files work unchanged.
 
+- **`sam pc open-apps any`** lets SAM open every installed app at once, without a yes or no. Off by default. Closing apps and all other changes still need a yes.
 - **"Mic off" by voice** closes the microphone until you press `M`. **"Chup"** or "be quiet" ends the conversation, and SAM waits to be called.
 
 ### Changed

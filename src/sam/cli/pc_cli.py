@@ -1,6 +1,7 @@
 """`sam pc`: what SAM may do on this computer, and doing it (SAM V9).
 
-A yes is only accepted from a person at the terminal. There is no switch to skip the question.
+A yes is only accepted from a person at the terminal. No option of an action skips the question.
+Only opening apps can go without one, after the user typed `sam pc open-apps any`.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any
 from sam.cli.memory_cli import _read_stdin_utf8
 from sam.core.app import SamApp
 from sam.pc_control.errors import PCControlError
-from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, check_folder, check_site
+from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, OPEN_APPS, check_folder, check_site
 
 EmitFn = Callable[..., None]
 _TASKS = {
@@ -46,6 +47,11 @@ def add_pc_subparser(sub: argparse._SubParsersAction[Any]) -> None:
         entry.add_argument("name")
     confirm = commands.add_parser("confirm", help="Ask before changes, or before everything.")
     confirm.add_argument("level", choices=CONFIRM)
+    opening = commands.add_parser(
+        "open-apps",
+        help="any: open every installed app without asking. listed: only allowed apps, and ask.",
+    )
+    opening.add_argument("which", choices=OPEN_APPS)
     commands.add_parser("revoke", help="Take back every permission and empty all lists.")
     commands.add_parser("actions", help="List everything SAM can do on the PC.")
     do = commands.add_parser(
@@ -195,6 +201,15 @@ def _change(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
             _notice(f"SAM may now {AREAS[args.area]}.")
     elif command == "confirm":
         app.save_pc_config({"confirm": args.level})
+    elif command == "open-apps":
+        app.save_pc_config({"open_apps": args.which})
+        if args.which == "any":
+            _notice("SAM now opens any installed app at once, for anybody she hears. Closing still "
+                    "needs an allowed app and a yes. Undo this with: sam pc open-apps listed")
+            if not app.config["pc"].get("permissions", {}).get("apps"):
+                _notice("She may not use apps yet. Allow it with: sam pc allow apps")
+            if app.config["pc"].get("confirm") == "everything":
+                _notice("She still asks, because of: sam pc confirm everything")
     elif command == "revoke":
         from sam.core.config import DEFAULT_CONFIG
 

@@ -65,7 +65,7 @@ class WorkflowPlan:
     def report(self) -> str:
         parts = [f"Workflow: {self.name}, {len(self.steps)} steps"]
         for number, step in enumerate(self.steps, 1):
-            ask = "" if step.plan.risk == Risk.READ else "   (needs your yes)"
+            ask = "   (needs your yes)" if step.needs_approval else ""
             parts.append(f"\nStep {number}{ask}\n{step.plan.report()}")
         return "\n".join(parts)
 

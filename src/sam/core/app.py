@@ -638,15 +638,18 @@ class SamApp:
     def pc_status(self) -> dict[str, Any]:
         """Describe what SAM may do on the PC."""
         pc = self.config.get("pc", {})
+        freely = pc.get("open_apps") == "any" and pc.get("confirm") == "changes"
+        asks = "every change except opening an app" if freely else "every change"
         return {
             "enabled": bool(pc.get("enabled", False)),
             "permissions": dict(pc.get("permissions", {})),
             "ask_before": pc.get("confirm"),
+            "open_apps": pc.get("open_apps", "listed"),
             "folders": list(pc.get("folders", [])),
             "apps": list(pc.get("apps", [])),
             "sites": list(pc.get("sites", [])),
             "workflows": sorted(pc.get("workflows", {})),
-            "privacy": "SAM asks before every change, and writes what it did to a local log.",
+            "privacy": f"SAM asks before {asks}, and writes what it did to a local log.",
         }
 
     def save_pc_config(self, changes: dict[str, Any]) -> None:

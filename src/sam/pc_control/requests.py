@@ -167,9 +167,9 @@ def match_site(name: str, sites: Iterable[str]) -> str:
 
 
 _OPEN_ONLY = (
-    re.compile(r"(?:open|launch) (?P<x>\S+(?: \S+){0,2}?)(?: app)?", re.I),
-    re.compile(rf"(?P<x>\S+(?: \S+){{0,2}}?)(?: app)? (?:khol(?:o| ?do)|open {_DO})", re.I),
-    re.compile(rf"(?P<x>\S+(?: \S+){{0,2}}?)(?: ऐप)? (?:खोलो|खोल दो|ओपन {_DO_HINDI})"),
+    re.compile(r"(?:open|launch) (?P<x>\S+(?: \S+){0,4}?)(?: app)?", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: app)? (?:khol(?:o| ?do)|open {_DO})", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: ऐप)? (?:खोलो|खोल दो|ओपन {_DO_HINDI})"),
 )
 # "Open your heart", "open the door", "open source", and "darwaza kholo" are not about apps.
 _NO_APP_RE = re.compile(
@@ -188,16 +188,16 @@ def _core(text: str) -> str:
     return _POLITE_END.sub("", text[match.end() if match else 0 :].strip(" \t\n.!?,।"))
 
 
-def unknown_app(text: str) -> str:
+def unknown_app(text: str, *, words: int = 3) -> str:
     """The name in a short "open X" that fits no app, or "". Ask only if nothing else fits."""
     name = _said(_OPEN_ONLY, _core(text))
-    return "" if len(name) > 40 or _NO_APP_RE.search(name) else name
+    return "" if len(name.split()) > words or len(name) > 40 or _NO_APP_RE.search(name) else name
 
 
 def request_among_talk(understand: Callable[[str], Request | None], text: str) -> Request | None:
     """Find the one sentence that asks for an app or website, as in "Close Opera. Thanks, bye."
 
-    Only for requests that SAM asks about before she does anything.
+    Only for small requests: SAM asks first, or the user chose that apps open without a question.
     """
     if len(text) > 300 or "\n" in text.strip():
         return None
@@ -214,8 +214,12 @@ def understand_request(
     sites: Iterable[str],
     workflows: Iterable[str],
     aliases: Mapping[str, str],
+    any_app: bool = False,
 ) -> Request | None:
-    """Return what the user asks for, or None if this is just talk."""
+    """Return what the user asks for, or None if this is just talk.
+
+    `any_app`: apps that are not in `apps` may be opened too.
+    """
     core = _core(text)
     if not core or len(core) > 120 or "\n" in core:
         return None
@@ -248,5 +252,7 @@ def understand_request(
         if kind == "open" and (site := match_site(name, sites)):
             return Request("site", site)
         if kind != "switch" and aliases.get(name, name) in WELL_KNOWN:
-            return Request("not_allowed", aliases.get(name, name))
+            known = aliases.get(name, name)
+            may_open = any_app and kind == "open" and known not in _KNOWN_SITES
+            return Request("open" if may_open else "not_allowed", known)
     return None
