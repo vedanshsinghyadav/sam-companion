@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sam-companion"
 version = "1.0.0"
-description = "SAM — Local-first, modular, privacy-first Windows desktop AI companion (V3 Encrypted Memory Foundation)"
+description = "SAM — Local-first, modular, privacy-first Windows desktop AI companion"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

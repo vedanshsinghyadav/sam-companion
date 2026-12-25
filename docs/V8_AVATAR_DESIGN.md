@@ -2,7 +2,7 @@
 
 SAM gets a face: a small 2D figure on the desktop that blinks, shows expressions, and moves her mouth while she speaks.
 
-> **Status:** Complete on the branch `feature/v8-avatar`, not released yet.
+> **Status:** Released in `v0.8.0` ([notes](releases/V008_RELEASE_NOTES.md)).
 > **Not verified:** a spoken conversation with a real person and the real AI model while the avatar is shown. See the [status report](releases/V8_STATUS_REPORT.md).
 
 ## Use

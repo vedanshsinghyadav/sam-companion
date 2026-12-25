@@ -1,6 +1,6 @@
 # V10 Vision, Awareness & Connected Devices — Status Report
 
-Complete on `feature/v10-vision`, built on V9, which is released. Pushed, not merged or released. State on 2026-12-25.
+Complete on `feature/v10-vision`, built on V9. State on 2026-12-25, before the release as `v1.0.0` ([notes](V010_RELEASE_NOTES.md)).
 "Stand-in" means a program made for the tests that answers like the real thing.
 
 ## 1. Result per milestone
@@ -114,8 +114,5 @@ recognition of Hindi without Tesseract.
 
 ## 13. Ready for a release?
 
-Not yet:
-
-1. Merge the released V9 from `main` into this branch.
-2. Try "look at my screen" by voice.
-3. Try a phone and a smart home, or name both as untested in the release notes.
+Yes, with open tests. The user decided to release. A spoken "look at my screen", a phone, and a smart
+home were not tried; the release notes say so.
