@@ -1,6 +1,6 @@
 <div align="center">
 
-# SAM ()
+# SAM 
 
 **A personal AI companion for Windows that lives on your own computer**
 
