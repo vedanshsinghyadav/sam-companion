@@ -9,9 +9,14 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-_CALL = re.compile(r"(?:hey |hi |ok |okay )?(?:sam|samriddhi|समृद्धि|सैम)[\s,!.:]+", re.I)
+_CALL = re.compile(
+    r"(?:(?:hey|hi|ok|okay|accha|achha|acha|अच्छा),? )?"
+    r"(?:sam|samriddhi|समृद्धि|सैम)[\s,!.:]+",
+    re.I,
+)
 _POLITE = re.compile(
-    r"(?:(?:please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
+    r"(?:(?:accha|achha|acha|अच्छा|"
+    r"please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
     r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)\s+)+",
     re.I,
 )
@@ -78,6 +83,31 @@ _FLOW = re.compile(
     rf"(?P<z>.+?) (?:शुरू|स्टार्ट|चालू) {_DO_HINDI}",
     re.I,
 )
+_TURN_ON = re.compile(
+    rf"(?:turn|switch) on (?:the |my )?pc(?: control)?|(?:turn|switch) (?:the |my )?pc control on|"
+    rf"(?:enable|start) (?:the )?pc control|pc(?: control)? (?:ko )?on(?: {_DO})?|"
+    rf"pc control (?:ko )?(?:chalu|start|enable) {_DO}|"
+    rf"(?:पीसी|pc)(?: कंट्रोल)? (?:को )?(?:ऑन|चालू)(?: {_DO_HINDI})?",
+    re.I,
+)
+# "pc band karo" means shutting the computer down, so turning off needs the word control.
+_TURN_OFF = re.compile(
+    rf"(?:turn|switch) off (?:the |my )?pc control|(?:turn|switch) (?:the |my )?pc control off|"
+    rf"(?:disable|stop) (?:the )?pc control|pc control (?:ko )?(?:off|(?:off|band) {_DO})|"
+    rf"(?:पीसी|pc) कंट्रोल (?:को )?(?:ऑफ़|ऑफ|बंद)(?: {_DO_HINDI})?",
+    re.I,
+)
+_ALLOW = (
+    re.compile(r"(?:pc )?allows? (?:the |my )?(?P<x>.+?)", re.I),
+    re.compile(rf"(?P<x>.+?) (?:ko )?allow {_DO}", re.I),
+    re.compile(rf"(?P<x>.+?) (?:को )?(?:अलाउ|allow) {_DO_HINDI}"),
+)
+_AREAS = {
+    "app": "apps", "apps": "apps", "applications": "apps", "ऐप": "apps", "ऐप्स": "apps",
+    "file": "files", "files": "files", "फ़ाइल": "files", "फाइल": "files", "documents": "documents",
+    "browser": "browser", "ब्राउज़र": "browser", "development": "development",
+    "terminal": "terminal", "settings": "settings",
+}  # fmt: skip
 # Said while PC control is off, these get an honest "it is off" and not a guess by a model.
 WELL_KNOWN = frozenset(
     ("notepad", "calculator", "google chrome", "microsoft edge", "visual studio code", "word",
@@ -90,7 +120,9 @@ WELL_KNOWN = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Request:
-    kind: str  # open, close, switch, sort, health, undo, workflow, not_allowed
+    # open, close, switch, site, sort, health, undo, workflow, not_allowed, or permission. The
+    # name of a permission is the command that the user has to type.
+    kind: str
     name: str = ""
     params: Mapping[str, str] = field(default_factory=dict)
 
@@ -135,6 +167,16 @@ def understand_request(
     core = _POLITE_END.sub("", _POLITE.sub("", core, count=1))
     if not core or len(core) > 120 or "\n" in core:
         return None
+    if _TURN_ON.fullmatch(core):
+        return Request("permission", "sam pc on")
+    if _TURN_OFF.fullmatch(core):
+        return Request("permission", "sam pc off")
+    if wanted := _said(_ALLOW, core):
+        if wanted in _AREAS:
+            return Request("permission", f"sam pc allow {_AREAS[wanted]}")
+        app = aliases.get(wanted, wanted)
+        if app in WELL_KNOWN or match_app(wanted, apps, aliases):
+            return Request("permission", f'sam pc app add "{app}"')
     if _HEALTH.fullmatch(core):
         return Request("health")
     if _UNDO.fullmatch(core):

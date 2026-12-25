@@ -72,13 +72,17 @@ class PCControl:
             workflows=self.workflows.known() if policy.enabled else (),
             aliases=apps.ALIASES,
         )
-        clear = ("open", "close", "site", "not_allowed")
+        clear = ("open", "close", "site", "not_allowed", "permission")
         return found if policy.enabled or (found and found.kind in clear) else None
 
     def ask(
         self, request: Request, language: Language, *, spoken: bool
     ) -> tuple[str, Pending | None]:
         """Scan, and return what to say. With a `Pending` it is a question about exactly that."""
+        if request.kind == "permission":  # Only the user's own typed command changes these.
+            if request.name == "sam pc on" and self.is_on():
+                return say("pc_is_on", language), None
+            return say("pc_permission", language, note=request.name), None
         if not self.is_on():
             return say("pc_off", language), None
         if request.kind == "not_allowed":

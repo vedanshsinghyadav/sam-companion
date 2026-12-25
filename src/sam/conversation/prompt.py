@@ -130,6 +130,10 @@ _PC_ON = (
     " SAM's program, not you, can open and close allowed apps when the user says plainly, for "
     "example, 'open notepad'. Never say that this has happened."
 )
+_PC_NEVER = (
+    " You cannot turn PC control on or off or give permissions, so never offer or claim that. The "
+    "user does it by typing 'sam pc on' in a terminal."
+)
 
 
 def build_system_prompt(
@@ -168,7 +172,7 @@ def build_system_prompt(
         "computer, or look things up online. If asked, say so honestly and offer help you can "
         "give. Never claim that you did something. You cannot save notes yourself: if the user "
         "wants you to remember something, ask them to say 'Remember that' and the fact."
-        + (_PC_ON if pc_on else ""),
+        + (_PC_ON if pc_on else "") + _PC_NEVER,
         f"Current manner: {constitution.modes.get(mode, '')} {manner}".rstrip(),
         *([] if brief else [_WARMTH[style["warmth"]], _PLAYFULNESS[style["playfulness"]]]),
         _LENGTH[style["response_length"]],

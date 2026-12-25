@@ -149,6 +149,15 @@ _PHRASES = {
         "पीसी कंट्रोल बंद है। इसे sam pc on से चालू कर सकते हो।",
         "PC control band hai. Ise sam pc on se chalu kar sakte ho.",
     ),
+    "pc_is_on": (
+        "PC control is already on.", "पीसी कंट्रोल पहले से चालू है।", "PC control pehle se chalu hai.",
+    ),
+    "pc_permission": (
+        "I can't change that myself; only you can. Type this in a terminal: {note}",
+        "यह मैं खुद नहीं बदल सकती, यह सिर्फ़ तुम्हारे हाथ में है। टर्मिनल में यह लिखो: {note}",
+        "Yeh main khud nahi badal sakti, yeh sirf tumhare haath mein hai. "
+        "Terminal mein yeh likho: {note}",
+    ),
     "pc_not_allowed": (
         "You haven't allowed me {note} yet. See: sam pc status",
         "तुमने मुझे अभी {note} की इजाज़त नहीं दी है। sam pc status देखो।",

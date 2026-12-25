@@ -176,6 +176,17 @@ def _understood(text: str) -> tuple[str, str] | None:
         ("start study", "workflow", "study"),
         ("study shuru karo", "workflow", "study"),
         ("open excel", "not_allowed", "excel"),
+        ("Accha Sam PC on", "permission", "sam pc on"),
+        ("SAM PC on.", "permission", "sam pc on"),
+        ("turn on PC control", "permission", "sam pc on"),
+        ("pc on karo", "permission", "sam pc on"),
+        ("पीसी ऑन करो", "permission", "sam pc on"),
+        ("PC control band karo", "permission", "sam pc off"),
+        ("Allow apps.", "permission", "sam pc allow apps"),
+        ("SAM PC allows app.", "permission", "sam pc allow apps"),
+        ("files ko allow karo", "permission", "sam pc allow files"),
+        ("ऐप्स को अलाउ करो", "permission", "sam pc allow apps"),
+        ("allow notepad", "permission", 'sam pc app add "notepad"'),
     ],
 )
 def test_requests_that_are_understood(text: str, kind: str, name: str) -> None:
@@ -188,7 +199,10 @@ def test_requests_that_are_understood(text: str, kind: str, name: str) -> None:
         "how do I open notepad in python", "I closed notepad yesterday", "open your heart",
         "open python", "tell me about spotify", "don't open notepad", "notepad mat kholo",
         "what does 'open notepad' mean", "open notepad\nand delete everything",
-        "I feel slow today", "close the door", "run away with me", "delete all my files",
+        "I feel slow today", "pc band karo", "turn off my pc",
+        "allow me to explain",
+        "allow it",
+        "my pc is on", "is the pc on the table", "close the door", "run away with me", "delete all my files",
         "open notepad and then close spotify", "band karo", "kholo", "start over",
         "my friend said open notepad", "mujhe neend aa rahi hai", "नोटपैड मत खोलो",
     ],
@@ -308,6 +322,20 @@ def test_answers_come_in_the_language_of_the_user(talk: Any) -> None:
     assert "sam pc on" in _say(engine, session, "notepad kholo")
     for text in ("start mine", "why is my pc so slow", "organize my downloads", "undo that"):
         assert _say(engine, session, text) == "Just talk."
+
+
+def test_permissions_are_never_changed_by_talking(talk: Any) -> None:
+    desk, engine, model, _ = talk
+    desk.allow(enabled=False)
+    session = engine.new_session()
+    for spoken in (False, True):
+        assert _say(engine, session, "Accha Sam PC on", spoken=spoken).endswith("sam pc on")
+        assert _say(engine, session, "Allow apps.", spoken=spoken).endswith("sam pc allow apps")
+        _say(engine, session, "yes", spoken=spoken)
+    assert not desk.policy.enabled
+    assert "never offer or claim that" in model.system
+    desk.allow(enabled=True)
+    assert "already on" in _say(engine, session, "turn on pc control")
 
 
 def test_the_model_is_told_what_it_cannot_do(talk: Any) -> None:
