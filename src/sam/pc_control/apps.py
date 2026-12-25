@@ -22,7 +22,8 @@ _NOT_AN_APP = re.compile(r"https?://|.*\.(?:html?|txt|url|chm|pdf)\Z", re.I)
 _UNINSTALL = re.compile(r"\b(?:uninstall|remove|reset preferences)\b", re.I)
 _KNOWN_FOLDER = re.compile(r"\{[0-9A-F-]{36}\}\\", re.I)
 ALIASES = {
-    "vs code": "visual studio code", "vscode": "visual studio code", "code": "visual studio code",
+    "visual code": "visual studio code", "vs code": "visual studio code",
+    "vscode": "visual studio code", "code": "visual studio code",
     "chrome": "google chrome", "edge": "microsoft edge", "calc": "calculator",
     "explorer": "file explorer", "vlc": "vlc media player", "ms word": "word",
     "microsoft word": "word", "microsoft excel": "excel", "ms excel": "excel",

@@ -165,6 +165,12 @@ class MutingAnswer(str):
     __slots__ = ()
 
 
+class PausingAnswer(str):
+    """The last answer of a conversation: after it SAM waits for a wake phrase again."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class WakeEvent:
     """A wake phrase was heard. Carries no audio and no other words."""

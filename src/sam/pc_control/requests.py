@@ -9,15 +9,14 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-_CALL = re.compile(
-    r"(?:(?:hey|hi|ok|okay|accha|achha|acha|अच्छा),? )?"
-    r"(?:sam|samriddhi|समृद्धि|सैम)[\s,!.:]+",
-    re.I,
-)
-_POLITE = re.compile(
-    r"(?:(?:accha|achha|acha|अच्छा|"
+# Small words before a request, in any order: "Theek hai. Sam, please open Notepad". No word
+# that means no is here.
+_LEAD = re.compile(
+    r"(?:(?:hey|hi|ok|okay|all ?right|yes|haan|theek hai|thik hai|accha|achha|acha|now|so|and|ab|"
+    r"abhi|toh|chalo|yaar|arey|arre|sam|samriddhi|"
     r"please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
-    r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)\s+)+",
+    r"हाँ|हां|ठीक है|अच्छा|अब|अभी|तो|चलो|यार|अरे|सैम|समृद्धि|"
+    r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)[\s,.!?:।]+)+",
     re.I,
 )
 _POLITE_END = re.compile(
@@ -99,7 +98,7 @@ _TURN_OFF = re.compile(
 )
 _ALLOW = (
     re.compile(r"(?:pc )?allows? (?:the |my )?(?P<x>.+?)", re.I),
-    re.compile(rf"(?P<x>.+?) (?:ko )?allow {_DO}", re.I),
+    re.compile(rf"(?P<x>.+?) (?:ko )?allow(?: {_DO})?", re.I),
     re.compile(rf"(?P<x>.+?) (?:को )?(?:अलाउ|allow) {_DO_HINDI}"),
 )
 _AREAS = {
@@ -116,6 +115,17 @@ WELL_KNOWN = frozenset(
      "paint", "photos", "opera", "opera gx browser", "whatsapp", "telegram", "outlook", "onenote",
      "microsoft store", "youtube", "google", "gmail", "github", "wikipedia")
 )  # fmt: skip
+_KNOWN_SITES = {
+    "youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com",
+    "github": "github.com", "wikipedia": "wikipedia.org",
+}  # fmt: skip
+
+
+def allow_command(name: str) -> str:
+    """What the user has to type to allow this app or website. SAM never does it herself."""
+    if site := _KNOWN_SITES.get(name):
+        return f"sam pc site add {site}"
+    return f'sam pc app add "{name}"'
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,8 +173,8 @@ def understand_request(
     aliases: Mapping[str, str],
 ) -> Request | None:
     """Return what the user asks for, or None if this is just talk."""
-    core = _CALL.sub("", text.strip(), count=1).strip(" \t\n.!?,।")
-    core = _POLITE_END.sub("", _POLITE.sub("", core, count=1))
+    match = _LEAD.match(text := text.strip())
+    core = _POLITE_END.sub("", text[match.end() if match else 0 :].strip(" \t\n.!?,।"))
     if not core or len(core) > 120 or "\n" in core:
         return None
     if _TURN_ON.fullmatch(core):
@@ -176,7 +186,7 @@ def understand_request(
             return Request("permission", f"sam pc allow {_AREAS[wanted]}")
         app = aliases.get(wanted, wanted)
         if app in WELL_KNOWN or match_app(wanted, apps, aliases):
-            return Request("permission", f'sam pc app add "{app}"')
+            return Request("permission", allow_command(app))
     if _HEALTH.fullmatch(core):
         return Request("health")
     if _UNDO.fullmatch(core):

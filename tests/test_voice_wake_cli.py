@@ -270,14 +270,16 @@ def test_an_answer_from_the_conversation_engine_is_used(
     assert f"SAM: wake_word:{len(SPOKEN)}" in capsys.readouterr().err
 
 
-def test_mic_off_is_real_and_needs_no_model(
+@pytest.mark.parametrize("text", ["Mic off.", "Chup."])
+def test_quiet_is_real_and_needs_no_model(
     rig: dict[str, Any],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    text: str,
 ) -> None:
     _on(tmp_path)
-    rig["manager"].stt.text = "Mic off."
+    rig["manager"].stt.text = text
     asked: list[str] = []
     start = SamApp.start
 
@@ -290,9 +292,11 @@ def test_mic_off_is_real_and_needs_no_model(
     seen = capsys.readouterr().err
     assert asked == []
     assert "SAM: " in seen
-    assert " M " in seen.split("SAM: ")[1].splitlines()[0], "says how to turn it on again"
-    assert "■ MUTED" in seen
-    assert rig["sessions"][0].muted
+    off = text == "Mic off."
+    said = seen.split("SAM: ")[1].splitlines()[0]
+    assert (" M " in said) is off, "says how to turn it on again"
+    assert ("■ MUTED" in seen) is off
+    assert rig["sessions"][0].muted is off
 
 
 def test_spoken_answers_can_be_turned_off(rig: dict[str, Any], tmp_path: Path) -> None:

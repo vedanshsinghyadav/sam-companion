@@ -19,7 +19,7 @@ from sam.voice.activation import ActivationState
 from sam.voice.audio import Speaker
 from sam.voice.barge_in import BargeIn
 from sam.voice.errors import AudioDeviceError, VoiceBackendError, VoiceInputError
-from sam.voice.interfaces import AudioClip, MutingAnswer, Transcript
+from sam.voice.interfaces import AudioClip, MutingAnswer, PausingAnswer, Transcript
 from sam.voice.manager import VoiceManager
 from sam.voice.standby import StandbySession, StandbySettings
 from test_voice_standby import COMMAND, Rig
@@ -678,3 +678,20 @@ def test_mic_off_counts_even_if_it_cannot_be_confirmed_aloud(fault: str) -> None
     rig.run()
     assert closed == [True]
     assert S.MUTED in rig.states
+
+
+@pytest.mark.parametrize("barge_in", ["off", "wake_word", "speech"])
+def test_be_quiet_waits_for_a_wake_phrase_instead_of_a_follow_up(barge_in: str) -> None:
+    script = [*COMMAND, *[QUIET] * 8, *TALK, *COMMAND]
+    rig = Talk(
+        script, ["chup", "hello"], [PausingAnswer("Okay."), "hi"], follow_up_s=1.0,
+        barge_in=barge_in,
+    )  # fmt: skip
+    rig.until = lambda: rig.states.count(S.STANDBY) == 3
+    rig.run()
+    assert rig.heard == ["chup", "hello"], "what was said without the phrase was not a message"
+    assert rig.states[:7] == [
+        S.STANDBY, S.WAKE_DETECTED, S.LISTENING, S.PROCESSING, S.SPEAKING,
+        S.RETURNING, S.STANDBY,
+    ]  # fmt: skip
+    assert len(rig.speaker.played) == 4

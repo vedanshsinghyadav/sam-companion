@@ -159,9 +159,10 @@ _PHRASES = {
         "Terminal mein yeh likho: {note}",
     ),
     "pc_not_allowed": (
-        "You haven't allowed me {note} yet. See: sam pc status",
-        "तुमने मुझे अभी {note} की इजाज़त नहीं दी है। sam pc status देखो।",
-        "Tumne mujhe abhi {note} ki ijazat nahi di hai. Dekho: sam pc status",
+        "You haven't allowed me {note} yet. Type this in a terminal: {command}",
+        "तुमने मुझे अभी {note} की इजाज़त नहीं दी है। टर्मिनल में यह लिखो: {command}",
+        "Tumne mujhe abhi {note} ki ijazat nahi di hai. "
+        "Terminal mein yeh likho: {command}",
     ),
     "pc_no_permission": ("{note}", "इसकी इजाज़त नहीं है। {note}", "Iski ijazat nahi hai. {note}"),
     "pc_type_it": (
@@ -228,6 +229,11 @@ _PHRASES = {
         "Okay, the microphone is off now. Press M to turn it on again.",
         "ठीक है, माइक अब बंद है। फिर से चालू करने के लिए M दबाओ।",
         "Theek hai, mic ab band hai. Phir se chalu karne ke liye M dabao.",
+    ),
+    "pause": (
+        "Okay. Call me when you need me. The microphone stays on for that.",
+        "ठीक है। ज़रूरत हो तो मुझे बुला लेना। उसके लिए माइक चालू है।",
+        "Theek hai. Zaroorat ho to mujhe bula lena. Uske liye mic chalu hai.",
     ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",

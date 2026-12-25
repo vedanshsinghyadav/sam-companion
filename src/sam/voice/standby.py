@@ -4,7 +4,7 @@ Microphone rules enforced here:
 - `mute()` and `stop()` close the microphone at once, from any thread, and nothing can
   open it again until `unmute()`. One lock covers both the check and the opening.
 - A `MutingAnswer` does the same by voice. The microphone is closed before its first word, and
-  stays closed even if speaking fails.
+  stays closed even if speaking fails. A `PausingAnswer` only ends the conversation.
 - Recognition starts in the first pause, while the microphone still waits for the user to go
   on. After that it is closed while SAM is thinking. While she speaks it is open only if
   interruptions are allowed; that is its own state, so the user can always see it.
@@ -28,6 +28,7 @@ from sam.voice.interfaces import (
     BYTES_PER_SAMPLE,
     AudioClip,
     MutingAnswer,
+    PausingAnswer,
     SpokenAnswer,
     Transcript,
     WakeDetector,
@@ -340,7 +341,7 @@ class StandbySession:
         del heard
         if not answer:
             return None
-        muting = isinstance(answer, MutingAnswer)
+        muting, pausing = isinstance(answer, MutingAnswer), isinstance(answer, PausingAnswer)
         spoken = _FixedAnswer(answer) if isinstance(answer, str) else answer
         self._answering = spoken
         if self._interrupted():  # In case that came before the line above.
@@ -371,7 +372,7 @@ class StandbySession:
         def on_start() -> bool:
             """The first words are ready: only now is the microphone opened again."""
             nonlocal barge_in
-            if self.settings.barge_in != "off" and not muting:
+            if self.settings.barge_in != "off" and not (muting or pausing):
                 try:
                     if self._open(ActivationState.INTERRUPTIBLE):
                         barge_in = BargeIn(
@@ -404,6 +405,8 @@ class StandbySession:
             self._answering = None
             if muting and not self._muted:
                 self.mute()
+            if pausing:
+                self._cancelled.set()  # Back to standby, without waiting for a follow-up.
             spoken.close(started, complete=complete)
         return barge_in if interrupted else None
 

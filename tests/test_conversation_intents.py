@@ -6,10 +6,11 @@ import pytest
 
 from sam.conversation.intents import (
     Intent,
-    asks_mic_off,
+    Quiet,
     confirmation,
     is_unfinished,
     understand,
+    wants_quiet,
 )
 from sam.conversation.text import sentences, speakable
 
@@ -191,11 +192,11 @@ def test_symbols_are_spoken_as_words() -> None:
         "turn off the mic", "Turn your microphone off now", "mute", "mute the mic",
         "stop listening", "don't listen to me", "mic band karo", "Accha Sam mic off kar do",
         "theek hai, mic ko band kar do", "mat suno", "sunna band karo", "माइक बंद करो",
-        "अच्छा, माइक ऑफ कर दो।", "मुझे मत सुनो", "Mic off?",
+        "अच्छा, माइक ऑफ कर दो।", "मुझे मत सुनो", "Mic off?", "Chup. Mic off.",
     ],
 )  # fmt: skip
 def test_requests_to_close_the_microphone(text: str) -> None:
-    assert asks_mic_off(text)
+    assert wants_quiet(text) is Quiet.MIC_OFF
 
 
 @pytest.mark.parametrize(
@@ -209,4 +210,29 @@ def test_requests_to_close_the_microphone(text: str) -> None:
     ],
 )  # fmt: skip
 def test_other_talk_leaves_the_microphone_alone(text: str) -> None:
-    assert not asks_mic_off(text)
+    assert wants_quiet(text) is not Quiet.MIC_OFF
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Chup.", "chup ho jao", "Arey yaar, chup raho", "Sam, chup chup", "Chop. Chop.",
+        "be quiet", "Shut up!",
+        "Okay stop.", "stop talking please", "Bas, bolna band karo", "चुप", "अब चुप हो जाओ।",
+    ],
+)  # fmt: skip
+def test_requests_to_be_quiet(text: str) -> None:
+    assert wants_quiet(text) is Quiet.PAUSE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "okay", "chup kyun ho", "woh chup hai", "main chup hoon", "don't stop",
+        "stop the music", "how do I stop smoking", "quiet place movie",
+        "chup mat raho", "वह चुप है", "bus stop", "chop the onions",
+        "he told me to shut up",
+    ],
+)  # fmt: skip
+def test_other_talk_goes_on(text: str) -> None:
+    assert wants_quiet(text) is None

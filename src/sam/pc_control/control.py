@@ -14,7 +14,7 @@ from sam.pc_control.engine import ActionEngine, Proposal
 from sam.pc_control.errors import ApprovalError, NotAllowedError, PCControlError
 from sam.pc_control.model import Action, Plan, Result, Risk, Status
 from sam.pc_control.policy import Policy
-from sam.pc_control.requests import Request, understand_request
+from sam.pc_control.requests import Request, allow_command, understand_request
 from sam.pc_control.workflows import WorkflowPlan, WorkflowRunner
 
 _UNDO_HINT = " You can undo this with"
@@ -86,7 +86,8 @@ class PCControl:
         if not self.is_on():
             return say("pc_off", language), None
         if request.kind == "not_allowed":
-            return say("pc_not_allowed", language, note=request.name), None
+            command = allow_command(request.name)
+            return say("pc_not_allowed", language, note=request.name, command=command), None
         try:
             if request.kind == "health":
                 return self._health(language), None

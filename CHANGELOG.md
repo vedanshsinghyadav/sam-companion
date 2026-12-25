@@ -20,13 +20,15 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 - **A log of all actions** without contents, in `data/pc/audit.jsonl`.
 - **`pc_control` module and `pc` config section.** Older config files work unchanged.
 
-- **"Mic off" by voice** closes the microphone until you press `M`.
+- **"Mic off" by voice** closes the microphone until you press `M`. **"Chup"** or "be quiet" ends the conversation, and SAM waits to be called.
 
 ### Changed
 - `network_mode` can be `online_approved`, only while you allow the browser area.
 
 ### Fixed
 - SAM answered "mic off" as if she had stopped listening, but the microphone stayed on.
+- Requests such as "Theek hai. Open Notepad" were not understood because of the words in front.
+- "Calculator allow" made the AI model claim that permission was given. SAM now names the command to type, also when an app or website is not allowed yet.
 
 No new package.
 

@@ -266,26 +266,46 @@ _MIC_OFF = _exact(
     rf"म्यूट(?: {_MAKE_HINDI})?",
     rf"(?:मुझे |मेरी बात )?(?:सुनना बंद {_MAKE_HINDI}|मत सुनो)",
 )
-_BESIDE_MIC_OFF = (
-    r"(?:okay|ok|please|pls|now|just|sam|samriddhi|accha|achha|acha|bas|ab|abhi|theek hai|"
-    r"thik hai|zara|jara|अच्छा|बस|अब|अभी|ठीक है|ज़रा|जरा|प्लीज़|प्लीज|सैम|समृद्धि)"
+_PAUSE = _exact(
+    # Speech recognition also writes "chup" as "chop".
+    r"(?:bilkul )?(?:chup|choop|chop)(?: (?:chup|choop|chop))*"
+    r"(?: (?:ho ja(?:o|iye)?|raho|karo|baitho))?",
+    r"(?:be |keep |stay )?(?:quiet|silent)|silence|shh+|shut up",
+    r"stop(?: it| talking| speaking)?",
+    rf"(?:khamosh|shant) (?:ho jao|raho)|khamosh|bolna band {_MAKE}|mat bolo",
+    r"(?:बिल्कुल )?चुप(?: चुप)*(?: (?:हो जा|हो जाओ|हो जाइए|रहो|करो|बैठो))?",
+    rf"(?:ख़ामोश|खामोश|शांत) (?:हो जाओ|रहो)|ख़ामोश|खामोश|बोलना बंद {_MAKE_HINDI}|मत बोलो",
 )
-_BEFORE_MIC_OFF_RE = re.compile(rf"^(?:{_BESIDE_MIC_OFF}\s+)+", re.I)
-_AFTER_MIC_OFF_RE = re.compile(rf"(?:\s+{_BESIDE_MIC_OFF})+$", re.I)
+_BESIDE_QUIET = (
+    r"(?:okay|ok|please|pls|now|just|sam|samriddhi|accha|achha|acha|bas|ab|abhi|theek hai|"
+    r"thik hai|zara|jara|yaar|arey|arre|अच्छा|बस|अब|अभी|ठीक है|ज़रा|जरा|यार|अरे|प्लीज़|प्लीज|सैम|"
+    r"समृद्धि)"
+)
+_ONLY_BESIDE_RE = re.compile(rf"{_BESIDE_QUIET}(?:\s+{_BESIDE_QUIET})*", re.I)
+_BEFORE_QUIET_RE = re.compile(rf"^(?:{_BESIDE_QUIET}\s+)+", re.I)
+_AFTER_QUIET_RE = re.compile(rf"(?:\s+{_BESIDE_QUIET})+$", re.I)
 
 
-def asks_mic_off(text: str) -> bool:
-    """True if the whole message only asks to close the microphone, also when said twice."""
-    asked = False
+class Quiet(Enum):
+    MIC_OFF = "mic_off"  # Close the microphone.
+    PAUSE = "pause"  # Stop talking, and wait to be called.
+
+
+def wants_quiet(text: str) -> Quiet | None:
+    """What a message asks for that contains nothing else, also when said twice."""
+    wanted: Quiet | None = None
     for part in re.split(r"[.,!?…।]+", _CALL_RE.sub("", text.strip())):
         part = " ".join(part.split())
-        if not part or re.fullmatch(_BESIDE_MIC_OFF, part, re.I):
+        if not part or _ONLY_BESIDE_RE.fullmatch(part):
             continue
-        part = _AFTER_MIC_OFF_RE.sub("", _BEFORE_MIC_OFF_RE.sub("", part))
-        if not _MIC_OFF.fullmatch(part):
-            return False
-        asked = True
-    return asked
+        part = _AFTER_QUIET_RE.sub("", _BEFORE_QUIET_RE.sub("", part))
+        if _MIC_OFF.fullmatch(part):
+            wanted = Quiet.MIC_OFF
+        elif not _PAUSE.fullmatch(part):
+            return None
+        else:
+            wanted = wanted or Quiet.PAUSE
+    return wanted
 
 
 def is_unfinished(text: str) -> bool:

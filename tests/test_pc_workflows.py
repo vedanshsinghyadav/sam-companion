@@ -176,6 +176,14 @@ def _understood(text: str) -> tuple[str, str] | None:
         ("start study", "workflow", "study"),
         ("study shuru karo", "workflow", "study"),
         ("open excel", "not_allowed", "excel"),
+        ("Visual code allow.", "permission", 'sam pc app add "visual studio code"'),
+        ("Calculator allow", "permission", 'sam pc app add "calculator"'),
+        ("allow youtube", "permission", "sam pc site add youtube.com"),
+        ("Theek hai. Open calculator,", "not_allowed", "calculator"),
+        ("Theek hai. Open Notepad,", "open", "notepad"),
+        ("Okay Sam, ab zara notepad kholo", "open", "notepad"),
+        ("ठीक है, अब नोटपैड खोलो।", "open", "notepad"),
+        ("Haan, notepad kholo", "open", "notepad"),
         ("Accha Sam PC on", "permission", "sam pc on"),
         ("SAM PC on.", "permission", "sam pc on"),
         ("turn on PC control", "permission", "sam pc on"),
@@ -199,7 +207,8 @@ def test_requests_that_are_understood(text: str, kind: str, name: str) -> None:
         "how do I open notepad in python", "I closed notepad yesterday", "open your heart",
         "open python", "tell me about spotify", "don't open notepad", "notepad mat kholo",
         "what does 'open notepad' mean", "open notepad\nand delete everything",
-        "I feel slow today", "pc band karo", "turn off my pc",
+        "I feel slow today", "no, open notepad", "ok, don't open notepad", "theek hai",
+        "pc band karo", "turn off my pc",
         "allow me to explain", "allow it", "my pc is on", "is the pc on the table",
         "close the door", "run away with me", "delete all my files",
         "open notepad and then close spotify", "band karo", "kholo", "start over",
@@ -321,6 +330,27 @@ def test_answers_come_in_the_language_of_the_user(talk: Any) -> None:
     assert "sam pc on" in _say(engine, session, "notepad kholo")
     for text in ("start mine", "why is my pc so slow", "organize my downloads", "undo that"):
         assert _say(engine, session, text) == "Just talk."
+
+
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [("Open calculator,", 'app add "calculator"'), ("Open YouTube", "site add youtube.com")],
+)
+def test_what_is_not_allowed_comes_with_the_command(talk: Any, text: str, command: str) -> None:
+    _, engine, model, _ = talk
+    answer = _say(engine, engine.new_session(), text, spoken=True)
+    assert answer.endswith(f"sam pc {command}")
+    assert model.seen == []
+
+
+def test_a_new_request_is_not_a_yes_to_the_question_before(talk: Any) -> None:
+    _, engine, _, probe = talk
+    session = engine.new_session()
+    _say(engine, session, "start mine", spoken=True)
+    again = _say(engine, session, "Theek hai. Open calculator,", spoken=True)
+    assert "Probe" in again
+    assert "हाँ या नहीं" in again
+    assert probe.runs == 0
 
 
 def test_mic_off_drops_a_question_that_waits_for_a_yes(talk: Any) -> None:
