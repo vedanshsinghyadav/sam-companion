@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V9 — PC Intelligence & Automation
+## [0.9.0] — V9 (2026-12-25) — PC Intelligence & Automation
 
 Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 
@@ -36,7 +36,7 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 
 No new package.
 
-## [Unreleased] — V8 — Lightweight 2D Avatar
+## [0.8.0] — V8 (2026-12-25) — Lightweight 2D Avatar
 
 Not yet tried in a spoken conversation with a real person. See the [V8 design](docs/V8_AVATAR_DESIGN.md).
 
@@ -53,7 +53,7 @@ No new package. The figure needs 2 to 6% of one processor core and 5 MB of RAM.
 
 ## [0.7.0] — V7 (2026-12-25) — Emotional Intelligence & Adaptive Personality
 
-Measured with typed messages and computer-made voices, not yet with a real person. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
+Measured with typed messages and computer-made voices, not yet systematically with real people. See the [V7 design](docs/V7_EMOTIONAL_DESIGN.md).
 
 ### Added
 - **Answers that fit the mood:** SAM notices clear signs of joy, sadness, frustration, worry, confusion, uncertainty, and tiredness in Hindi, English, and Hinglish. She treats them as guesses and stores nothing.

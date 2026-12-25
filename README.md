@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.6.0%20(V6)-blue)
+![Version](https://img.shields.io/badge/version-v0.9.0%20(V9)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -85,15 +85,15 @@ After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM
 
 `sam chat` holds a typed conversation, and `sam voice standby` a spoken one: SAM answers in Hindi, English, or Hinglish, takes follow-up questions without a wake phrase, and can be interrupted. It needs an optional AI model that runs on your computer; nothing is downloaded without your yes. Answers can be wrong, and only one short real-voice conversation has been tried so far; see the [V6 Conversation Design](docs/V6_CONVERSATION_DESIGN.md).
 
-### V7 — Emotional Intelligence (complete, not released yet)
+### V7 — Emotional Intelligence (released in `v0.7.0`)
 
-SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and all this has not been tried by a real person yet; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
+SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and how well her answers fit has not been checked systematically with real people; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
 
-### V8 — Desktop Avatar (complete, not released yet)
+### V8 — Desktop Avatar (released in `v0.8.0`)
 
 `sam avatar on` shows a small 2D figure of SAM in `sam chat` and `sam voice standby`. She blinks, shows expressions that fit the mood, moves her mouth while she speaks, and shows when the microphone is open. She is off by default, records nothing, and never looks at your screen; see the [V8 Avatar Design](docs/V8_AVATAR_DESIGN.md).
 
-### V9 — PC Control (complete, not released yet)
+### V9 — PC Control (released in `v0.9.0`)
 
 With your permission, SAM looks at your PC, opens apps, sorts files, writes documents, uses websites you allowed, and runs project tests. She shows every change first and needs your yes to exactly that; the AI model cannot start anything. It is off by default; see the [V9 PC Automation Design](docs/V9_PC_AUTOMATION_DESIGN.md).
 
@@ -385,7 +385,7 @@ Key verified implementation properties:
 
 ---
 
-## 5. Desktop Avatar *(Built in V8, not released yet)*
+## 5. Desktop Avatar *(Released in V8)*
 
 SAM's visual identity complements voice and text without distracting the user or wasting laptop resources:
 
@@ -397,7 +397,7 @@ SAM's visual identity complements voice and text without distracting the user or
 
 ---
 
-## 6. Windows PC Companion *(First version built in V9, not released yet)*
+## 6. Windows PC Companion *(First version released in `v0.9.0`)*
 
 Long-term, SAM is envisioned as a helpful, permission-gated Windows desktop partner across everyday computing workflows:
 

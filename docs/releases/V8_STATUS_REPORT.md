@@ -1,6 +1,6 @@
 # V8 Lightweight 2D Avatar — Status Report
 
-Complete on `feature/v8-avatar`, built on V7. Not pushed, merged, or released. State on 2026-12-25.
+Complete on `feature/v8-avatar`, built on V7. State on 2026-12-25, before the release as `v0.8.0` ([notes](V008_RELEASE_NOTES.md)).
 
 ## Result per milestone
 
