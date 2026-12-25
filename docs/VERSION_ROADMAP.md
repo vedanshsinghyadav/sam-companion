@@ -47,6 +47,7 @@
 | **V7 (`v0.7.0`)** | **Emotional intelligence & adaptive personality** (moved here from Era 10): signs of feelings, fitting answers and voice pace, modes, preferences with consent, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md) | **Released** (2026-12-25) |
 | **V8 (`v0.8.0`)** | **Lightweight 2D avatar** (moved here from Era 6): figure on the desktop with expressions, states, lip-sync, and own characters, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md) | **Released** (2026-12-25) |
 | **V9 (`v0.9.0`)** | **PC intelligence & automation** (moved here from Eras 7 and 8): permission gate, apps, files, documents, browser, projects, commands, workflows, see [V9_PC_AUTOMATION_DESIGN.md](V9_PC_AUTOMATION_DESIGN.md) | **Released** (2026-12-25) |
+| **V10 (`v1.0.0`)** | **Vision, awareness & connected devices** (moved here from Eras 7 and 8): one look at a window, picture, or document, text recognition, errors, camera, frameworks for a phone and a smart home, see [V10_VISION_DESIGN.md](V10_VISION_DESIGN.md) | **Released** (2026-12-25) |
 | **Not scheduled** (was V5) | Full configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + Era 1 hardening & `OQ-10` baseline lock | Planned |
 
 ---

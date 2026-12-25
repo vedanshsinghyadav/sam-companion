@@ -16,6 +16,7 @@ from sam.cli.chat_cli import add_chat_subparser, handle_chat_command
 from sam.cli.companion_cli import add_companion_subparser, handle_companion_command
 from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
 from sam.cli.pc_cli import add_pc_subparser, handle_pc_command
+from sam.cli.vision_cli import add_vision_subparsers, handle_vision_command
 from sam.cli.voice_cli import add_voice_subparser, handle_voice_command
 from sam.core.app import SamApp
 from sam.core.config import validate_config
@@ -91,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_companion_subparser(sub)
     add_avatar_subparser(sub)
     add_pc_subparser(sub)
+    add_vision_subparsers(sub)
     return parser
 
 
@@ -253,6 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return handle_avatar_command(app, args, emit=_emit)
         if cmd == "pc":
             return handle_pc_command(app, args, emit=_emit)
+        if cmd in ("vision", "phone", "home"):
+            return handle_vision_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2

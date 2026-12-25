@@ -149,6 +149,10 @@ class Avatar:
     def show_state(self, state: AvatarState, *, microphone: bool = False) -> None:
         self._tell(lambda animator: animator.set_state(state, microphone=microphone))
 
+    def looking(self, on: bool) -> None:
+        """Show that SAM looks at the screen or through the camera right now."""
+        self._tell(lambda animator: animator.look(on))
+
     def feel(self, expression: Expression) -> None:
         self._tell(lambda animator: animator.feel(expression))
 

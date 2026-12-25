@@ -15,6 +15,8 @@ from sam.conversation.recall import MemoryLink
 from sam.memory.manager import MemoryManager
 from sam.personality.loader import PersonalityConstitution
 
+_SIGHT_TOKENS = 6144  # A picture alone takes over a thousand.
+
 
 def create_engine(
     config: dict[str, Any],
@@ -47,6 +49,18 @@ def create_engine(
         )
         for name in cfg.get("models", [])
     ]
+    names = [str(name) for name in cfg.get("models", [])]
+    able = next((n for n in names if (models_dir / f"{n}.mmproj.gguf").is_file()), None)
+    sight = ManagedServerModel(
+        able,
+        models_dir,
+        context_tokens=max(context_tokens, _SIGHT_TOKENS),
+        keep_loaded_s=0,  # Freed right after the answer, so that the usual model fits again.
+        free_gpu_mb=free_gpu_mb,
+        free_ram_mb=free_ram_mb,
+        paused="Gaming mode is on, so SAM starts no AI model." if gaming else "",
+        sees=True,
+    ) if able else None  # fmt: skip
     personality = config.get("personality", {})
     defaults = EngineSettings()
     companion = CompanionSettings(**config.get("companion", {}))
@@ -54,6 +68,7 @@ def create_engine(
         models,
         constitution,
         pc=pc,
+        sight=sight,
         memory=MemoryLink(
             memory, enabled=lambda: bool(cfg.get("use_memory", True)) and memory_on()
         ),

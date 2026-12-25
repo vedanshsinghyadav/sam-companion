@@ -11,9 +11,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 parser = argparse.ArgumentParser()
-for option in ("--model", "--alias", "--host", "--gpu-layers", "--cors-origins", "--reasoning"):
+for option in ("--model", "--alias", "--host", "--gpu-layers", "--cors-origins", "--reasoning",
+               "--mmproj"):
     parser.add_argument(option)
-for option in ("--port", "--ctx-size", "--parallel", "--cache-ram"):
+for option in ("--port", "--ctx-size", "--parallel", "--cache-ram", "--image-max-tokens",
+               "--batch-size", "--ubatch-size"):
     parser.add_argument(option, type=int)
 for option in ("--offline", "--no-ui", "--no-slots", "--log-disable"):
     parser.add_argument(option, action="store_true")
@@ -43,9 +45,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"data": [{"id": args.alias}]}).encode())
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers["Content-Length"]))
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self._allowed():
             text = f"{args.gpu_layers} {args.ctx_size} {args.reasoning} {args.offline}"
+            if args.mmproj:
+                kinds = [part["type"] for part in asked["messages"][-1]["content"]]
+                text += f" {args.image_max_tokens} {' '.join(kinds)}"
             choice = {"delta": {"content": text}, "finish_reason": "stop"}
             self.wfile.write(b"data: " + json.dumps({"choices": [choice]}).encode() + b"\n\n")
 

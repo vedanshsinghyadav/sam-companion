@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 
@@ -71,8 +72,13 @@ def stop_tree(pid: int) -> None:
     psutil.wait_procs(family, timeout=5)
 
 
-def run_program(ctx: Context, argv: Sequence[str], cwd: Path, timeout_s: float) -> Finished:
-    """Run until the end, a timeout, or a stop by the user. Returns the end of the output."""
+def run_program(
+    ctx: Context, argv: Sequence[str], cwd: Path, timeout_s: float, *, typed: str = ""
+) -> Finished:
+    """Run until the end, a timeout, or a stop by the user. Returns the end of the output.
+
+    `typed` goes to its input, for a short text that should not stand on the command line.
+    """
     if not os.path.isabs(argv[0]):
         raise PCControlError("The program must be a full path.")
     started = time.monotonic()
@@ -80,7 +86,7 @@ def run_program(ctx: Context, argv: Sequence[str], cwd: Path, timeout_s: float) 
         list(argv),
         cwd=cwd,
         env=environment(),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if typed else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         shell=False,
@@ -96,6 +102,9 @@ def run_program(ctx: Context, argv: Sequence[str], cwd: Path, timeout_s: float) 
 
     reader = threading.Thread(target=read, name="sam-command-output", daemon=True)
     reader.start()
+    if process.stdin is not None:
+        with contextlib.suppress(OSError), process.stdin as pipe:  # It may have ended already.
+            pipe.write(typed.encode("utf-8"))
     code: int | None = None
     try:
         while True:

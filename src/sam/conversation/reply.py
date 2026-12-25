@@ -53,6 +53,9 @@ class Reply:
         self.finished = False
         self.error: ConversationError | None = None
         self.model = ""  # Set by the engine: who answered.
+        self.quotes: tuple[str, ...] = ()  # Set by the engine: words from a screen in the text.
+        self.about_look = False  # Set by the engine: told from a picture.
+        self.patient = False  # Set by the engine: the model still loads, so wait longer.
         self.memories_used = 0
         self.first_piece_s: float | None = None
         self.heard: str | None = None
@@ -88,13 +91,13 @@ class Reply:
 
     def __iter__(self) -> Iterator[str]:
         """Yield text until the end. Ends quietly if cancelled; raises if the model failed."""
-        wait = self._waits[0]
-        deadline = self._clock() + wait
+        since = self._clock()
         while not self._cancelled and not self.finished:
             try:
                 piece = self._pieces.get(timeout=_POLL_S)
             except queue.Empty:
-                if self._clock() < deadline:
+                wait = self._waits[0 if self.patient or self.first_piece_s is None else 1]
+                if self._clock() < since + wait:
                     continue
                 piece = ModelTimeoutError(f"No answer came within {wait:g} seconds.")
             if piece is None:
@@ -107,8 +110,7 @@ class Reply:
             if self.first_piece_s is None:
                 self.first_piece_s = self._clock() - self._started
             self.text += piece
-            wait = self._waits[1]
-            deadline = self._clock() + wait
+            since = self._clock()
             yield piece
 
     def sentences(self) -> Iterator[str]:

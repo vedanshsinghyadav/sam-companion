@@ -8,6 +8,7 @@ example, sends it to the internet for its cloud models, so the settings refuse t
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import socket
@@ -98,7 +99,7 @@ class LocalServerModel:
     ) -> Iterator[str]:
         body = {
             "model": self.name,
-            "messages": [{"role": m.role, "content": m.text} for m in messages],
+            "messages": [{"role": m.role, "content": _content(m)} for m in messages],
             "max_tokens": limits.max_tokens,
             "temperature": limits.temperature,
             "stream": True,
@@ -138,6 +139,20 @@ class LocalServerModel:
 
     def unload(self) -> None:
         """The server belongs to the user, so SAM does not stop it."""
+
+
+def _content(message: Message) -> str | list[dict[str, Any]]:
+    """Text, or a picture with text. The picture itself is sent, never an address: the server
+    would fetch an address from the internet, even with `--offline`."""
+    if not message.picture:
+        return message.text
+    if not message.picture.startswith(b"\xff\xd8\xff"):
+        raise ConversationInputError("Only a JPEG picture made by SAM can be sent to the model.")
+    data = base64.b64encode(message.picture).decode("ascii")
+    return [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+        {"type": "text", "text": message.text},
+    ]
 
 
 def _read_events(response: http.client.HTTPResponse) -> Iterator[str]:

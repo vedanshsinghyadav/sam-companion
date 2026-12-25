@@ -6,7 +6,14 @@ from sam.core.errors import SamError
 
 
 class PCControlError(SamError):
-    """An action could not be done."""
+    """An action could not be done.
+
+    `log` stands in the audit log instead, if the message repeats what is on the screen.
+    """
+
+    def __init__(self, message: str = "", *, log: str = "") -> None:
+        super().__init__(message)
+        self.for_log = log or message
 
 
 class NotAllowedError(PCControlError):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -618,9 +619,45 @@ class SamApp:
             return None
         if self._pc is None:
             from sam.pc_control.control import PCControl
+            from sam.vision.eyes import Eyes
 
-            self._pc = PCControl(self.pc_policy, self.paths.data_dir / "pc")
+            eyes = Eyes(on_sight=self._show_sight, can_describe=self.can_describe_pictures)
+            self._pc = PCControl(self.pc_policy, self.paths.data_dir / "pc", eyes=eyes)
         return self._pc
+
+    def can_describe_pictures(self) -> bool:
+        """True if the part of the AI model that understands pictures is installed."""
+        return self.conversation is not None and self.conversation.sight is not None
+
+    def _show_sight(self, what: str, on: bool) -> None:
+        """Never look without a sign: a line in the terminal, and an eye next to the avatar."""
+        if self.avatar is not None:
+            self.avatar.looking(on)
+        if what == "the camera":
+            line = f"[The camera is {'ON' if on else 'off'}]"
+        elif on:
+            line = f"[SAM looks at {what} now, once]"
+        else:
+            return
+        if sys.stderr is not None:
+            print(line, file=sys.stderr, flush=True)
+
+    def vision_status(self) -> dict[str, Any]:
+        """Describe what SAM can see with. Looks at nothing and opens no camera."""
+        permissions = self.config.get("pc", {}).get("permissions", {})
+        on = bool(self.config.get("pc", {}).get("enabled", False))
+        pc = self.pc_control
+        hindi = "PC control is turned off." if pc is None else pc.eyes.hindi.problem()
+        return {
+            "may": {area: on and bool(permissions.get(area, False))
+                    for area in ("screen", "input", "camera", "documents")},
+            "reads_english": "with the text recognition of Windows",
+            "reads_hindi_in_pictures": hindi or "with Tesseract",
+            "describes_pictures": self.can_describe_pictures()
+            or "not installed: the picture part of the AI model",
+            "privacy": "SAM looks only when you ask, once each time, and shows it. A picture stays "
+            "in memory for five minutes and is never saved or sent anywhere.",
+        }  # fmt: skip
 
     def pc_policy(self) -> Policy:
         """Read what the user allows right now, so that taking a permission back works at once.

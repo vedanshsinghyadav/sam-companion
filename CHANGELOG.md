@@ -6,6 +6,23 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [1.0.0] — V10 (2026-12-25) — Vision, Awareness & Connected Devices
+
+Off by default. See the [V10 design](docs/V10_VISION_DESIGN.md).
+
+### Added
+- **`sam vision`:** SAM looks once, when you ask, at a window, the whole screen, a copied picture, or a file, and reads the text. You can copy or export it.
+- **Reading pictures and PDF pages,** next to the Office and text files of V9. English works without any download, Hindi in pictures if you install Tesseract.
+- **Errors explained:** What stands there, what Windows or SAM's own list says about it, and what is only a guess.
+- **Buttons and fields of a window,** also to press or fill in after a typed yes.
+- **One camera picture** after a typed yes, with a clear sign. The camera needs its own permission.
+- **Plain requests in conversations,** such as "look at my screen" or "yeh error kya hai".
+- **`sam phone`** for a paired Android phone over ADB, and **`sam home`** for lights, switches, sensors, and scenes of Home Assistant. Not yet tried with a real phone or server.
+- **An eye next to the avatar** while SAM looks.
+- **Five permissions:** `screen`, `input`, `camera`, `phone`, and `home`. Older config files work unchanged.
+
+No new package.
+
 ## [0.9.0] — V9 (2026-12-25) — PC Intelligence & Automation
 
 Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).

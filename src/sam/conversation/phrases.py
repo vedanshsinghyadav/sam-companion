@@ -236,6 +236,79 @@ _PHRASES = {
         "Processor {cpu} percent par hai, memory {ram} percent bhari hai, aur {drive} drive mein "
         "{free} GB khali hai.",
     ),
+    "vision_looked": (
+        "I took one look at {note}.",
+        "मैंने एक बार {note} देखी।",
+        "Maine ek baar {note} dekhi.",
+    ),
+    "vision_window": ("the front window", "सामने वाली विंडो", "saamne wali window"),
+    "vision_screen": ("your whole screen", "तुम्हारी पूरी स्क्रीन", "tumhari poori screen"),
+    "vision_copied": ("the copied picture", "कॉपी की हुई तस्वीर", "copy ki hui picture"),
+    "vision_no_text": (
+        "I found no text there. To describe a picture itself, I need the picture part of my AI "
+        "model, and it is not installed.",
+        "मुझे वहाँ कोई टेक्स्ट नहीं मिला। तस्वीर को समझाने के लिए मेरे AI मॉडल का तस्वीर वाला "
+        "हिस्सा चाहिए, जो अभी इंस्टॉल नहीं है।",
+        "Mujhe wahan koi text nahi mila. Picture ko samjhane ke liye mere AI model ka picture "
+        "wala hissa chahiye, jo abhi install nahi hai.",
+    ),
+    "vision_no_error": (
+        "I don't see an error message there.",
+        "मुझे वहाँ कोई एरर मैसेज नहीं दिख रहा।",
+        "Mujhe wahan koi error message nahi dikh raha.",
+    ),
+    "vision_error": (
+        "I see this error: {note}",
+        "मुझे यह एरर दिख रहा है: {note}",
+        "Mujhe yeh error dikh raha hai: {note}",
+    ),
+    "vision_guess": (
+        "I don't know this one for certain, so this is only my guess.",
+        "मैं इसे पक्का नहीं जानती, इसलिए यह सिर्फ़ मेरा अंदाज़ा है।",
+        "Main ise pakka nahi jaanti, isliye yeh sirf mera andaza hai.",
+    ),
+    "vision_no_person": (
+        "I don't recognize people, and I don't judge how somebody feels or what they are from a "
+        "picture.",
+        "मैं तस्वीर से लोगों को नहीं पहचानती, और यह अंदाज़ा भी नहीं लगाती कि कोई कैसा महसूस करता है या कौन है।",
+        "Main picture se logon ko nahi pehchanti, aur yeh andaza bhi nahi lagati ki koi kaisa "
+        "mehsoos karta hai ya kaun hai.",
+    ),
+    "vision_forgotten": (
+        "I have forgotten that picture and its text.",
+        "मैंने वह तस्वीर और उसका टेक्स्ट भुला दिया है।",
+        "Maine woh picture aur uska text bhula diya hai.",
+    ),
+    "vision_nothing": (
+        "I have no picture in mind right now.",
+        "अभी मेरे पास कोई तस्वीर नहीं है।",
+        "Abhi mere paas koi picture nahi hai.",
+    ),
+    "vision_ask_first": (
+        "You want me to ask before everything, so please type this in a terminal: {note}",
+        "तुम चाहते हो कि मैं हर काम से पहले पूछूँ, इसलिए टर्मिनल में यह लिखो: {note}",
+        "Tum chahte ho ki main har kaam se pehle poochun, isliye terminal mein yeh likho: {note}",
+    ),
+    "vision_unsure": (
+        "I did not look. If I should, please say: look at my screen.",
+        "मैंने कुछ नहीं देखा। अगर देखना है, तो बोलो: मेरी स्क्रीन देखो।",
+        "Maine kuch nahi dekha. Agar dekhna hai, to bolo: meri screen dekho.",
+    ),
+    "vision_only_this": (
+        "I did only this. Please ask for the other thing again.",
+        "मैंने सिर्फ़ यही किया। दूसरा काम फिर से बोलो।",
+        "Maine sirf yahi kiya. Doosra kaam phir se bolo.",
+    ),
+    "pc_ask_home_on": (
+        "Should I turn on {note}? Say yes or no.",
+        "क्या मैं {note} चालू करूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} chalu karun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_home_off": (
+        "Should I turn off {note}? Say yes or no.",
+        "क्या मैं {note} बंद करूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} band karun? Haan ya nahi bolo.",
+    ),
     "mic_off": (
         "Okay, the microphone is off now. Press M to turn it on again.",
         "ठीक है, माइक अब बंद है। फिर से चालू करने के लिए M दबाओ।",

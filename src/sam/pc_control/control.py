@@ -3,32 +3,39 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from sam.conversation.phrases import say
 from sam.core.language import Language
+from sam.devices import home, phone
 from sam.pc_control import apps, browser, commands, development, documents, files, system, windows
 from sam.pc_control.engine import ActionEngine, Proposal
 from sam.pc_control.errors import ApprovalError, NotAllowedError, PCControlError
-from sam.pc_control.model import Action, Plan, Result, Risk, Status
+from sam.pc_control.model import Action, Context, Plan, Result, Risk, Status
 from sam.pc_control.policy import Policy
 from sam.pc_control.requests import (
     Request,
     allow_command,
+    home_request,
     request_among_talk,
+    sentences_of,
     several_apps,
     understand_request,
     unknown_app,
 )
 from sam.pc_control.workflows import WorkflowPlan, WorkflowRunner
+from sam.vision import actions as vision
+from sam.vision.eyes import Eyes
+from sam.vision.talk import LOOKS, Seen, SightTalk
 
 _UNDO_HINT = " You can undo this with"
 _ACTIONS = {
     "open": "apps.open", "close": "apps.close", "switch": "apps.switch", "sort": "files.organize",
-    "undo": "files.undo", "site": "browser.show",
+    "undo": "files.undo", "site": "browser.show", "press": "screen.press",
+    "camera": "camera.photo", "home": "home.switch",
 }  # fmt: skip
 
 
@@ -50,7 +57,12 @@ class PCControl:
     """Everything SAM can do on the PC. Creating it starts and reads nothing."""
 
     def __init__(
-        self, policy: Callable[[], Policy], data_dir: Path, *, headless_browser: bool = False
+        self,
+        policy: Callable[[], Policy],
+        data_dir: Path,
+        *,
+        headless_browser: bool = False,
+        eyes: Eyes | None = None,
     ) -> None:
         self.catalog = apps.AppCatalog()
         self.browser = browser.BrowserHost(headless=headless_browser)
@@ -59,11 +71,23 @@ class PCControl:
         actions: list[Action] = [action() for action in simple]
         actions += [action(self.catalog) for action in apps.ACTIONS]
         actions += [action(self.browser) for action in browser.ACTIONS]
+        self.eyes = eyes or Eyes()
+        actions += [action(self.eyes) for action in vision.ACTIONS]
+        self.phone = phone.AdbLink()
+        actions += [action(self.phone) for action in phone.ACTIONS]
+        self.home_key = home.KeyStore(data_dir.parent / "home" / "key.bin")
+        actions += [action(self.home_link) for action in home.ACTIONS]
         self.engine = ActionEngine(actions, policy, data_dir, is_admin=windows.is_admin)
         self.workflows = WorkflowRunner(self.engine)
+        self._sight = SightTalk(self.engine, self.eyes)
+
+    def home_link(self, ctx: Context) -> home.HomeLink:
+        return home.HomeAssistantLink(ctx.policy.home_address, self.home_key.load)
 
     def close(self) -> None:
         self.engine.revoke_all()
+        self.eyes.forget()
+        self.phone.close()
         self.browser.close()
 
     # Conversation
@@ -78,6 +102,21 @@ class PCControl:
         question such as "why is my laptop slow" is then normal talk.
         """
         policy = self.engine.policy()
+        if about_seeing := self._sight.request(text, policy):
+            if about_seeing.kind in LOOKS and (parts := sentences_of(text))[1:]:
+                for part in parts:  # "Look at my screen. Close Opera." SAM says that one is left.
+                    if self._sight.request(part, policy) is None and (
+                        other := self._other_request(part, policy)
+                    ):
+                        return replace(about_seeing, more=(other,))
+            return about_seeing
+        return self._other_request(text, policy)
+
+    def _other_request(self, text: str, policy: Policy) -> Request | None:
+        if policy.enabled and "home" in policy.permissions and (
+            switch := home_request(text, policy.home_devices)
+        ):  # fmt: skip
+            return switch
         understand = partial(
             understand_request,
             apps=policy.apps,
@@ -125,6 +164,8 @@ class PCControl:
             return say("pc_permission", language, note=request.name), None
         if not self.is_on():
             return say("pc_off", language), None
+        if request.kind == "camera" and spoken and "camera" in self.engine.policy().permissions:
+            return say("pc_type_it", language), None  # A misheard word must not turn it on.
         if request.kind == "unknown":
             return say("pc_unknown", language, note=request.name), None
         if request.kind == "not_allowed":
@@ -139,7 +180,8 @@ class PCControl:
             else:
                 key = {"sort": "folder", "undo": "id", "site": "url"}.get(request.kind, "name")
                 value = request.name or "last"
-                plan = self.engine.propose(_ACTIONS[request.kind], {key: value})
+                params = {} if request.kind == "camera" else request.params or {key: value}
+                plan = self.engine.propose(_ACTIONS[request.kind], params)
         except PCControlError as exc:
             return self._problem(exc, language), None
         risk = plan.risk if isinstance(plan, WorkflowPlan) else plan.plan.risk
@@ -147,6 +189,43 @@ class PCControl:
             return say("pc_type_it", language), None
         pending = Pending(request.kind, request.name, plan)
         return self.question(pending, language, spoken=spoken), pending
+
+    def has_look(self) -> bool:
+        """True while SAM still has a picture in mind."""
+        return self.eyes.last is not None
+
+    def forgets_look(self, text: str) -> bool:
+        request = self._sight.request(text, self.engine.policy())
+        return request is not None and request.kind == "forget_look"
+
+    @staticmethod
+    def tells_from_screen(about: Request | Pending) -> bool:
+        """True if the answer to this may repeat words from a window or a picture."""
+        return about.kind in ("press", "camera")
+
+    def sees(self, request: Request) -> bool:
+        """True if this request is answered by `see`."""
+        return request.kind in LOOKS
+
+    def see(
+        self,
+        request: Request,
+        language: Language,
+        *,
+        spoken: bool,
+        is_cancelled: Callable[[], bool],
+    ) -> Seen:
+        """Look once, as the user asked just now. What comes back is never a request."""
+        if request.kind not in ("person", "forget_look", "again", "unsure") and not self.is_on():
+            return Seen(say("pc_off", language))
+        return self._sight.see(request, language, spoken=spoken, is_cancelled=is_cancelled)
+
+    def see_again(
+        self, question: str, language: Language, *, is_cancelled: Callable[[], bool]
+    ) -> Seen:
+        """A question about what SAM saw last."""
+        request = Request("again", params={"question": question})
+        return self._sight.see(request, language, spoken=False, is_cancelled=is_cancelled)
 
     def question(self, pending: Pending, language: Language, *, spoken: bool) -> str:
         """Typed: the whole plan. Spoken: only small actions get here, so one sentence is all."""
@@ -157,7 +236,11 @@ class PCControl:
         plan = pending.plan
         name = ", ".join(step.plan.description for step in plan.steps) if isinstance(
             plan, WorkflowPlan) else plan.plan.target  # fmt: skip
-        return say(f"pc_ask_{pending.kind}", language, note=name)
+        kind = pending.kind
+        if kind == "home" and not isinstance(plan, WorkflowPlan):
+            name, wanted = plan.plan.changes[0].partition(":")[0], plan.plan.state[2]
+            kind = f"home_{wanted}"
+        return say(f"pc_ask_{kind}", language, note=name)
 
     def do(
         self,
