@@ -15,7 +15,7 @@ Setup, protection, and limits are in the [V10 design](../V10_VISION_DESIGN.md).
 
 ## Not tried with the real thing yet
 
-A real camera picture, a phone, a smart-home server, Hindi in pictures, and describing pictures
+The quality of a camera picture, a phone, a smart-home server, Hindi in pictures, and describing pictures
 without text. The last two need optional parts that SAM does not download.
 
 ## Before you upgrade

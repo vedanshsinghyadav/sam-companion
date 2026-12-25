@@ -1,6 +1,6 @@
 # V10 Vision, Awareness & Connected Devices — Status Report
 
-Complete on `feature/v10-vision`, built on V9. Not pushed, merged, or released. State on 2026-12-25.
+Complete on `feature/v10-vision`, built on V9, which is released. Pushed, not merged or released. State on 2026-12-25.
 "Stand-in" means a program made for the tests that answers like the real thing.
 
 ## 1. Result per milestone
@@ -13,7 +13,7 @@ Complete on `feature/v10-vision`, built on V9. Not pushed, merged, or released. 
 | V10.4 Parts of a window | PASS | A real test window was read, pressed, and filled | Pressing in everyday programs |
 | V10.5 Pictures and documents | PASS for text | PDF, pictures, Office, and text files made by the tests | **Describing a picture without text:** only with a stand-in |
 | V10.6 Errors | PASS | Known errors, Windows codes, and the real AI model on made-up errors | Real installers |
-| V10.7 Camera | **NOT TESTED** with a real camera | Built; stand-in, and the list of real cameras | Taking a real picture |
+| V10.7 Camera | PASS for one picture | One picture with the real webcam, in 4 seconds; refused without a yes; the sign was on for the whole time; the helper was gone afterwards | How good the picture is, reading text from it, other cameras |
 | V10.8 Android | **NOT TESTED** with a real phone | Built; stand-in for ADB | Everything on a real phone |
 | V10.9 Smart home | **NOT TESTED** with a real server | Built; stand-in for Home Assistant | A real server and real devices |
 | V10.10 Integration | PASS, except the parts above | Full suite, scans, measurements, review | A spoken request by a person, the avatar's eye judged by a person |
@@ -116,7 +116,6 @@ recognition of Hindi without Tesseract.
 
 Not yet:
 
-1. Release V9 first, because V10 is built on it.
-2. Try one real camera picture, with the user's yes.
-3. Try "look at my screen" by voice.
-4. Try a phone and a smart home, or name both as untested in the release notes.
+1. Merge the released V9 from `main` into this branch.
+2. Try "look at my screen" by voice.
+3. Try a phone and a smart home, or name both as untested in the release notes.

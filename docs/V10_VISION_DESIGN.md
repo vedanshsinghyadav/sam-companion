@@ -89,7 +89,7 @@ sam vision …  ─────────────────────�
 | V10.4 | Parts of a window; press and fill with a typed yes | a real test window |
 | V10.5 | Pictures, PDF, Office documents | files made by the tests |
 | V10.6 | Known errors, what was seen, what is a guess | pictures of errors made by the tests |
-| V10.7 | One camera picture after a typed yes | a stand-in; the real camera needs the user |
+| V10.7 | One camera picture after a typed yes | a stand-in, and one picture with a real webcam |
 | V10.8 | Phone over ADB, paired by the user | a stand-in; needs a phone and ADB |
 | V10.9 | Home Assistant in the home network | a stand-in; needs the user's server |
 | V10.10 | Conversation, avatar, PC control, documents | all tests, review, measurements |
