@@ -251,6 +251,43 @@ def confirmation(text: str) -> str:
     return "unclear" if words[0] in _YES_WORDS and len(words) <= 6 else ""
 
 
+_MIC = r"(?:mic|mike|maik|mick|microphone)"
+_MIC_HINDI = r"(?:माइक|माईक|माइक्रोफ़ोन|माइक्रोफोन)"
+_MAKE = r"kar(?:o| ?do| ?dijiye| ?dena|na)"
+_MAKE_HINDI = r"(?:करो|कर दो|कर दीजिए|कर देना|करना)"
+_MIC_OFF = _exact(
+    rf"(?:(?:turn|switch|shut) off|close|mute|disable) (?:the |your |my )?{_MIC}",
+    rf"(?:turn|switch|shut) (?:the |your |my )?{_MIC} off",
+    rf"(?:the |your |my |apna )?{_MIC} (?:ko )?(?:off|(?:off|of|band|bandh|mute|close) {_MAKE})",
+    rf"mute(?: {_MAKE})?",
+    r"(?:stop listening|don'?t listen|do not listen)(?: to me)?",
+    rf"(?:mujhe |meri baat )?(?:sunna band {_MAKE}|mat suno)",
+    rf"(?:अपना )?{_MIC_HINDI} (?:को )?(?:ऑफ़|ऑफ|(?:ऑफ़|ऑफ|बंद|म्यूट) {_MAKE_HINDI})",
+    rf"म्यूट(?: {_MAKE_HINDI})?",
+    rf"(?:मुझे |मेरी बात )?(?:सुनना बंद {_MAKE_HINDI}|मत सुनो)",
+)
+_BESIDE_MIC_OFF = (
+    r"(?:okay|ok|please|pls|now|just|sam|samriddhi|accha|achha|acha|bas|ab|abhi|theek hai|"
+    r"thik hai|zara|jara|अच्छा|बस|अब|अभी|ठीक है|ज़रा|जरा|प्लीज़|प्लीज|सैम|समृद्धि)"
+)
+_BEFORE_MIC_OFF_RE = re.compile(rf"^(?:{_BESIDE_MIC_OFF}\s+)+", re.I)
+_AFTER_MIC_OFF_RE = re.compile(rf"(?:\s+{_BESIDE_MIC_OFF})+$", re.I)
+
+
+def asks_mic_off(text: str) -> bool:
+    """True if the whole message only asks to close the microphone, also when said twice."""
+    asked = False
+    for part in re.split(r"[.,!?…।]+", _CALL_RE.sub("", text.strip())):
+        part = " ".join(part.split())
+        if not part or re.fullmatch(_BESIDE_MIC_OFF, part, re.I):
+            continue
+        part = _AFTER_MIC_OFF_RE.sub("", _BEFORE_MIC_OFF_RE.sub("", part))
+        if not _MIC_OFF.fullmatch(part):
+            return False
+        asked = True
+    return asked
+
+
 def is_unfinished(text: str) -> bool:
     """True if speech seems to stop in the middle, as in "Explain Python and"."""
     text = text.strip()

@@ -159,6 +159,12 @@ class SpokenAnswer(Protocol):
         ...
 
 
+class MutingAnswer(str):
+    """An answer to "mic off": the microphone stays closed while it is spoken, and after it."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class WakeEvent:
     """A wake phrase was heard. Carries no audio and no other words."""

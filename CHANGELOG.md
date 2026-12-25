@@ -20,8 +20,13 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 - **A log of all actions** without contents, in `data/pc/audit.jsonl`.
 - **`pc_control` module and `pc` config section.** Older config files work unchanged.
 
+- **"Mic off" by voice** closes the microphone until you press `M`.
+
 ### Changed
 - `network_mode` can be `online_approved`, only while you allow the browser area.
+
+### Fixed
+- SAM answered "mic off" as if she had stopped listening, but the microphone stayed on.
 
 No new package.
 

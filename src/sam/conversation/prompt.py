@@ -194,7 +194,9 @@ def build_system_prompt(
             "Your answer is spoken aloud. Begin with a short sentence that already says "
             "something useful. Write plain sentences only: no lists, headings, symbols, emoji, "
             "code, or links. The user's words come from speech recognition and may contain "
-            "mistakes, so go by the likely meaning."
+            "mistakes, so go by the likely meaning. You cannot switch the microphone, so never "
+            "say that it is off or that you stopped listening. If the user wants that, tell them "
+            "to say only 'mic off' or to press M."
         )
     if about_user:
         lines.append(

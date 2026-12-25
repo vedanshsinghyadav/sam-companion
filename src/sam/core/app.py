@@ -22,7 +22,7 @@ from sam.avatar.expressions import AvatarState, expression_for
 from sam.companion.modes import all_modes
 from sam.conversation.engine import ConversationEngine
 from sam.conversation.errors import ConversationError, ModelUnavailableError
-from sam.conversation.intents import is_unfinished
+from sam.conversation.intents import asks_mic_off, is_unfinished
 from sam.conversation.phrases import say
 from sam.conversation.session import Session
 from sam.conversation.setup import create_engine
@@ -53,7 +53,7 @@ from sam.personality.loader import PersonalityConstitution, PersonalityLoader
 from sam.voice import VoiceManager, create_standby, create_voice_manager
 from sam.voice.activation import ActivationState
 from sam.voice.errors import VoiceBusyError, VoiceError
-from sam.voice.interfaces import SpokenAnswer, Transcript
+from sam.voice.interfaces import MutingAnswer, SpokenAnswer, Transcript
 from sam.voice.phrases import phrases_from_config
 from sam.voice.standby import StandbySession
 from sam.voice.wake import SherpaWakeDetector
@@ -724,6 +724,20 @@ class SamApp:
         if self._voice_session is None:
             self._voice_session = engine.new_session()
         return self._voice_session
+
+    def mic_off_answer(self, heard: Transcript) -> MutingAnswer | None:
+        """The answer to "mic off", which also closes the microphone. None for other talk.
+
+        No model decides this, so SAM never says that it is off while it is on.
+        """
+        if not asks_mic_off(heard.text):
+            return None
+        if (engine := self.conversation) is not None:
+            language = engine.set_aside(self._spoken_session(engine), heard.text)
+        else:
+            hindi = heard.language == "hi"
+            language = Language("hindi" if hindi else "english", devanagari=hindi)
+        return MutingAnswer(say("mic_off", language))
 
     def answer_aloud(
         self,

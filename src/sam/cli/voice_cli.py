@@ -265,8 +265,10 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
 
     def reply(heard: Transcript) -> str | SpokenAnswer | None:
         _notice(f"You said: {heard.text}")
-        answer: str | SpokenAnswer | None
-        if app.text_handler is not None:
+        answer: str | SpokenAnswer | None = app.mic_off_answer(heard)
+        if answer is not None:
+            pass  # Comes first: it must work without a model, too.
+        elif app.text_handler is not None:
             answer = app.submit_text(heard.text, source="wake_word")
         else:
             answer = app.answer_aloud(

@@ -323,6 +323,15 @@ def test_answers_come_in_the_language_of_the_user(talk: Any) -> None:
         assert _say(engine, session, text) == "Just talk."
 
 
+def test_mic_off_drops_a_question_that_waits_for_a_yes(talk: Any) -> None:
+    _, engine, _, probe = talk
+    session = engine.new_session()
+    _say(engine, session, "start mine", spoken=True)
+    engine.set_aside(session, "mic off")
+    _say(engine, session, "yes", spoken=True)
+    assert probe.runs == 0
+
+
 def test_permissions_are_never_changed_by_talking(talk: Any) -> None:
     desk, engine, model, _ = talk
     desk.allow(enabled=False)

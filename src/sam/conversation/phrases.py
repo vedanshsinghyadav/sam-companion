@@ -224,6 +224,11 @@ _PHRASES = {
         "Processor {cpu} percent par hai, memory {ram} percent bhari hai, aur {drive} drive mein "
         "{free} GB khali hai.",
     ),
+    "mic_off": (
+        "Okay, the microphone is off now. Press M to turn it on again.",
+        "ठीक है, माइक अब बंद है। फिर से चालू करने के लिए M दबाओ।",
+        "Theek hai, mic ab band hai. Phir se chalu karne ke liye M dabao.",
+    ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",
         "यह याद रखने के लिए बहुत लंबा है। एक छोटी बात बताओ।",

@@ -305,6 +305,19 @@ class ConversationEngine:
             self._active = reply
             return reply
 
+    def set_aside(self, session: Session, text: str) -> Language:
+        """End the answer and drop every question that waits for a yes, because the user wants
+        quiet. Returns the language to confirm that in; `text` is what they said, aloud."""
+        with self._lock:
+            if self._active is not None:
+                self._active.close()
+            session.take_to_remember()
+            session.take_to_forget()
+            waiting, pc = session.take_to_do(), self._pc()
+            if waiting is not None and pc is not None:
+                pc.decline(waiting)
+            return self._choose_language(session, _clean(text), spoken=True)
+
     def _read(self, text: str) -> Reading:
         """Notice how the message sounds. Danger is noticed even if that is turned off."""
         if self.settings.companion.notice_feelings:

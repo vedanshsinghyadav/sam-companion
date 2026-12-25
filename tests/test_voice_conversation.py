@@ -19,7 +19,7 @@ from sam.voice.activation import ActivationState
 from sam.voice.audio import Speaker
 from sam.voice.barge_in import BargeIn
 from sam.voice.errors import AudioDeviceError, VoiceBackendError, VoiceInputError
-from sam.voice.interfaces import AudioClip, Transcript
+from sam.voice.interfaces import AudioClip, MutingAnswer, Transcript
 from sam.voice.manager import VoiceManager
 from sam.voice.standby import StandbySession, StandbySettings
 from test_voice_standby import COMMAND, Rig
@@ -617,3 +617,64 @@ def test_the_open_microphone_can_be_taken_over_only_while_open() -> None:
     manager.cancel_recording()
     assert (manager.state, mic.is_recording) == ("idle", False)
     assert StandbySettings().barge_in == "off"
+
+
+# "Mic off", said aloud
+
+
+def _unmute_soon(rig: Talk, closed: list[bool]) -> None:
+    """Once muted, look at the microphone for a moment, and then press M."""
+
+    def watch() -> None:
+        while not rig.session.muted:
+            time.sleep(0.005)
+        opened = rig.mic.opened
+        time.sleep(0.15)
+        closed.append(rig.mic.opened == opened and not rig.mic.is_recording)
+        rig.session.unmute()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+@pytest.mark.parametrize("barge_in", ["off", "wake_word", "speech"])
+def test_mic_off_closes_the_microphone_until_unmute(barge_in: str) -> None:
+    script = [*COMMAND, *[QUIET] * 3]
+    rig = Talk(
+        script, ["mic off"], [MutingAnswer("It is off.")], follow_up_s=1.0, barge_in=barge_in
+    )
+    closed: list[bool] = []
+    _unmute_soon(rig, closed)
+    rig.run()
+    assert closed == [True]
+    assert rig.states == [
+        S.STANDBY, S.WAKE_DETECTED, S.LISTENING, S.PROCESSING, S.SPEAKING,
+        S.MUTED, S.STANDBY, S.DISABLED,
+    ]  # fmt: skip
+    assert len(rig.speaker.played) == 2, "the confirmation is spoken, with the microphone closed"
+
+
+def test_the_next_command_after_a_spoken_mute_works() -> None:
+    rig = Talk(
+        [*COMMAND, *[QUIET] * 8, *COMMAND], ["mic off", "hello"], [MutingAnswer("Off."), "hi"]
+    )
+    rig.until = lambda: rig.states.count(S.STANDBY) == 3
+    _unmute_soon(rig, [])
+    rig.run()
+    assert rig.heard == ["mic off", "hello"]
+    assert len(rig.speaker.played) == 4
+
+
+@pytest.mark.parametrize("fault", ["voice", "speaker", "cancel", "silent"])
+def test_mic_off_counts_even_if_it_cannot_be_confirmed_aloud(fault: str) -> None:
+    rig = Talk([*COMMAND], ["mic off"], [MutingAnswer("Off.")], speak=fault != "silent")
+    if fault == "voice":
+        rig.tts.error = VoiceBackendError("broken")
+    elif fault == "speaker":
+        rig.speaker.error = AudioDeviceError("gone")
+    elif fault == "cancel":
+        rig.on_reply = rig.session.cancel
+    closed: list[bool] = []
+    _unmute_soon(rig, closed)
+    rig.run()
+    assert closed == [True]
+    assert S.MUTED in rig.states

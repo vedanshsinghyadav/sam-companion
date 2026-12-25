@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from sam.conversation.intents import Intent, confirmation, is_unfinished, understand
+from sam.conversation.intents import (
+    Intent,
+    asks_mic_off,
+    confirmation,
+    is_unfinished,
+    understand,
+)
 from sam.conversation.text import sentences, speakable
 
 TALK, FOLLOW, REMEMBER, RECALL, RESET = (
@@ -176,3 +182,31 @@ def test_symbols_are_spoken_as_words() -> None:
     assert speakable("₹1,500 है", hindi=True) == "1,500 रुपये है"
     assert speakable("5 × 3 = 15") == "5 times 3 = 15"
     assert speakable("C# at 20°C, a < b") == "C sharp at 20 degrees Celsius, a is less than b"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Mic off.", "Mic off", "mike off", "Sam, mic off please", "Okay. Mic off. Mic off.",
+        "turn off the mic", "Turn your microphone off now", "mute", "mute the mic",
+        "stop listening", "don't listen to me", "mic band karo", "Accha Sam mic off kar do",
+        "theek hai, mic ko band kar do", "mat suno", "sunna band karo", "माइक बंद करो",
+        "अच्छा, माइक ऑफ कर दो।", "मुझे मत सुनो", "Mic off?",
+    ],
+)  # fmt: skip
+def test_requests_to_close_the_microphone(text: str) -> None:
+    assert asks_mic_off(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "okay", "Sam", "chup", "my mic is off", "is the mic off", "why is the mic off",
+        "how do I turn off the mic in Zoom", "don't turn off the mic", "mic off mat karo",
+        "mic band kyun hai", "mic on", "turn on the mic", "turn off the light",
+        "stop listening to sad songs", "mic off and tell me a story", "mute button kahan hai",
+        "माइक बंद मत करो", "पंखा बंद करो", "मेरी बात सुनो",
+    ],
+)  # fmt: skip
+def test_other_talk_leaves_the_microphone_alone(text: str) -> None:
+    assert not asks_mic_off(text)
