@@ -36,11 +36,41 @@ class Known:
     check: str = ""  # A read-only action of PC control.
 
 
+_ADDRESS = re.compile(
+    r"\b(?:instruction|memory|address|offset|module|bug ?check|stop ?code|parameters?)\b", re.I
+)
+_SITE_STATUS = r"\b(?:HTTP(?:/[\d.]+)?|status|error)(?: code| error)?[ :#]*"
+
+
 def _k(pattern: str, meaning: str, *steps: str, check: str = "") -> Known:
     return Known(re.compile(pattern, re.I), meaning, steps, check)
 
 
 _KNOWN = (
+    # The narrow ones first: the first that fits is taken.
+    _k(r"access denied for user",
+       "The database did not accept this user name or password.",
+       "Check the user name, the password, and the name of the database."),
+    _k(r"\(publickey",
+       "The server did not accept your SSH key.",
+       "Look whether your public key is saved in your account on that server.",
+       "Check which key is used with: ssh -v"),
+    _k(r"is not valid JSON|JSON\.parse|JSONDecodeError",
+       "The program expected data in the JSON format and got something else, often the page of an "
+       "error.",
+       "Look at what the other side really answered."),
+    _k(r"(?:localhost|127\.0\.0\.1|\[::1\]).*(?:refused|connect)|"
+       r"(?:refused|connect).*(?:localhost|127\.0\.0\.1|\[::1\])",
+       "The program on this computer that should answer is not running, or uses another port.",
+       "Start that program, and compare the port number.", check="system.processes"),
+    _k(r"bug ?check|stop ?code",
+       "Windows itself had to stop, which is called a blue screen.",
+       "Look for this exact stop code on learn.microsoft.com.",
+       "If it began after a new device, driver, or program, remove that first."),
+    _k(r"memory could not be (?:read|written)|access violation|0xC0000005|segmentation fault",
+       "The program used memory that it may not use, so it was ended.",
+       "Start the program again, and install its updates.",
+       "If many programs do this, test the memory with the Windows Memory Diagnostic."),
     _k(r"no module named|ModuleNotFoundError",
        "Python can't find a package that the program needs.",
        "Activate the right virtual environment.",
@@ -58,7 +88,9 @@ _KNOWN = (
        "Another program already uses this network port.",
        "Close the other copy of the program, or choose another port.", check="system.processes"),
     _k(r"ERR_(?:CONNECTION|NAME_NOT|INTERNET|ADDRESS|NETWORK)|DNS_PROBE|no internet|"
-       r"(?:can[’']?t|could not) (?:reach|connect)|connection (?:refused|timed out|reset)",
+       r"(?:can[’']?t|cannot|could not|unable to|failed to) (?:reach|connect to) (?:the |this )?"
+       r"(?:\w+ )?(?:server|site|website|internet|host|network)\b|can[’']?t be reached|"
+       r"connection (?:refused|timed out|reset)",
        "The other computer could not be reached.",
        "Look whether other websites work.",
        "If they do, the problem is on the other side, so try later.",
@@ -69,7 +101,7 @@ _KNOWN = (
     _k(r"out of memory|not enough memory|MemoryError|paging file is too small|OutOfMemory",
        "There is not enough free memory.",
        "Close programs that you don't need, then try again.", check="system.processes"),
-    _k(r"access (?:is )?denied|permission denied|EACCES|EPERM|"
+    _k(r"access (?:is )?denied|permission denied|\bEACCES\b|\bEPERM\b|"
        r"requires? (?:administrator|elevation)",
        "Windows did not allow the program to do this.",
        "Look whether the file is open in another program.",
@@ -83,20 +115,27 @@ _KNOWN = (
        "A file that belongs to the program is missing.",
        "Repair or reinstall the program from its own website.",
        "Never download a single DLL file from another website."),
-    _k(r"(?:being|in) use(?:d)? by another|sharing violation|EBUSY",
+    _k(r"(?:being used|in use) by another (?:process|program|application)|sharing violation|"
+       r"\bEBUSY\b",
        "Another program has this file open.", "Close that program, then try again.",
        check="apps.running"),
     _k(r"no such file|cannot find the (?:file|path)|FileNotFoundError|ENOENT|file not found",
        "The file or folder is not where the program looks for it.",
        "Check the name and folder for typing mistakes.",
        "Look whether the file was moved or renamed."),
-    _k(r"certificate|NET::ERR_CERT|SSL|secure connection failed",
+    _k(r"(?:invalid|expired|untrusted|bad) certificate|\bcertificate\b.*(?:expired|invalid|"
+       r"trusted|verif|error|problem|failed)|CERTIFICATE_VERIFY|ERR_CERT|(?-i:\bSSL\b)|"
+       r"secure connection failed",
        "The secure connection could not be checked.",
        "Check the date and time of the computer.",
        "Enter nothing on that website until the message is gone."),
-    _k(r"\b(?:HTTP )?(?:Error )?404\b|page not found",
+    _k(_SITE_STATUS + r"403\b|\b403:? forbidden",
+       "The website does not let you see this page.",
+       "Log in there, or ask its owner for access."),
+    _k(_SITE_STATUS + r"404\b|\b404[ :-]*(?:page )?not found|page not found",
        "The website is there, but this page is not.", "Check the address."),
-    _k(r"\b(?:HTTP )?(?:Error )?50[0234]\b|bad gateway|service unavailable",
+    _k(_SITE_STATUS + r"50[0234]\b(?! ?(?:[KMGT]?B|ms|files?|items?|rows?|lines?)\b)|"
+       r"internal server error|bad gateway|service unavailable",
        "The website itself has a problem.", "Wait a few minutes and try again."),
     _k(r"CUDA|nvcuda|graphics driver|DXGI_ERROR|display driver",
        "The graphics card or its driver reported a problem.",
@@ -143,7 +182,12 @@ def windows_text(code: int) -> str:
 def _code(line: str) -> str:
     """A code such as 0x80070005. A reader often takes the zeros in it for the letter O."""
     if match := _HEX.search(line):
-        return "0x" + match[1].upper().replace("O", "0")
+        code = "0x" + match[1].upper().replace("O", "0")
+        # Small numbers are often addresses in memory. As an error, the line has to call it one.
+        named = re.search(r"\b(?:error|code|failed|failure)\b\W*(?:code\W*)?\Z",
+                          line[: match.start()], re.I)  # fmt: skip
+        if int(code, 16) >= 0x8000_0000 or (named and not _ADDRESS.search(line)):
+            return code
     return found[0] if (found := _NAMED.search(line)) else ""
 
 
@@ -158,7 +202,8 @@ def find_troubles(lines: Iterable[str]) -> list[Trouble]:
         if not is_error and not _WARNING.search(plain):
             continue
         meaning, source = (known.meaning, "SAM's list") if known else ("", "")
-        if code.startswith("0x") and (text := windows_text(int(code, 16))):
+        by_number = code.startswith("0x") and not _ADDRESS.search(line)
+        if by_number and (text := windows_text(int(code, 16))):
             meaning, source = text, "Windows"
             known = known or next((k for k in _KNOWN if k.pattern.search(text)), None)
         mark = code or " ".join(plain.casefold().split())

@@ -41,7 +41,12 @@ if command == "push":
 elif command == "pull":
     shutil.copyfile(here / "sdcard" / Path(rest[0]).name, rest[1])
 else:
-    words = shlex.split(rest[0])  # Like the shell of the phone.
+    line = rest[0]
+    if line == "-T":  # Then the command comes from the input, where no other program can read it.
+        line = sys.stdin.buffer.read().decode("utf-8").removeprefix("exec ")
+        with (here / "typed.txt").open("a", encoding="utf-8") as typed:
+            typed.write(line)
+    words = shlex.split(line)  # Like the shell of the phone.
     if words[0] == "sha256sum":
         path = here / "sdcard" / Path(words[1]).name
         if not path.is_file():

@@ -14,13 +14,18 @@ from sam.pc_control.engine import ActionEngine
 from sam.pc_control.errors import CancelledError, NotAllowedError, PCControlError
 from sam.pc_control.policy import Policy
 from sam.pc_control.requests import Request
+from sam.vision.actions import WHOLE_SCREEN
 from sam.vision.eyes import Eyes, Look
-from sam.vision.requests import understand_look
+from sam.vision.requests import understand_look, wants_whole_screen
 from sam.vision.troubles import Trouble, report
 
-LOOKS = ("look", "trouble", "copied", "again", "parts", "person", "forget_look")
+LOOKS = ("look", "trouble", "copied", "again", "parts", "person", "forget_look", "unsure")
 _MAX_SPOKEN = 300
 _LITTLE_TEXT = 40
+_KNOWN = (
+    "You have just looked at {source} for the user, so you know what is there: all the text that "
+    "was found stands between the lines. Never say that you can't see it. "
+)
 _RULES = (
     " Say so if the text does not tell. Recognize nobody, and never guess a person's identity, "
     "feelings, age, origin, religion, or health."
@@ -58,6 +63,8 @@ class SightTalk:
         spoken: bool,
         is_cancelled: Callable[[], bool],
     ) -> Seen:
+        if request.kind == "unsure":
+            return Seen(say("vision_unsure", language))
         if request.kind == "person":
             return Seen(say("vision_no_person", language))
         if request.kind == "forget_look":
@@ -73,7 +80,8 @@ class SightTalk:
                 request.kind, "screen.read"
             )
             question = request.params.get("question", "")
-            params = {} if action != "screen.read" else _which(question)
+            whole = action == "screen.read" and wants_whole_screen(question)
+            params = {"window": WHOLE_SCREEN} if whole else {}
             proposal = self._engine.propose(action, params)
             if proposal.needs_approval:  # The user wants a yes before everything.
                 return Seen(say("vision_ask_first", language, note=f"sam pc do {action}"))
@@ -82,12 +90,12 @@ class SightTalk:
             return Seen("")
         except PCControlError as exc:
             name = "pc_no_permission" if isinstance(exc, NotAllowedError) else "pc_failed"
-            return Seen(say(name, language, note=str(exc)))
+            return Seen(note := say(name, language, note=str(exc)), quotes=(note,))
         if not result.ok:
-            return Seen(say("pc_failed", language, note=result.message))
+            return Seen(note := say("pc_failed", language, note=result.message), quotes=(note,))
         look = self._eyes.last
         if request.kind == "parts" or look is None:
-            return Seen(result.message)
+            return Seen(result.message, quotes=(result.message,))  # Names from the window.
         said = say("vision_looked", language, note=say(_place(look), language))
         if request.kind == "trouble":
             return self._trouble(look, said, language, spoken)
@@ -103,12 +111,19 @@ class SightTalk:
         if look.picture is not None and self._eyes.can_describe() and (
             request.kind in ("again", "copied") or len(text) < _LITTLE_TEXT
         ):  # fmt: skip
-            picture = self._eyes.for_model(look.picture, is_cancelled)
+            try:
+                picture = self._eyes.for_model(look.picture, is_cancelled)
+            except CancelledError:
+                return Seen("")
+            except PCControlError as exc:  # What was read is still good.
+                if not text:
+                    return Seen(f"{said} {say('pc_failed', language, note=str(exc))}".strip())
         if not text and not picture:
             return Seen(f"{said} {say('vision_no_text', language)}".strip())
-        shown = text[:_MAX_SPOKEN] if spoken else text
+        shown = text[:_MAX_SPOKEN].strip() if spoken else text
         task = (
-            f"The user asks about {look.source}: “{request.params.get('question', '')[:400]}” "
+            _KNOWN.format(source=_kind_of(look))
+            + f"The user asks: “{request.params.get('question', '')[:400]}” "
             "Answer that, in at most four sentences." + _RULES
         )
         return Seen(said, task, _with_troubles(look), picture, shown)
@@ -123,23 +138,26 @@ class SightTalk:
         if first.meaning and language.name == "english":
             answer = f"{said} {_aloud(first)}" if spoken else f"{said}\n\n{known}"
             return Seen(answer, quotes=quotes)
-        guess = "" if first.meaning else " " + say("vision_guess", language)
+        guess = "" if first.meaning else say("vision_guess", language)
         seen = say("vision_error", language, note=first.quote)
         task = (
-            "This is an error from the user's screen, with what is known about it. Explain in "
+            _KNOWN.format(source=_kind_of(look))
+            + "There is an error, and first stands what is known about it. Explain in "
             "simple words what it means and what the user can try, in at most five sentences. "
             "Only repeat steps that change nothing important, and never tell them to turn off "
             "security software." + ("" if first.meaning else " Say that you are not sure.")
         )
-        return Seen(f"{said} {seen}{guess}", task, f"{known}\n\nAll text:\n{look.text}", b"",
-                    known, quotes)  # fmt: skip
+        answer = f"{said} {seen}\n{guess}".rstrip()
+        return Seen(answer, task, f"{known}\n\nAll text:\n{look.text}", b"", known, quotes)
 
 
-def _which(question: str) -> dict[str, str]:
-    """Words such as "whole" ask for every window, else it is the front one."""
-    words = question.casefold().split()
-    whole = {"whole", "entire", "full", "everything", "poori", "puri", "पूरी", "सब"}
-    return {"window": "screen"} if whole & set(words) else {}
+def _is_file(look: Look) -> bool:
+    return not look.source.startswith("the ")
+
+
+def _kind_of(look: Look) -> str:
+    """For the model's task. The name of a file is somebody else's text, so it is not in there."""
+    return "a document" if _is_file(look) else look.source
 
 
 def _place(look: Look) -> str:
@@ -152,7 +170,8 @@ def _place(look: Look) -> str:
 
 def _with_troubles(look: Look) -> str:
     known = report(look.troubles[:2])
-    return f"{look.text}\n\n[Known about errors in it]\n{known}" if known else look.text
+    text = f"[Name of the file: {look.source}]\n{look.text}" if _is_file(look) else look.text
+    return f"{text}\n\n[Known about errors in it]\n{known}" if known else text
 
 
 def _aloud(trouble: Trouble) -> str:

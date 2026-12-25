@@ -88,14 +88,17 @@ class AdbLink:
             "Tools' on developer.android.com."
         )
 
-    def _run(self, ctx: Context, *arguments: str, seconds: float = 20.0) -> str:
+    def _run(
+        self, ctx: Context, *arguments: str, seconds: float = 20.0, typed: str = ""
+    ) -> str:
         if problem := self.problem():
             raise PCControlError(problem)
         ctx.data_dir.mkdir(parents=True, exist_ok=True)
         if not self._started_adb:
             names = (str(p.info["name"]).casefold() for p in psutil.process_iter(["name"]))
             self._started_adb = "adb.exe" not in names
-        done = run_program(ctx, [*self._program(), *arguments], ctx.data_dir, seconds)
+        command = [*self._program(), *arguments]
+        done = run_program(ctx, command, ctx.data_dir, seconds, typed=typed)
         if done.code is None:
             raise PCControlError("The phone did not answer in time.")
         if done.code:
@@ -148,8 +151,10 @@ class AdbLink:
         return match[0] if (match := re.match(r"[0-9a-f]{64}(?=\s)", answer)) else ""
 
     def notify(self, ctx: Context, serial: str, title: str, text: str) -> None:
-        self._shell(ctx, serial, "cmd", "notification", "post", "-S", "bigtext", "-t", title,
-                    f"sam-{int(time.time())}", text)  # fmt: skip
+        words = ("cmd", "notification", "post", "-S", "bigtext", "-t", title,
+                 f"sam-{int(time.time())}", " ".join(text.split()))  # fmt: skip
+        # Other programs can read a command line, so the text goes to the phone's input.
+        self._run(ctx, "-s", serial, "shell", "-T", typed=f"exec {shlex.join(words)}\n")
 
 
 def _explain(output: str) -> str:

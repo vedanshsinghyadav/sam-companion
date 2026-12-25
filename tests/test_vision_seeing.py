@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -219,6 +221,74 @@ def test_hindi_is_read_if_tesseract_is_there(tmp_path: Path) -> None:
     assert reading.reader == "Tesseract"
     assert reading.confidence == pytest.approx(0.9, abs=0.02)
     assert (reading.width, reading.height) == (800, 600)
+
+
+def test_a_slow_tesseract_is_waited_for(tmp_path: Path) -> None:
+    program = tmp_path / "fake.py"
+    program.write_text("import time; time.sleep(0.5)\n" + FAKE_TESSERACT, encoding="utf-8")
+    jpeg = {"jpeg": {"jpeg": base64.b64encode(b"\xff\xd8\xff" + b"x" * 300_000).decode()}}
+    hindi = TesseractReader([sys.executable, str(program)], FakeWorker(jpeg))
+    assert hindi.read(png()).text == "फ़ाइल नहीं मिली"
+
+
+def test_a_window_that_hangs_does_not_stop_sam(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capture, "PAINT_S", 0.1)
+    go_on = threading.Event()
+    monkeypatch.setattr(capture, "_window_picture", lambda handle: go_on.wait(10))
+    with pytest.raises(PCControlError, match="does not respond"):
+        capture.window_picture(0)
+    go_on.set()
+
+
+def test_folder_windows_are_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explorer starts nearly every program, so it is also above SAM."""
+
+    class Above:
+        def __init__(self, pid: int, name: str) -> None:
+            self.pid, self._name = pid, name
+
+        def name(self) -> str:
+            return self._name
+
+    above = [Above(11, "cmd.exe"), Above(22, "Explorer.EXE"), Above(33, "userinit.exe")]
+    monkeypatch.setattr(capture.psutil.Process, "parents", lambda self: above)
+    pids, _ = capture._own()
+    assert pids == {os.getpid(), 11}
+
+
+def test_a_scan_with_more_pages_says_so(desk: Desk) -> None:
+    path = desk.work / "scan.tiff"
+    path.write_bytes(b"II*\0" + b"x" * 50)
+    answer = _answer("First page here") | {"pages": 3}
+    desk.pc.eyes.reader = WindowsReader(FakeWorker({"read": answer}))
+    assert "3 pages, and I read only the first" in desk.do("documents.read", path=str(path)).message
+
+
+def test_dark_letters_on_nothing_are_found() -> None:
+    """A see-through background must not turn black, or the letters are lost."""
+    done = subprocess.run(  # noqa: S603
+        ["powershell", "-NoProfile", "-Command", _DRAW],  # noqa: S607
+        capture_output=True, check=True,
+    )
+    for wanted in done.stdout.decode().split():
+        found = WindowsReader().read(base64.b64decode(wanted))
+        assert found.text.startswith("Invoice")
+
+
+_DRAW = """
+Add-Type -AssemblyName System.Drawing
+foreach ($colour in 'Black', 'White') {
+  $picture = New-Object Drawing.Bitmap 700, 160, 'Format32bppArgb'
+  $paint = [Drawing.Graphics]::FromImage($picture)
+  $paint.Clear([Drawing.Color]::Transparent)
+  $paint.TextRenderingHint = 'AntiAliasGridFit'
+  $font = New-Object Drawing.Font 'Arial', 34
+  $paint.DrawString('Invoice number 4711', $font, [Drawing.Brushes]::$colour, 20, 40)
+  $out = New-Object IO.MemoryStream
+  $picture.Save($out, [Drawing.Imaging.ImageFormat]::Png)
+  [Convert]::ToBase64String($out.ToArray())
+}
+"""
 
 
 def test_without_tesseract_sam_says_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -42,6 +42,8 @@ function Read-Data {
 function Open-Picture($stream) {
   $decoder = Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) (
     [Windows.Graphics.Imaging.BitmapDecoder])
+  $script:onWhite = [string]$decoder.BitmapAlphaMode -ne 'Ignore'
+  if ($script:onWhite) { Add-Type -AssemblyName System.Drawing }
   # The size stands in the header, so a picture that would fill the memory is never unpacked.
   if ([uint64]$decoder.PixelWidth * $decoder.PixelHeight -gt $job.max_pixels) { throw 'SAM:too_big' }
   $decoder
@@ -51,8 +53,35 @@ function Get-Pixels($decoder, [double]$scale) {
   $change.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($decoder.PixelWidth * $scale))
   $change.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($decoder.PixelHeight * $scale))
   $change.InterpolationMode = 'Fant'
-  Wait-Result ($decoder.GetSoftwareBitmapAsync('Bgra8', 'Ignore', $change, 'RespectExifOrientation',
-      'DoNotColorManage')) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  if (-not $script:onWhite) {
+    return Wait-Result ($decoder.GetSoftwareBitmapAsync('Bgra8', 'Ignore', $change,
+        'RespectExifOrientation', 'DoNotColorManage')) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  }
+  # What is see-through would turn black, and black letters on it would be lost.
+  $raw = (Wait-Result ($decoder.GetPixelDataAsync('Bgra8', 'Straight', $change,
+        'RespectExifOrientation', 'DoNotColorManage')) (
+      [Windows.Graphics.Imaging.PixelDataProvider])).DetachPixelData()
+  $wide, $high = [int]$change.ScaledWidth, [int]$change.ScaledHeight
+  $isTurned = $decoder.OrientedPixelWidth -ne $decoder.PixelWidth
+  if ($isTurned) { $wide, $high = $high, $wide }
+  $format = [Drawing.Imaging.PixelFormat]
+  $area = New-Object Drawing.Rectangle 0, 0, $wide, $high
+  $clear = New-Object Drawing.Bitmap $wide, $high, $format::Format32bppArgb
+  $white = New-Object Drawing.Bitmap $wide, $high, $format::Format32bppRgb
+  $bits = $clear.LockBits($area, 'WriteOnly', $format::Format32bppArgb)
+  [Runtime.InteropServices.Marshal]::Copy($raw, 0, $bits.Scan0, $raw.Length)
+  $clear.UnlockBits($bits)
+  $paint = [Drawing.Graphics]::FromImage($white)
+  $paint.Clear([Drawing.Color]::White)
+  $paint.DrawImage($clear, $area)
+  $paint.Dispose()
+  $bits = $white.LockBits($area, 'ReadOnly', $format::Format32bppRgb)
+  [Runtime.InteropServices.Marshal]::Copy($bits.Scan0, $raw, 0, $raw.Length)
+  $white.UnlockBits($bits)
+  $clear.Dispose(); $white.Dispose()
+  $buffer = [Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($raw)
+  [Windows.Graphics.Imaging.SoftwareBitmap]::CreateCopyFromBuffer($buffer, 'Bgra8', $wide, $high,
+    'Ignore')
 }
 function New-Reader {
   $known = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
@@ -134,6 +163,10 @@ function Get-Elements([long]$window) {
   try { $top.FindAll('Descendants', [Windows.Automation.Automation]::ControlViewCondition) }
   finally { $active.Dispose() }
 }
+function Get-Name($info) {
+  $name = [string]$info.Name
+  if ($name.Length -gt 200) { $name.Substring(0, 200) } else { $name }
+}
 function Get-Id($element) {
   $element.GetCachedPropertyValue([Windows.Automation.AutomationElement]::RuntimeIdProperty) -join '.'
 }
@@ -161,7 +194,12 @@ try {
       $picture = Open-Picture (Read-Data)
       $reader = New-Reader
       $answer = Read-Picture $picture $reader
+      if ($script:onWhite -and -not $answer.lines.Count) {  # Maybe light letters on nothing.
+        $script:onWhite = $false
+        $answer = Read-Picture $picture $reader
+      }
       $answer.language = $script:language
+      $answer.pages = [int]$picture.FrameCount
       Send $answer
     }
     'jpeg' {
@@ -205,9 +243,7 @@ try {
         if ($cached.IsOffscreen -or $box.IsEmpty -or $box.Width -lt 2 -or $box.Height -lt 2) { continue }
         $total++
         if ($found.Count -ge $job.limit) { continue }
-        $name = [string]$cached.Name
-        if ($name.Length -gt 200) { $name = $name.Substring(0, 200) }
-        $found += @{ id = (Get-Id $element); name = $name; enabled = $cached.IsEnabled
+        $found += @{ id = (Get-Id $element); name = (Get-Name $cached); enabled = $cached.IsEnabled
           kind = $cached.ControlType.ProgrammaticName.Replace('ControlType.', '').ToLower()
           password = $cached.IsPassword
           box = @([int]$box.Left, [int]$box.Top, [int]$box.Right, [int]$box.Bottom) }
@@ -217,7 +253,7 @@ try {
     'press' {
       $element = Find-Element $job.window $job.id
       $now = $element.Current
-      if ($now.Name -ne $job.name -or -not $now.IsEnabled -or $now.IsPassword) { throw 'SAM:changed' }
+      if ((Get-Name $now) -ne $job.name -or -not $now.IsEnabled -or $now.IsPassword) { throw 'SAM:changed' }
       $way = Get-Way $element
       if ($null -eq $way) { throw 'SAM:cannot_press' }
       Send @{ started = $true }
@@ -235,7 +271,7 @@ try {
     'fill' {
       $element = Find-Element $job.window $job.id
       $now = $element.Current
-      if ($now.Name -ne $job.name -or -not $now.IsEnabled -or $now.IsPassword) { throw 'SAM:changed' }
+      if ((Get-Name $now) -ne $job.name -or -not $now.IsEnabled -or $now.IsPassword) { throw 'SAM:changed' }
       $pattern = $null
       if (-not $element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
         $pattern.Current.IsReadOnly) { throw 'SAM:cannot_fill' }

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from sam.pc_control.errors import CancelledError, NotAllowedError, PCControlError
 from sam.pc_control.files import file, read_text, stamp
@@ -41,15 +43,20 @@ class _Look(Action):
 
     def window(self, params: Mapping[str, str]) -> capture.Window:
         """The window that is meant. SAM's own windows are never among them."""
+        return self.windows(params)[0]
+
+    @staticmethod
+    def windows(params: Mapping[str, str]) -> list[capture.Window]:
         found = capture.visible_windows()
         wanted = params.get("window", "").casefold().strip()
         if wanted:
             found = [w for w in found if wanted in f"{w.program}\n{w.title}".casefold()]
         if not found:
             raise PCControlError(
-                f"I see no window called '{wanted[:60]}'." if wanted else "I see no open window."
+                f"I see no window called '{wanted[:60]}'." if wanted else "I see no open window.",
+                log="there is no such window",
             )
-        return found[0]
+        return found
 
     def elements(self, window: int, ctx: Context) -> tuple[Element, ...]:
         job = {"job": "elements", "window": window, "limit": MAX_ELEMENTS}
@@ -85,8 +92,11 @@ class ReadScreen(_Look):
 
     def scan(self, ctx: Context, params: Mapping[str, str]) -> Plan:
         whole = params.get("window", "").casefold().strip() == WHOLE_SCREEN
-        target = "the whole screen" if whole else f"the window of {self.window(params).program}"
-        return self.plan(params, "Take one picture and read it", target)
+        if whole:
+            return self.plan(params, "Take one picture and read it", "the whole screen")
+        window = self.window(params)
+        return self.plan(params, "Take one picture and read it", _of(window),
+                         state=[window.handle, window.pid])  # fmt: skip
 
     def execute(self, ctx: Context, plan: Plan) -> Done:
         elements: tuple[Element, ...] = ()
@@ -95,11 +105,13 @@ class ReadScreen(_Look):
                 picture = capture.screen_picture()
             reading = self.read(picture, ctx)
         else:
-            window = self.window(plan.params)
-            with self.eyes.looking(plan.target):
-                picture = capture.window_picture(window.handle)
-            with ThreadPoolExecutor(1, "sam-vision-parts") as pool:
-                asked = pool.submit(self.elements, window.handle, ctx)
+            handle = plan.state[0]
+            with (
+                self.eyes.looking(plan.target),
+                ThreadPoolExecutor(1, "sam-vision-parts") as pool,
+            ):
+                picture = capture.window_picture(handle)
+                asked = pool.submit(self.elements, handle, ctx)
                 reading = self.read(picture, ctx)
                 try:
                     elements = asked.result()
@@ -111,6 +123,10 @@ class ReadScreen(_Look):
         if not reading.lines and _is_black(picture):
             raise PCControlError("The window does not let programs take pictures of it.")
         return self.keep(Look(plan.target, reading, picture, elements))
+
+
+def _of(window: capture.Window) -> str:
+    return f"the window of {window.program}"
 
 
 def _is_black(picture: Picture) -> bool:
@@ -146,12 +162,13 @@ class WindowParts(_Look):
     params = {"window": _WINDOW}
 
     def scan(self, ctx: Context, params: Mapping[str, str]) -> Plan:
-        target = f"the window of {self.window(params).program}"
-        return self.plan(params, "Look at the parts of a window", target)
+        window = self.window(params)
+        return self.plan(params, "Look at the parts of a window", _of(window),
+                         state=[window.handle, window.pid])  # fmt: skip
 
     def execute(self, ctx: Context, plan: Plan) -> Done:
         with self.eyes.looking(plan.target):
-            elements = self.elements(self.window(plan.params).handle, ctx)
+            elements = self.elements(plan.state[0], ctx)
         kinds = summary(elements)
         if not kinds:
             return Done(f"{plan.target.capitalize()} reports no buttons or fields.", [])
@@ -168,8 +185,35 @@ class _Touch(_Look):
             raise NotAllowedError(
                 "I don't have the 'screen' permission. You can give it with: sam pc allow screen"
             )
-        window = self.window(params)
-        return window, check_program(window.pid)
+        found = self.windows(params)
+        wanted = params.get("window", "").casefold().strip()
+        if wanted and len(found) > 1:  # Never guess which one to touch.
+            found = [w for w in found if w.title.casefold() == wanted]
+            if len(found) != 1:
+                raise PCControlError(
+                    "More than one window fits. Please bring the right one to the front and leave "
+                    "the name of the window out.",
+                    log="more than one window fits",
+                )
+        return found[0], check_program(found[0].pid)
+
+    def look(self, window: capture.Window, ctx: Context) -> tuple[Element, ...]:
+        with self.eyes.looking(_of(window)):
+            return self.elements(window.handle, ctx)
+
+
+def _bound(window: capture.Window, element: Element, elements: tuple[Element, ...]) -> list[Any]:
+    """What the yes belongs to. If the window asks something else by then, the yes is void."""
+    kinds = ("dialog", "title")
+    if is_sensitive(element.name):  # Else a running clock in the window would void every yes.
+        kinds += ("text",)
+    asks = "\n".join(e.name for e in elements if e.kind in kinds)
+    seen = hashlib.sha256(f"{window.title}\n{asks}".encode("utf-8", "replace")).hexdigest()
+    return [window.handle, window.pid, element.id, element.raw or element.name, seen]
+
+
+def _in(window: capture.Window, program: str) -> str:
+    return f"in {program}, window “{window.title[:80]}”" if window.title else f"in {program}"
 
 
 class Press(_Touch):
@@ -179,7 +223,8 @@ class Press(_Touch):
 
     def scan(self, ctx: Context, params: Mapping[str, str]) -> Plan:
         window, program = self.find(ctx, params)
-        element = pick(self.elements(window.handle, ctx), params["name"])
+        elements = self.look(window, ctx)
+        element = pick(elements, params["name"])
         warnings = ["I only know what is written on it, not what the app will do."]
         if is_sensitive(element.name):
             warnings.append(
@@ -188,16 +233,16 @@ class Press(_Touch):
             )
         return self.plan(
             params, f"Press a {element.kind}", f"{program}", Risk.SENSITIVE,
-            changes=(f"press “{element.name}” in {program}",),
-            state=[window.handle, window.pid, element.id, element.name],
+            changes=(f"press “{element.name}” {_in(window, program)}",),
+            state=_bound(window, element, elements),
             warnings=tuple(warnings),
         )  # fmt: skip
 
     def execute(self, ctx: Context, plan: Plan) -> Done:
-        window, _, element, name = plan.state
+        window, _, element, name, _ = plan.state
         job = {"job": "press", "window": window, "id": element, "name": name}
         self.eyes.job(job, is_cancelled=ctx.is_cancelled)
-        return Done(f"I pressed “{name}”.")
+        return Done(f"I pressed “{' '.join(name.split())}”.")
 
     def verify(self, ctx: Context, plan: Plan, done: Done) -> Check:
         return Check(None, "the app took it; what it did with it, only the window shows")
@@ -212,22 +257,25 @@ class Fill(_Touch):
 
     def scan(self, ctx: Context, params: Mapping[str, str]) -> Plan:
         window, program = self.find(ctx, params)
-        element = pick(self.elements(window.handle, ctx), params["field"], field_=True)
+        elements = self.look(window, ctx)
+        element = pick(elements, params["field"], field_=True)
         if len(params["text"]) > 5_000:
             raise PCControlError("The text is too long.")
         return self.plan(
             params, "Write into a field", f"{program}", Risk.SENSITIVE,
-            changes=(f"field “{element.name}” in {program}", f"new text: {params['text']}"),
-            state=[window.handle, window.pid, element.id, element.name],
+            changes=(f"field “{element.name}” {_in(window, program)}",
+                     f"new text: {params['text']}"),
+            state=_bound(window, element, elements),
             warnings=("What stands in the field now is replaced.",),
         )  # fmt: skip
 
     def execute(self, ctx: Context, plan: Plan) -> Done:
-        window, _, element, name = plan.state
+        window, _, element, name, _ = plan.state
         job = {"job": "fill", "window": window, "id": element, "name": name,
                "text": plan.params["text"]}  # fmt: skip
         answers = self.eyes.job(job, is_cancelled=ctx.is_cancelled)
-        return Done(f"I wrote into “{name}”.", {"matches": answers[-1].get("matches") is True})
+        matches = answers[-1].get("matches") is True
+        return Done(f"I wrote into “{' '.join(name.split())}”.", {"matches": matches})
 
     def verify(self, ctx: Context, plan: Plan, done: Done) -> Check:
         return Check(done.data["matches"], "the field was read again")
@@ -258,7 +306,10 @@ class ReadDocument(_Look):
             return self._pdf(ctx, path.read_bytes(), path.name, first, last)
         if kind in PICTURE_TYPES:
             picture = checked(path.read_bytes())
-            return self.keep(Look(path.name, self.read(picture, ctx), picture))
+            done = self.keep(look := Look(path.name, self.read(picture, ctx), picture))
+            if kind in (".tif", ".tiff") and look.reading.pages > 1:
+                done.message += f" It has {look.reading.pages} pages, and I read only the first."
+            return done
         text = read_text(path)
         reader = "the file itself" if kind in DOCUMENT_TYPES else "plain text"
         lines = tuple(Line(line, (0, 0, 0, 0), 1.0) for line in text.splitlines() if line.strip())

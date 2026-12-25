@@ -45,6 +45,7 @@ class Reading:
     height: int = 0
     reader: str = ""
     language: str = ""
+    pages: int = 1  # How many the file has. Only the first one is read.
 
     @property
     def text(self) -> str:
@@ -98,7 +99,11 @@ def to_reading(answer: Answer, reader: str) -> Reading:
         size = int(answer["width"]), int(answer["height"])
     except (KeyError, TypeError, ValueError, OverflowError):
         raise PCControlError("The picture could not be read.") from None
-    return Reading(tuple(in_order(lines)), *size, reader, _clean(answer.get("language", "")))
+    pages = answer.get("pages")
+    return Reading(
+        tuple(in_order(lines)), *size, reader, _clean(answer.get("language", "")),
+        pages if isinstance(pages, int) else 1,
+    )  # fmt: skip
 
 
 class WindowsReader:
@@ -170,6 +175,7 @@ class TesseractReader:
                     output, _ = process.communicate(first, timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
+                    first = b""  # Python keeps the rest itself and refuses to get it twice.
                     if stop():
                         raise CancelledError("Stopped, as you asked.") from None
                     if time.monotonic() > end:

@@ -164,7 +164,8 @@ def test_a_notification_cannot_become_a_command(desk: Desk, device: Phone) -> No
     assert desk.do("phone.notify", text=text).status is Status.UNCHECKED
     import shlex
 
-    words = shlex.split(device.calls[-1][-1])
+    assert "Tea" not in str(device.calls)  # Other programs could read a command line.
+    words = shlex.split((device.folder / "typed.txt").read_text(encoding="utf-8"))
     assert words[:3] == ["cmd", "notification", "post"]
     assert words[-1] == text
     assert "Tea" not in desk.log
@@ -339,6 +340,38 @@ def test_a_scene_that_got_a_lock_after_the_yes(desk: Desk, house: House) -> None
     house.devices["scene.evening"]["attributes"]["entity_id"].append("lock.front")
     with pytest.raises(PCControlError):
         desk.engine.run(proposal, code)
+    assert house.calls == []
+
+
+def test_dangerous_things_cannot_hide(desk: Desk, house: House) -> None:
+    """In a scene, in a group, behind a new name, or where SAM can't look."""
+
+    def add(device: str, name: str, *members: str) -> None:
+        more = {"entity_id": list(members)} if members else {}
+        house.devices[device] = {"state": "off", "attributes": {"friendly_name": name} | more}
+
+    add("switch.shelly", "Front door lock")
+    add("switch.group", "Downstairs", "switch.fan", "switch.garage_door")
+    add("switch.deep", "All", "switch.group")
+    add("switch.loop", "Loop", "switch.loop", "switch.fan")
+    add("switch.plug", "Gas heater")
+    add("light.all", "Lights", "light.kitchen", "switch.fan")
+    add("scene.a", "A", "light.kitchen", "switch.shelly")
+    add("scene.b", "B", "switch.gone")
+    names = {"switch.shelly": "Plug", "switch.group": "Downstairs", "switch.deep": "All",
+             "switch.loop": "Loop", "switch.plug": "Lamp plug", "light.all": "Lights",
+             "scene.a": "A", "scene.b": "B"}  # fmt: skip
+    desk.allow(home_devices=names)
+    for name in ("Plug", "Downstairs", "All", "Lamp plug"):
+        with pytest.raises(BlockedError):
+            desk.plan("home.switch", device=name, state="on")
+    for name in ("A", "B"):
+        with pytest.raises(BlockedError):
+            desk.plan("home.scene", scene=name)
+    assert "also changes Fan" in desk.plan("home.switch", device="Loop", state="on").plan.report()
+    # A group of lights with a switch in it is no small thing any more.
+    lights = desk.plan("home.switch", device="Lights", state="on").plan
+    assert lights.risk is Risk.SENSITIVE
     assert house.calls == []
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +45,18 @@ _COMMAND_WINDOWS = frozenset(
      "pythonw.exe", "code.exe", "cursor.exe", "devenv.exe", "explorer.exe", "searchhost.exe",
      "startmenuexperiencehost.exe", "wscript.exe", "mshta.exe", "putty.exe")
 )  # fmt: skip
+# The same kinds of programs have many names and versions.
+_COMMAND_FAMILY = re.compile(
+    r"(?:python|pythonw|pwsh|node|idle)[\d.]*|code.*|cursor.*|.*codium.*|windsurf.*|zed|claude.*|"
+    r"(?:pycharm|idea|webstorm|phpstorm|goland|clion|rider|rubymine|datagrip|dataspell|rustrover|"
+    r"studio|eclipse)(?:64)?|sublime_text|notepad\+\+|n?vim.*|gvim|emacs.*|spyder.*|jupyter.*|"
+    r"alacritty|wezterm.*|conemu.*|cmder|hyper|tabby|warp|kitty|mobaxterm.*|terminus|"
+    r".*terminal.*|git-bash|ubuntu.*|debian|cscript|autohotkey.*|dbeaver.*|ssms",
+)
+_BROWSER_FAMILY = re.compile(
+    r"librewolf|waterfox|floorp|thorium|palemoon|duckduckgo|browser|tor|.*browser|chrome.*|"
+    r"msedge.*|firefox.*|opera.*|brave.*|vivaldi.*|maxthon|slimjet|epic|sidekick|dia"
+)
 # They protect the computer or its accounts, or manage it.
 _CLOSED = frozenset(
     ("sechealthui.exe", "consent.exe", "credentialuibroker.exe", "logonui.exe", "lsass.exe",
@@ -64,6 +77,7 @@ class Element:
     enabled: bool
     password: bool
     box: tuple[int, int, int, int]
+    raw: str = field(default="", repr=False)  # The name with every space, to find it again.
 
     @property
     def can_press(self) -> bool:
@@ -78,12 +92,13 @@ def to_elements(answer: Answer) -> tuple[Element, ...]:
             kind = _KINDS.get(str(item["kind"]))
             if kind is None:
                 continue
-            name = " ".join(str(item.get("name") or "").split())
+            raw = str(item.get("name") or "")
+            name = " ".join(raw.split())
             name = "".join(c for c in name if c.isprintable())[:200]
             left, top, right, bottom = (int(value) for value in item["box"])
             elements.append(Element(
                 str(item["id"]), kind, name, item["enabled"] is True, item["password"] is not False,
-                (left, top, right, bottom),
+                (left, top, right, bottom), raw,
             ))  # fmt: skip
     except (KeyError, TypeError, ValueError, OverflowError):
         raise PCControlError("The window gave an answer that I don't understand.") from None
@@ -114,6 +129,7 @@ def told(kinds: dict[str, list[str]], limit: int = 8) -> str:
 
 
 def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFC", text)
     return " ".join(text.replace("&", "").casefold().strip(" .…:").split())
 
 
@@ -129,10 +145,14 @@ def pick(elements: Iterable[Element], name: str, *, field_: bool = False) -> Ele
     what = "field" if field_ else "button"
     if not hits:
         names = ", ".join(dict.fromkeys(e.name for e in usable if e.name)) or "none"
-        raise PCControlError(f"I found no {what} called '{name[:60]}'. There is: {names[:400]}.")
+        raise PCControlError(
+            f"I found no {what} called '{name[:60]}'. There is: {names[:400]}.",
+            log=f"the {what} was not found",
+        )
     if len(hits) > 1:
         raise PCControlError(
-            f"There are {len(hits)} of them called '{name[:60]}', so I can't tell which."
+            f"There are {len(hits)} of them called '{name[:60]}', so I can't tell which.",
+            log=f"more than one {what} has this name",
         )
     return hits[0]
 
@@ -148,14 +168,15 @@ def check_program(pid: int) -> str:
         raise BlockedError("I can't tell which program this window belongs to.")
     if exe in _CLOSED:
         raise BlockedError(f"{exe} protects or manages the computer, so I don't touch it.")
-    if exe in _BROWSERS:
+    name = exe.removesuffix(".exe")
+    if exe in _BROWSERS or _BROWSER_FAMILY.fullmatch(name):
         raise BlockedError(
             "I don't click in your own browser. In my own window I can fill in forms: "
             "sam pc do browser.open url=…"
         )
-    if exe in _COMMAND_WINDOWS:
+    if exe in _COMMAND_WINDOWS or _COMMAND_FAMILY.fullmatch(name):
         raise BlockedError(f"In {exe} a text or click can run programs, so I leave it alone.")
-    return exe.removesuffix(".exe")
+    return name
 
 
 def as_data(elements: Sequence[Element]) -> list[dict[str, Any]]:

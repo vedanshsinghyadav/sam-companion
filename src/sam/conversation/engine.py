@@ -254,26 +254,47 @@ class ConversationEngine:
         self, reply: Reply, seen: Any, language: Language, cancelled: Cancellation, *, spoken: bool
     ) -> Iterator[str]:
         """Say what is certain, then let a model answer from what SAM saw."""
-        reply.quotes = seen.quotes
+        reply.quotes, reply.about_look = seen.quotes, bool(seen.material or seen.picture)
+        # The model may have to load first. That takes longer than the next word of an answer.
+        reply.patient = reply.about_look
         yield seen.said
-        if cancelled or not (seen.material or seen.picture):
+        if cancelled or not reply.about_look:
             return
         yield "\n\n" if seen.said and not spoken else " "
         system = self._instructions(BUILT_IN["companion"], language, spoken=spoken, brief=True)
         task = f"{seen.task} ({language_rule(language)})"
         source = "something the user showed you"
-        messages, limits = self._about(system, task, source, seen.material, seen.picture)
-        models: Sequence[ChatModel] | None = None
+        tries: list[tuple[bytes, Sequence[ChatModel]]] = []
         if seen.picture and self.sight is not None:
-            for model in self.models:  # Two large models at once would fill the memory.
-                model.unload()
-            models = [self.sight]
-        try:
-            pieces = without_thinking(self._generate(reply, messages, limits, cancelled, models))
-            yield from without_false_claims(pieces, say("pc_nothing_done", language))
-        except ModelUnavailableError:
-            reply.quotes = (*seen.quotes, *([seen.otherwise] if seen.otherwise else []))
-            yield seen.otherwise or say("vision_no_text", language)
+            tries.append((seen.picture, [self.sight]))
+        if seen.material:
+            tries.append((b"", self.models))
+        reason = say("vision_no_text", language)
+        for picture, models in tries:
+            if picture:
+                for model in self.models:  # Two large models at once would fill the memory.
+                    model.unload()
+            messages, limits = self._about(system, task, source, seen.material, picture)
+            empty = True
+            try:
+                pieces = without_thinking(
+                    self._generate(reply, messages, limits, cancelled, models)
+                )
+                for piece in without_false_claims(pieces, say("pc_nothing_done", language)):
+                    if piece.strip():
+                        empty = reply.patient = False
+                    yield piece
+            except ModelUnavailableError as exc:
+                if not empty:
+                    raise
+                reason = say("pc_failed", language, note=str(exc))
+            else:
+                reason = say("pc_failed", language, note="The model gave no answer.")
+            if cancelled or not empty:
+                return
+        if seen.otherwise:
+            reply.quotes = (*seen.quotes, seen.otherwise)
+        yield seen.otherwise or reason
 
     # Readiness
 
@@ -355,6 +376,8 @@ class ConversationEngine:
             if self._active is not None:
                 self._active.close()
             session.touch()
+            if (pc := self._pc()) is None or not pc.has_look():
+                session.forget_looks()
             language = self._choose_language(session, text, spoken=spoken)
             understood = understand(text)
             session.mood.hear(self._read(text))
@@ -458,11 +481,14 @@ class ConversationEngine:
             choice = confirmation(text)
             if choice == "yes":
 
-                def act(_reply: Reply, cancelled: Cancellation) -> Iterator[str]:
+                def act(reply: Reply, cancelled: Cancellation) -> Iterator[str]:
                     session.acted = True
-                    yield pc.do(
+                    answer = pc.do(
                         waiting, language, spoken=spoken, is_cancelled=lambda: bool(cancelled)
                     )
+                    if pc.tells_from_screen(waiting):
+                        reply.quotes = (answer,)
+                    yield answer
 
                 return act, _nothing
             if choice == "unclear":
@@ -471,7 +497,9 @@ class ConversationEngine:
             pc.decline(waiting)  # Talking about something else is not a yes either.
             if choice == "no":
                 return say("pc_no", language), _nothing
-        if understood.intent not in (Intent.TALK, Intent.FOLLOW_UP):
+        # "Forget the picture" means the picture, not a saved note.
+        about_look = understood.intent is Intent.FORGET and pc.forgets_look(text)
+        if understood.intent not in (Intent.TALK, Intent.FOLLOW_UP) and not about_look:
             return None
         request = pc.request(text)
         if request is None:
@@ -479,19 +507,25 @@ class ConversationEngine:
         found: list[Any] = []
 
         if pc.sees(request):
+            if request.kind in ("look", "trouble", "copied"):
+                session.forget_looks()  # A new picture takes the place of the old one.
 
             def see(reply: Reply, cancelled: Cancellation) -> Iterator[str]:
                 seen = pc.see(
                     request, language, spoken=spoken, is_cancelled=lambda: bool(cancelled)
                 )
                 yield from self._explain(reply, seen, language, cancelled, spoken=spoken)
+                if request.more and not cancelled:
+                    yield f" {say('vision_only_this', language)}"
 
             def answered() -> None:
                 session.has_answers = True
+                if not pc.has_look():  # "Forget the picture" was just said.
+                    session.forget_looks()
 
             return see, answered
 
-        def look(_reply: Reply, cancelled: Cancellation) -> Iterator[str]:
+        def look(reply: Reply, cancelled: Cancellation) -> Iterator[str]:
             for number, one in enumerate((request, *request.more)):
                 if cancelled:
                     return
@@ -502,6 +536,8 @@ class ConversationEngine:
                         pending, language, spoken=spoken, is_cancelled=lambda: bool(cancelled)
                     )
                     pending = None
+                if pc.tells_from_screen(one):  # Names of buttons are words from a screen.
+                    reply.quotes = (*reply.quotes, answer)
                 yield f" {answer}" if number else answer
                 if pending is not None:  # A question. Nothing more happens before its answer.
                     found.append(pending)
@@ -741,9 +777,14 @@ class ConversationEngine:
             # Words from a screen are never kept as SAM's own words, or they could steer her later.
             if reply.quotes and reply.interrupted:
                 received = "…"
-            for quote in sorted(reply.quotes, key=len, reverse=True):
+            quotes = [quote.strip() for quote in reply.quotes if quote.strip()]
+            if any(quote not in received for quote in quotes):
+                received = "…"  # It was changed on the way, so it can't be cut out safely.
+            for quote in sorted(quotes, key=len, reverse=True):
                 received = received.replace(quote, "…")
-            answer = Message("assistant", received, interrupted=reply.interrupted)
+            answer = Message(
+                "assistant", received, interrupted=reply.interrupted, about_look=reply.about_look
+            )
             known = any(message is asked for message in session.messages)
             session.finish(asked, answer if received else None, failed=reply.error is not None)
             if known and received and not reply.interrupted:

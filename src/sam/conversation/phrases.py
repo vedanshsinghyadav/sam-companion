@@ -289,10 +289,25 @@ _PHRASES = {
         "तुम चाहते हो कि मैं हर काम से पहले पूछूँ, इसलिए टर्मिनल में यह लिखो: {note}",
         "Tum chahte ho ki main har kaam se pehle poochun, isliye terminal mein yeh likho: {note}",
     ),
-    "pc_ask_home": (
-        "Should I switch {note}? Say yes or no.",
-        "क्या मैं {note} बदलूँ? हाँ या नहीं बोलो।",
-        "Kya main {note} badlun? Haan ya nahi bolo.",
+    "vision_unsure": (
+        "I did not look. If I should, please say: look at my screen.",
+        "मैंने कुछ नहीं देखा। अगर देखना है, तो बोलो: मेरी स्क्रीन देखो।",
+        "Maine kuch nahi dekha. Agar dekhna hai, to bolo: meri screen dekho.",
+    ),
+    "vision_only_this": (
+        "I did only this. Please ask for the other thing again.",
+        "मैंने सिर्फ़ यही किया। दूसरा काम फिर से बोलो।",
+        "Maine sirf yahi kiya. Doosra kaam phir se bolo.",
+    ),
+    "pc_ask_home_on": (
+        "Should I turn on {note}? Say yes or no.",
+        "क्या मैं {note} चालू करूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} chalu karun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_home_off": (
+        "Should I turn off {note}? Say yes or no.",
+        "क्या मैं {note} बंद करूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} band karun? Haan ya nahi bolo.",
     ),
     "mic_off": (
         "Okay, the microphone is off now. Press M to turn it on again.",

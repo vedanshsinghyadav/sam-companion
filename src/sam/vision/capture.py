@@ -9,8 +9,9 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from dataclasses import dataclass, field
 
@@ -23,6 +24,8 @@ from sam.vision.pictures import MAX_BYTES, Picture, from_clipboard_format, from_
 if sys.platform != "win32":  # pragma: no cover
     raise ImportError("Vision works on Windows only.")
 
+PAINT_S = 5.0
+_HANGS = "The program of this window does not respond, so I can't take a picture of it."
 _SYSTEM32 = 0x800
 _user32 = ctypes.WinDLL("user32", winmode=_SYSTEM32, use_last_error=True)
 _gdi32 = ctypes.WinDLL("gdi32", winmode=_SYSTEM32, use_last_error=True)
@@ -35,6 +38,7 @@ _user32.ReleaseDC.argtypes = (_HANDLE, _HANDLE)
 _user32.PrintWindow.argtypes = (_HANDLE, _HANDLE, wintypes.UINT)
 _user32.GetWindowRect.argtypes = (_HANDLE, ctypes.POINTER(wintypes.RECT))
 _user32.IsIconic.argtypes = _user32.IsWindow.argtypes = (_HANDLE,)
+_user32.IsHungAppWindow.argtypes = (_HANDLE,)
 _user32.GetWindowTextW.argtypes = (_HANDLE, wintypes.LPWSTR, ctypes.c_int)
 _user32.GetAncestor.argtypes = (_HANDLE, wintypes.UINT)
 _user32.GetAncestor.restype = _HANDLE
@@ -104,10 +108,12 @@ def _title(handle: int) -> str:
 def _own() -> tuple[set[int], int]:
     """SAM's own processes and the terminal window she runs in."""
     mine = psutil.Process()
-    try:
-        pids = {mine.pid, *(parent.pid for parent in mine.parents())}
-    except psutil.Error:
-        pids = {mine.pid}
+    pids = {mine.pid}
+    with suppress(psutil.Error):
+        for parent in mine.parents():
+            if parent.name().casefold() == "explorer.exe":
+                break  # It starts nearly everything, and also owns the folder windows.
+            pids.add(parent.pid)
     console = _kernel32.GetConsoleWindow()
     owner = _user32.GetAncestor(console, 3) if console else None
     return pids, int(owner or console or 0)
@@ -171,6 +177,28 @@ def screen_picture() -> Picture:
 
 def window_picture(handle: int) -> Picture:
     """One window alone, also where another one covers it."""
+    # The program paints the window itself, so one that hangs would stop SAM too.
+    if _user32.IsHungAppWindow(handle):
+        raise PCControlError(_HANGS)
+    box: list[Picture | PCControlError] = []
+
+    def paint() -> None:
+        try:
+            box.append(_window_picture(handle))
+        except PCControlError as exc:
+            box.append(exc)
+
+    thread = threading.Thread(target=paint, name="sam-window-picture", daemon=True)
+    thread.start()
+    thread.join(PAINT_S)
+    if not box:
+        raise PCControlError(_HANGS if thread.is_alive() else "Windows gave me no picture.")
+    if isinstance(box[0], PCControlError):
+        raise box[0]
+    return box[0]
+
+
+def _window_picture(handle: int) -> Picture:
     with _real_pixels():
         if not _user32.IsWindow(handle):
             raise PCControlError("The window is gone.")

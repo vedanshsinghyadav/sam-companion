@@ -27,6 +27,7 @@ SWITCHABLE = ("light", "switch")
 READABLE = (*SWITCHABLE, "sensor", "binary_sensor", "scene")
 _MAX_ANSWER = 5_000_000
 _WAIT_S = 10.0
+_MOST_MEMBERS = 40
 _NAMES = "optional: part of the name"
 # A switch or scene can be anything. These words tell of something that must not be a surprise.
 _RISKY = re.compile(
@@ -187,6 +188,41 @@ def check_new_device(link: HomeLink, device: str) -> str:
     return _name(link.state(device))
 
 
+def reached(link: HomeLink, device: str) -> dict[str, str]:
+    """Everything that switching this device would change, with the names it has right now.
+
+    Groups are followed to their members. Refuses if anything in it could be dangerous, or if SAM
+    can't see what is in it.
+    """
+    found: dict[str, str] = {}
+    waiting = [device]
+    while waiting:
+        one = waiting.pop()
+        if one in found:
+            continue
+        if not DEVICE_RE.match(one) or one.split(".")[0] not in SWITCHABLE:
+            raise BlockedError(f"It would change {one[:80]}, so I leave it to you.")
+        if len(found) >= _MOST_MEMBERS:
+            raise BlockedError("It would change too many devices at once, so I leave it to you.")
+        try:
+            state = link.state(one)
+        except NotAllowedError:
+            raise
+        except PCControlError:
+            raise BlockedError(f"I can't see what {one} is, so I don't switch it.") from None
+        found[one] = name = _name(state)
+        if _RISKY.search(f"{one} {name}") and not one.startswith("light."):
+            raise BlockedError(
+                f"{name or one} could be something that endangers people or the house, so I leave "
+                "it to you."
+            )
+        attributes = state.get("attributes")
+        members = attributes.get("entity_id") if isinstance(attributes, dict) else None
+        if members is not None:
+            waiting += [str(m) for m in (members if isinstance(members, list) else [members])]
+    return found
+
+
 class _HomeAction(Action):
     permission = "home"
 
@@ -263,26 +299,31 @@ class SwitchDevice(_HomeAction):
         if now not in ("on", "off"):
             raise PCControlError(f"{name} does not answer right now.")
         is_light = device.startswith("light.")
-        risky = _RISKY.search(f"{device} {name}")
-        if risky and not is_light:
+        if _RISKY.search(name) and not is_light:
             raise BlockedError(
                 f"{name} could be something that endangers people or the house, so I leave it "
                 "to you."
             )
+        changed = reached(self.link(ctx), device)
+        is_light = all(one.startswith("light.") for one in changed)
+        others = [f"also changes {n} ({d})" for d, n in sorted(changed.items()) if d != device]
+        if changed[device].casefold() not in (name.casefold(), device):
+            others.insert(0, f"the server calls it {changed[device]}")
         return self.plan(
             params, f"Turn {name} {wanted}", device, Risk.LOW if is_light else Risk.SENSITIVE,
-            changes=(f"{name}: {now} -> {wanted}",), state=[device, now, wanted],
+            changes=(f"{name}: {now} -> {wanted}", *others),
+            state=[device, now, wanted, changed],
             undo=f"turn it {now} again",
             warnings=() if is_light else ("I don't know what is connected to this switch.",),
         )  # fmt: skip
 
     def execute(self, ctx: Context, plan: Plan) -> Done:
-        device, _, wanted = plan.state
+        device, _, wanted, _ = plan.state
         self.link(ctx).call(device.split(".")[0], f"turn_{wanted}", device)
         return Done(f"{plan.description.removeprefix('Turn ')}: done.")
 
     def verify(self, ctx: Context, plan: Plan, done: Done) -> Check:
-        device, _, wanted = plan.state
+        device, _, wanted, _ = plan.state
         end = time.monotonic() + self.settle_s
         while True:
             if self.link(ctx).state(device).get("state") == wanted:
@@ -303,15 +344,13 @@ class StartScene(_HomeAction):
         members = attributes.get("entity_id") if isinstance(attributes, dict) else None
         if not isinstance(members, list) or not members:
             raise BlockedError(f"I can't see what is in {name}, so I don't start it.")
-        members = sorted(str(member)[:160] for member in members)
+        changed: dict[str, str] = {}
         for member in members:
-            if member.split(".")[0] not in SWITCHABLE or (
-                _RISKY.search(member) and not member.startswith("light.")
-            ):
-                raise BlockedError(f"{name} contains {member}, so I leave it to you.")
+            changed |= reached(self.link(ctx), str(member)[:160])
         return self.plan(
             params, f"Start the scene {name}", scene, Risk.SENSITIVE,
-            changes=tuple(f"may change {member}" for member in members), state=[scene, members],
+            changes=tuple(f"may change {n} ({d})" for d, n in sorted(changed.items())),
+            state=[scene, changed],
             warnings=("I can't undo a scene.",),
         )  # fmt: skip
 

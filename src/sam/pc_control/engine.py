@@ -91,7 +91,7 @@ class ActionEngine:
             if blocked:
                 self.audit.write(
                     id=proposal_id, event="refused", action=action.id,
-                    permission=action.permission, approval="none", result=str(exc),
+                    permission=action.permission, approval="none", result=exc.for_log,
                 )  # fmt: skip
             raise
         needs = self.policy().needs_yes(plan.action, plan.risk)
@@ -201,12 +201,15 @@ class ActionEngine:
         try:
             ctx.check_cancelled()
             now = self._scan(action, plan.params, ctx)
-            # Looking may give new results. A look that became a change needs a yes.
-            if max(plan.risk, now.risk) > Risk.READ and now.digest != plan.digest:
+            # Looking may give new results, unless the user said yes to exactly this look. A look
+            # that became a change needs a yes.
+            bound = max(plan.risk, now.risk) > Risk.READ or approval in CHANNELS
+            if bound and now.digest != plan.digest:
                 raise PlanChangedError("Something changed since I looked, so I did nothing.")
         except PCControlError as exc:
-            self._log(proposal.id, plan, "refused", approval=approval, result=str(exc))
+            self._log(proposal.id, plan, "refused", approval=approval, result=exc.for_log)
             raise
+        plan = now  # The log names what is really looked at.
         self._log(proposal.id, plan, "started", approval=approval)
         started = self._clock()
         result = self._execute(action, now, ctx)
@@ -247,7 +250,9 @@ class ActionEngine:
             check = action.verify(ctx, plan, done)
         except (OSError, PCControlError) as exc:
             return Result(
-                Status.UNCERTAIN, done.message, f"could not be checked: {exc}", done.data
+                Status.UNCERTAIN, done.message, f"could not be checked: "
+                f"{exc.for_log if isinstance(exc, PCControlError) else type(exc).__name__}",
+                done.data,
             )
         if check.ok is None:
             return Result(Status.UNCHECKED, done.message, check.detail, done.data)

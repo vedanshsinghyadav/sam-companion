@@ -51,6 +51,13 @@ class Session:
         self.has_answers = self.acted = False
         self.language = self.chosen_language = None
 
+    def forget_looks(self) -> None:
+        """Drop what was told from a picture that SAM no longer has in mind."""
+        self.messages = [
+            Message(m.role, "…", interrupted=m.interrupted) if m.about_look else m
+            for m in self.messages
+        ]
+
     def ask_to_remember(self, note: str) -> None:
         """Note that the user was asked, and has heard, whether to keep `note`."""
         self._to_remember, self._asked_at = note, self._clock()

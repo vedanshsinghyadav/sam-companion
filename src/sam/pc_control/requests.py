@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 # Small words before a request, in any order: "Theek hai. Sam, please open Notepad". No word
 # that means no is here.
 _LEAD = re.compile(
-    r"(?:(?:hey|hi|ok|okay|all ?right|yes|haan|theek hai|thik hai|accha|achha|acha|now|so|and|ab|"
-    r"abhi|toh|chalo|yaar|arey|arre|sam|sham|samriddhi|"
+    r"(?:(?:hey|hi|hello|ok|okay|all ?right|yes|haan|theek hai|thik hai|accha|achha|acha|now|so|"
+    r"and|ab|abhi|toh|chalo|yaar|arey|arre|sam|sham|samriddhi|"
     r"please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
     r"हाँ|हां|ठीक है|अच्छा|अब|अभी|तो|चलो|यार|अरे|सैम|समृद्धि|"
     r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)[\s,.!?:।]+)+",
@@ -237,6 +237,10 @@ def several_apps(text: str) -> tuple[str, ...]:
     return tuple(names) if 2 <= len(names) <= MAX_APPS else ()
 
 
+def sentences_of(text: str) -> list[str]:
+    return [part for part in re.split(r"(?<=[.!?।])\s+", text.strip()) if part]
+
+
 def request_among_talk(understand: Callable[[str], Request | None], text: str) -> Request | None:
     """Find the one sentence that asks for an app or website, as in "Close Opera. Thanks, bye."
 
@@ -245,7 +249,7 @@ def request_among_talk(understand: Callable[[str], Request | None], text: str) -
     if len(text) > 300 or "\n" in text.strip():
         return None
     asking = ("open", "close", "switch", "site", "not_allowed")
-    parts = [understand(part) for part in re.split(r"(?<=[.!?।])\s+", text)]
+    parts = [understand(part) for part in sentences_of(text)]
     found = {(r.kind, r.name): r for r in parts if r is not None and r.kind in asking}
     return next(iter(found.values())) if len(found) == 1 else None
 
@@ -305,11 +309,18 @@ _HOME = (
     re.compile(r"(?:turn|switch) (?P<s>on|off) (?:the |my )?(?P<x>.+)", re.I),
     re.compile(r"(?:turn|switch) (?:the |my )?(?P<x>.+) (?P<s>on|off)", re.I),
     re.compile(
-        rf"(?P<x>.+?) (?:ko )?(?P<s>on|off|chalu|band|bandh|jala|bujha) (?:{_DO}|do|dena)", re.I
+        rf"(?P<x>.+?) (?:ko )?(?P<s>on|off|chalu|band|bandh|jala|bujha|chala)"
+        rf"(?: (?:{_DO}|do|dena|dijiye|kijiye|karein))", re.I,
     ),
-    re.compile(rf"(?P<x>.+?) (?:को )?(?P<s>ऑन|चालू|ऑफ़|ऑफ|बंद|जला|बुझा) (?:{_DO_HINDI}|दो)"),
+    re.compile(r"(?P<x>.+?) (?:ko )?(?P<s>jala|bujha|chala)(?:o|iye|na)", re.I),
+    re.compile(
+        rf"(?P<x>.+?) (?:को )?(?P<s>ऑन|चालू|ऑफ़|ऑफ|बंद|जला|बुझा|चला)"
+        rf"(?: (?:{_DO_HINDI}|कीजिए|दो|दीजिए|देना))"
+    ),
+    re.compile(r"(?P<x>.+?) (?:को )?(?P<s>जला|बुझा|चला)(?:ओ|इए|ना)"),
+    re.compile(r"(?P<x>.+) (?P<s>on|off|ऑन|ऑफ|ऑफ़)", re.I),
 )
-_ON = ("on", "chalu", "jala", "ऑन", "चालू", "जला")
+_ON = ("on", "chalu", "jala", "chala", "ऑन", "चालू", "जला", "चला")
 
 
 def home_request(text: str, devices: Mapping[str, str]) -> Request | None:

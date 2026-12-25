@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -87,8 +88,10 @@ class CameraShot:
                 if answer is None:
                     raise PCControlError("The camera was disconnected.")
                 picture = checked(decoded(answer))
-                worker.say("stop")
-                worker.next_answer(5, is_cancelled)
+                # Leaving this block ends the process, which releases the camera in any case.
+                with suppress(PCControlError):
+                    worker.say("stop")
+                    worker.next_answer(5, is_cancelled)
                 return picture
         finally:
             on_change(False)
