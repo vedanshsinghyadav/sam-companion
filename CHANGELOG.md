@@ -6,6 +6,25 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [Unreleased] — V9 — PC Intelligence & Automation
+
+Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
+
+### Added
+- **`sam pc`:** 48 actions for the system, apps, files, documents, websites, projects, commands, and settings.
+- **One permission gate:** Every change is shown first and needs a yes that is tied to exactly that plan, works once, and expires after two minutes. Results are checked before SAM says "done".
+- **Permissions by area, folder, app, and website,** which count at once when you take them back.
+- **Undo** for moves, copies, new files, and sorted folders. Nothing is overwritten or deleted permanently.
+- **Workflows,** built in and your own, that stop at the first problem.
+- **Plain requests in conversations,** such as "open Notepad" or "mera laptop slow kyun hai". The AI model cannot start an action.
+- **A log of all actions** without contents, in `data/pc/audit.jsonl`.
+- **`pc_control` module and `pc` config section.** Older config files work unchanged.
+
+### Changed
+- `network_mode` can be `online_approved`, only while you allow the browser area.
+
+No new package.
+
 ## [Unreleased] — V8 — Lightweight 2D Avatar
 
 Not yet tried in a spoken conversation with a real person. See the [V8 design](docs/V8_AVATAR_DESIGN.md).
