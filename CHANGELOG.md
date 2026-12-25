@@ -6,7 +6,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [Unreleased] — V8 — Lightweight 2D Avatar
+## [0.8.0] — V8 (2026-12-25) — Lightweight 2D Avatar
 
 Not yet tried in a spoken conversation with a real person. See the [V8 design](docs/V8_AVATAR_DESIGN.md).
 

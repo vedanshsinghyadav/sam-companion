@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V7 (`v0.7.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). V7 adds `src/sam/companion/`, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md). V8 (complete, not released) adds `src/sam/avatar/`, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md). PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V8 (`v0.8.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). V7 adds `src/sam/companion/`, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md). V8 adds `src/sam/avatar/`, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md). PC control, research, browser, plugins, and updater remain planned for later eras.
 
 ---
 

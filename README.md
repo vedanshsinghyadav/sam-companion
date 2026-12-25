@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.7.0%20(V7)-blue)
+![Version](https://img.shields.io/badge/version-v0.8.0%20(V8)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -89,7 +89,7 @@ After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM
 
 SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and how well her answers fit has not been checked systematically with real people; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
 
-### V8 — Desktop Avatar (complete, not released yet)
+### V8 — Desktop Avatar (released in `v0.8.0`)
 
 `sam avatar on` shows a small 2D figure of SAM in `sam chat` and `sam voice standby`. She blinks, shows expressions that fit the mood, moves her mouth while she speaks, and shows when the microphone is open. She is off by default, records nothing, and never looks at your screen; see the [V8 Avatar Design](docs/V8_AVATAR_DESIGN.md).
 
@@ -374,7 +374,7 @@ Key verified implementation properties:
 
 ---
 
-## 5. Desktop Avatar *(Built in V8, not released yet)*
+## 5. Desktop Avatar *(Released in V8)*
 
 SAM's visual identity complements voice and text without distracting the user or wasting laptop resources:
 
