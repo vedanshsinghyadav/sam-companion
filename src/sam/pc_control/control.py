@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,13 @@ from sam.pc_control.engine import ActionEngine, Proposal
 from sam.pc_control.errors import ApprovalError, NotAllowedError, PCControlError
 from sam.pc_control.model import Action, Plan, Result, Risk, Status
 from sam.pc_control.policy import Policy
-from sam.pc_control.requests import Request, allow_command, understand_request, unknown_app
+from sam.pc_control.requests import (
+    Request,
+    allow_command,
+    request_among_talk,
+    understand_request,
+    unknown_app,
+)
 from sam.pc_control.workflows import WorkflowPlan, WorkflowRunner
 
 _UNDO_HINT = " You can undo this with"
@@ -65,13 +72,14 @@ class PCControl:
         question such as "why is my laptop slow" is then normal talk.
         """
         policy = self.engine.policy()
-        found = understand_request(
-            text,
+        understand = partial(
+            understand_request,
             apps=policy.apps,
             sites=policy.sites,
             workflows=self.workflows.known() if policy.enabled else (),
             aliases=apps.ALIASES,
         )
+        found = understand(text) or request_among_talk(understand, text)
         if found is None and policy.enabled and (name := unknown_app(text)):
             return Request("unknown", name)
         clear = ("open", "close", "site", "not_allowed", "permission")

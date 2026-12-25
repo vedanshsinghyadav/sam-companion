@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sam.avatar.expressions import AvatarState
+from sam.cli.hints import ready_to_paste
 from sam.cli.memory_cli import _read_stdin_utf8
 from sam.cli.pc_cli import handle_chat_line
 from sam.conversation import ConversationEngine
@@ -65,6 +66,8 @@ def _show(
         reply.cancel()
     if show:
         print()
+        if command := ready_to_paste(reply.text):
+            _notice(f"Copy this into another terminal: {command}")
 
 
 def _change_mode(engine: ConversationEngine, session: Session, name: str) -> str:

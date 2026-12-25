@@ -15,11 +15,11 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 | V9.7 Commands | PASS | Blocked list, options, timeouts, output, exit codes | npm and Node projects |
 | V9.8 Settings and troubleshooting | PASS | Tests; startup switch tested on its own registry key | Switching a real startup app, opening a real settings page |
 | V9.9 Workflows | PASS | Tests for order, failure, stop, and unclear results | |
-| V9.10 Integration | PASS | Full suite, scans, measurements; the user opened Notepad by voice with a spoken yes | Other spoken requests |
+| V9.10 Integration | PASS | Full suite, scans, measurements; the user opened Notepad and Opera GX by voice with a spoken yes | Other spoken requests |
 
 ## Tests
 
-2,120 passed, 0 failed, 4 skipped, over 54 files. V8 had 1,511 passed. No earlier test was
+2,142 passed, 0 failed, 4 skipped, over 55 files. V8 had 1,511 passed. No earlier test was
 weakened; three that count modules or name the version were updated. New code is covered to 76–100%
 per file, all of SAM to 92%. Ruff, Bandit, and `pip check` report nothing.
 
@@ -37,11 +37,12 @@ Found by rereading the code, fixed, and covered by tests:
 - A look that turned into a change before it ran did not ask again.
 - "Undo last" could pick the wrong one of two actions in the same second.
 - "Mic off" by voice left the microphone on while the AI model claimed to be quiet (seen in the
-  user's test). A fixed rule now closes it. Not yet
-  confirmed with a real voice: the SAM in the user's terminal still ran the old code.
+  user's test). A fixed rule now closes it. Confirmed
+  with a real voice: the user's terminal showed that the microphone was closed.
 - The AI model said "I am opening Opera" and "you have allowed Opera" while nothing happened (seen in
   the user's test). Unknown names now get a fixed answer, and such claims are replaced before they
-  are spoken or shown. Tested with the user's sentences, not yet with the real model.
+  are spoken or shown. Seen working with the real model and a real voice.
+- The commands that SAM told the user to type did not work (found by the user). `.\sam` now does.
 - "Chup" did not end the conversation, and "Theek hai. Open calculator" was not understood (seen in
   the user's test). Not yet tried again with a real voice.
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules

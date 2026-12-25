@@ -151,7 +151,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam avatar on            # Show her in conversations (off by default)
 
 # V9 PC control
-.\.venv\Scripts\python.exe -m sam pc on                 # Off by default
+.\sam pc on                 # Off by default; .\sam is short for .\.venv\Scripts\python.exe -m sam
 .\.venv\Scripts\python.exe -m sam pc do system.health   # Why is my PC slow?
 .\.venv\Scripts\python.exe -m sam pc actions            # List everything SAM can do
 .\.venv\Scripts\python.exe -m sam pc history            # What SAM did

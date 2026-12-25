@@ -29,6 +29,8 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 - SAM answered "mic off" as if she had stopped listening, but the microphone stayed on.
 - Requests such as "Theek hai. Open Notepad" were not understood because of the words in front.
 - The AI model claimed to open apps, or that they were allowed. Such claims are now replaced before you hear them.
+- The commands that SAM told you to type did not work, because Windows does not know `sam`. `.\sam` now works in the project folder, and SAM shows each command ready to copy.
+- One clear request among other sentences, and some misheard ones such as "Open mode pad", are understood. SAM still asks first.
 - "Calculator allow" made the AI model claim that permission was given. SAM now names the command to type, also when an app or website is not allowed yet.
 
 No new package.

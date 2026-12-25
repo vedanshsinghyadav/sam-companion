@@ -6,7 +6,7 @@ No language model takes part: what a model, a file, or a website says never beco
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 # Small words before a request, in any order: "Theek hai. Sam, please open Notepad". No word
@@ -27,14 +27,14 @@ _DO_HINDI = r"(?:करो|कर दो|कर दीजिए|करना|क
 _OPEN = (
     re.compile(r"(?:open|launch|start)(?: up)? (?:the )?(?P<x>.+?)(?: app)?", re.I),
     re.compile(
-        rf"(?P<x>.+?)(?: app)? (?:ko )?(?:khol(?:o| ?do|na| ?dena| ?dijiye)|kholiye|"
+        rf"(?P<x>.+?)(?: app)? (?:ko )?(?:k?hol(?:o| ?do)|khol(?:na| ?dena| ?dijiye)|kholiye|"
         rf"(?:open|start|chalu|launch) {_DO})", re.I,
     ),
     re.compile(rf"(?P<x>.+?)(?: ऐप)? (?:को )?(?:खोलो|खोल दो|खोलिए|खोलना|"
                rf"(?:ओपन|स्टार्ट|चालू) {_DO_HINDI})"),
 )  # fmt: skip
 _CLOSE = (
-    re.compile(r"(?:close|quit|exit) (?:the )?(?P<x>.+?)(?: app)?", re.I),
+    re.compile(r"(?:close|clause|quit|exit) (?:the )?(?P<x>.+?)(?: app)?", re.I),
     re.compile(rf"(?P<x>.+?)(?: app)? (?:ko )?(?:band|close) {_DO}", re.I),
     re.compile(rf"(?P<x>.+?)(?: ऐप)? (?:को )?(?:बंद|क्लोज़|क्लोज) {_DO_HINDI}"),
 )
@@ -97,6 +97,8 @@ _TURN_OFF = re.compile(
     re.I,
 )
 _ALLOW = (
+    # The command itself, said aloud: "SAM PC app add calculator". It still has to be typed.
+    re.compile(r"(?:a )?(?:sam ?)?pc (?:app )?(?:add|ad|at) (?P<x>.+)", re.I),
     re.compile(r"(?:pc )?allows? (?:the |my )?(?P<x>.+?)", re.I),
     re.compile(rf"(?P<x>.+?) (?:ko )?allow(?: {_DO})?", re.I),
     re.compile(rf"(?P<x>.+?) (?:को )?(?:अलाउ|allow) {_DO_HINDI}"),
@@ -190,6 +192,19 @@ def unknown_app(text: str) -> str:
     """The name in a short "open X" that fits no app, or "". Ask only if nothing else fits."""
     name = _said(_OPEN_ONLY, _core(text))
     return "" if len(name) > 40 or _NO_APP_RE.search(name) else name
+
+
+def request_among_talk(understand: Callable[[str], Request | None], text: str) -> Request | None:
+    """Find the one sentence that asks for an app or website, as in "Close Opera. Thanks, bye."
+
+    Only for requests that SAM asks about before she does anything.
+    """
+    if len(text) > 300 or "\n" in text.strip():
+        return None
+    asking = ("open", "close", "switch", "site", "not_allowed")
+    parts = [understand(part) for part in re.split(r"(?<=[.!?।])\s+", text)]
+    found = {(r.kind, r.name): r for r in parts if r is not None and r.kind in asking}
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
 def understand_request(

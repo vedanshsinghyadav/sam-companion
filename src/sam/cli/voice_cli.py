@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from sam.cli.hints import ready_to_paste
 from sam.cli.memory_cli import _read_stdin_utf8
 from sam.core.app import SamApp
 from sam.voice import VoiceManager
@@ -263,6 +264,11 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
     def warn(text: str) -> None:
         _notice(f"Warning: {text}")
 
+    def said(text: str) -> None:
+        _notice(f"SAM: {text}")
+        if command := ready_to_paste(text):
+            _notice(f"     Copy this into another terminal: {command}")
+
     def reply(heard: Transcript) -> str | SpokenAnswer | None:
         _notice(f"You said: {heard.text}")
         answer: str | SpokenAnswer | None = app.quiet_answer(heard)
@@ -272,12 +278,12 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
             answer = app.submit_text(heard.text, source="wake_word")
         else:
             answer = app.answer_aloud(
-                heard, on_sentence=lambda text: _notice(f"SAM: {text}"), on_problem=warn
+                heard, on_sentence=said, on_problem=warn
             )
         if answer is None:
             answer = _NO_ANSWER[heard.language]
         if isinstance(answer, str):
-            _notice(f"SAM: {answer}")
+            said(answer)
         return answer
 
     session = app.create_standby(reply=reply, on_change=on_change, on_problem=warn)

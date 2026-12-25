@@ -171,9 +171,9 @@ _PHRASES = {
         "khola.",
     ),
     "pc_nothing_done": (
-        "I did nothing on your PC just now. Say only open and the name of the app.",
-        "मैंने अभी तुम्हारे पीसी पर कुछ नहीं किया। सिर्फ़ open और ऐप का नाम बोलो।",
-        "Maine abhi tumhare PC par kuch nahi kiya. Sirf open aur app ka naam bolo.",
+        "I did nothing on your PC just now. Say only open or close, and the name of the app.",
+        "मैंने अभी तुम्हारे पीसी पर कुछ नहीं किया। सिर्फ़ open या close, और ऐप का नाम बोलो।",
+        "Maine abhi tumhare PC par kuch nahi kiya. Sirf open ya close, aur app ka naam bolo.",
     ),
     "pc_no_permission": ("{note}", "इसकी इजाज़त नहीं है। {note}", "Iski ijazat nahi hai. {note}"),
     "pc_type_it": (

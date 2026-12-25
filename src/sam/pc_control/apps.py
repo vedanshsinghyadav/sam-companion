@@ -22,6 +22,7 @@ _NOT_AN_APP = re.compile(r"https?://|.*\.(?:html?|txt|url|chm|pdf)\Z", re.I)
 _UNINSTALL = re.compile(r"\b(?:uninstall|remove|reset preferences)\b", re.I)
 _KNOWN_FOLDER = re.compile(r"\{[0-9A-F-]{36}\}\\", re.I)
 ALIASES = {
+    "note pad": "notepad", "node pad": "notepad", "mode pad": "notepad", "notecad": "notepad",
     "visual code": "visual studio code", "vs code": "visual studio code",
     "vscode": "visual studio code", "code": "visual studio code",
     "chrome": "google chrome", "edge": "microsoft edge", "calc": "calculator",

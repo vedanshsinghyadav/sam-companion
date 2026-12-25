@@ -179,6 +179,11 @@ def _understood(text: str) -> tuple[str, str] | None:
         ("Visual code allow.", "permission", 'sam pc app add "visual studio code"'),
         ("Calculator allow", "permission", 'sam pc app add "calculator"'),
         ("allow youtube", "permission", "sam pc site add youtube.com"),
+        ("Open mode pad.", "open", "notepad"),
+        ("spotify holo", "open", "spotify"),
+        ("Clause Spotify.", "close", "spotify"),
+        ("SAMPC app at calculator.", "permission", 'sam pc app add "calculator"'),
+        ("A SAM PC ad calculator.", "permission", 'sam pc app add "calculator"'),
         ("Theek hai. Open calculator,", "not_allowed", "calculator"),
         ("Theek hai. Open Notepad,", "open", "notepad"),
         ("Okay Sam, ab zara notepad kholo", "open", "notepad"),
@@ -347,7 +352,7 @@ def test_what_is_not_allowed_comes_with_the_command(talk: Any, text: str, comman
     ("text", "name"),
     [
         ("Open Kupera.", "kupera"), ("Open upera.", "upera"), ("Open open.", "open"),
-        ("Theek hai. Open node pad", "node pad"), ("kupera kholo", "kupera"),
+        ("Theek hai. Open blue pad", "blue pad"), ("kupera kholo", "kupera"),
         ("open python", "python"), ("कुपेरा खोलो", "कुपेरा"),
     ],
 )  # fmt: skip
@@ -385,6 +390,35 @@ def test_a_false_claim_is_replaced_and_not_kept(desk: Desk) -> None:
     second = _say(engine, session, "Operate.")
     assert "opening it" not in second
     assert all("खोल रही" not in m.text and "opening it" not in m.text for m in session.messages)
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "name"),
+    [
+        ("Haan haan band karo usko. Close Notepad.", "close", "notepad"),
+        ("Ma'am Open Notepad. Open Notepad. GX.", "open", "notepad"),
+        ("Open calculator. Adios. Adios.", "not_allowed", "calculator"),
+    ],
+)
+def test_one_clear_request_is_found_among_talk(
+    desk: Desk, text: str, kind: str, name: str
+) -> None:
+    desk.allow(apps=("notepad",))
+    found = desk.pc.request(text)
+    assert found is not None
+    assert (found.kind, found.name) == (kind, name)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Open Notepad. Close Notepad.", "Hello. How are you?", "PC on. Thanks a lot.",
+        "First line.\nOpen Notepad.", "He laughed. My friend said open notepad.",
+    ],
+)  # fmt: skip
+def test_talk_without_one_clear_request_starts_nothing(desk: Desk, text: str) -> None:
+    desk.allow(apps=("notepad",))
+    assert desk.pc.request(text) is None
 
 
 def test_a_new_request_is_not_a_yes_to_the_question_before(talk: Any) -> None:
