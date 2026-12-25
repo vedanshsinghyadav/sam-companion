@@ -144,6 +144,77 @@ _PHRASES = {
         "par call karo. India mein Tele-MANAS din-raat free sunta hai, number hai {helpline}. "
         "Tum mujhe bhi bata sakte ho ki kya hua.",
     ),
+    "pc_off": (
+        "Controlling the PC is turned off. You can turn it on with: sam pc on",
+        "पीसी कंट्रोल बंद है। इसे sam pc on से चालू कर सकते हो।",
+        "PC control band hai. Ise sam pc on se chalu kar sakte ho.",
+    ),
+    "pc_not_allowed": (
+        "You haven't allowed me {note} yet. See: sam pc status",
+        "तुमने मुझे अभी {note} की इजाज़त नहीं दी है। sam pc status देखो।",
+        "Tumne mujhe abhi {note} ki ijazat nahi di hai. Dekho: sam pc status",
+    ),
+    "pc_no_permission": ("{note}", "इसकी इजाज़त नहीं है। {note}", "Iski ijazat nahi hai. {note}"),
+    "pc_type_it": (
+        "This is a bigger step, so a spoken yes is not enough. Please ask me in sam chat.",
+        "यह बड़ा काम है, इसलिए बोली हुई हाँ काफ़ी नहीं है। मुझे sam chat में लिखकर बताओ।",
+        "Yeh bada kaam hai, isliye boli hui haan kaafi nahi hai. Mujhe sam chat mein likhkar "
+        "batao.",
+    ),
+    "pc_ask": (
+        "Should I do exactly this? Say yes or no.",
+        "क्या मैं ठीक यही करूँ? हाँ या नहीं बोलो।",
+        "Kya main theek yahi karun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_open": (
+        "Should I open {note}? Say yes or no.",
+        "क्या मैं {note} खोलूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} kholun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_site": (
+        "Should I open {note} in your browser? Say yes or no.",
+        "क्या मैं तुम्हारे ब्राउज़र में {note} खोलूँ? हाँ या नहीं बोलो।",
+        "Kya main tumhare browser mein {note} kholun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_close": (
+        "Should I close {note}? Say yes or no.",
+        "क्या मैं {note} बंद करूँ? हाँ या नहीं बोलो।",
+        "Kya main {note} band karun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_switch": (
+        "Should I bring {note} to the front? Say yes or no.",
+        "क्या मैं {note} सामने लाऊँ? हाँ या नहीं बोलो।",
+        "Kya main {note} saamne laun? Haan ya nahi bolo.",
+    ),
+    "pc_ask_workflow": (
+        "These are the steps: {note}. Should I start? Say yes or no.",
+        "ये कदम हैं: {note}। शुरू करूँ? हाँ या नहीं बोलो।",
+        "Yeh steps hain: {note}. Shuru karun? Haan ya nahi bolo.",
+    ),
+    "pc_done_open": ("{note} is open.", "{note} खुल गया।", "{note} khul gaya."),
+    "pc_done_close": ("{note} is closed.", "{note} बंद हो गया।", "{note} band ho gaya."),
+    "pc_done_switch": ("{note} is in front.", "{note} सामने है।", "{note} saamne hai."),
+    "pc_unchecked": (
+        "I asked Windows to open {note}, but I can't see whether it worked.",
+        "मैंने Windows से {note} खोलने को कहा है, लेकिन देख नहीं सकती कि हुआ या नहीं।",
+        "Maine Windows se {note} kholne ko kaha hai, lekin dekh nahi sakti ki hua ya nahi.",
+    ),
+    "pc_failed": ("That didn't work. {note}", "यह नहीं हुआ। {note}", "Yeh nahi hua. {note}"),
+    "pc_again": (
+        "I did nothing. {note}", "मैंने कुछ नहीं किया। {note}", "Maine kuch nahi kiya. {note}",
+    ),
+    "pc_no": (
+        "Okay, I won't do it.",
+        "ठीक है, मैं यह नहीं करूँगी।",
+        "Theek hai, main yeh nahi karungi.",
+    ),
+    "pc_health": (
+        "The processor is at {cpu} percent, memory is {ram} percent full, and drive {drive} has "
+        "{free} GB free.",
+        "प्रोसेसर {cpu} प्रतिशत पर है, मेमोरी {ram} प्रतिशत भरी है, और {drive} ड्राइव में {free} GB खाली है।",
+        "Processor {cpu} percent par hai, memory {ram} percent bhari hai, aur {drive} drive mein "
+        "{free} GB khali hai.",
+    ),
     "too_long": (
         "That's too long to remember by voice. Please give me one short fact.",
         "यह याद रखने के लिए बहुत लंबा है। एक छोटी बात बताओ।",

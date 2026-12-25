@@ -1,0 +1,158 @@
+"""Find a plain request for the PC in the user's own words, by fixed rules.
+
+No language model takes part: what a model, a file, or a website says never becomes an action.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+
+_CALL = re.compile(r"(?:hey |hi |ok |okay )?(?:sam|samriddhi|समृद्धि|सैम)[\s,!.:]+", re.I)
+_POLITE = re.compile(
+    r"(?:(?:please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
+    r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)\s+)+",
+    re.I,
+)
+_POLITE_END = re.compile(
+    r"\s+(?:please|pls|plz|yaar|na|for me|right now|now|abhi|प्लीज़|प्लीज|यार|ना|अभी)\Z", re.I
+)
+_DO = r"kar(?:o| ?do| ?dijiye|na| ?dena| sakti ho| sakte ho)"
+_DO_HINDI = r"(?:करो|कर दो|कर दीजिए|करना|कर देना|कर सकती हो)"
+_OPEN = (
+    re.compile(r"(?:open|launch|start)(?: up)? (?:the )?(?P<x>.+?)(?: app)?", re.I),
+    re.compile(
+        rf"(?P<x>.+?)(?: app)? (?:ko )?(?:khol(?:o| ?do|na| ?dena| ?dijiye)|kholiye|"
+        rf"(?:open|start|chalu|launch) {_DO})", re.I,
+    ),
+    re.compile(rf"(?P<x>.+?)(?: ऐप)? (?:को )?(?:खोलो|खोल दो|खोलिए|खोलना|"
+               rf"(?:ओपन|स्टार्ट|चालू) {_DO_HINDI})"),
+)  # fmt: skip
+_CLOSE = (
+    re.compile(r"(?:close|quit|exit) (?:the )?(?P<x>.+?)(?: app)?", re.I),
+    re.compile(rf"(?P<x>.+?)(?: app)? (?:ko )?(?:band|close) {_DO}", re.I),
+    re.compile(rf"(?P<x>.+?)(?: ऐप)? (?:को )?(?:बंद|क्लोज़|क्लोज) {_DO_HINDI}"),
+)
+_SWITCH = (
+    re.compile(r"(?:switch|go) to (?:the )?(?P<x>.+?)(?: app| window)?", re.I),
+    re.compile(rf"(?P<x>.+?) (?:pe|par|pr) (?:jao|switch {_DO})", re.I),
+)
+_PLACES = {
+    "downloads": "downloads", "download": "downloads", "डाउनलोड्स": "downloads",
+    "डाउनलोड": "downloads", "desktop": "desktop", "डेस्कटॉप": "desktop",
+    "documents": "documents", "pictures": "pictures",
+}  # fmt: skip
+_PLACE = rf"(?P<x>{'|'.join(_PLACES)})(?: folder| फ़ोल्डर| फोल्डर)?"
+_SORT = (
+    re.compile(rf"(?:organi[sz]e|tidy(?: up)?|sort|clean up) (?:my |the )?{_PLACE}", re.I),
+    re.compile(rf"(?:mera |mere |meri )?{_PLACE} (?:ko )?(?:organi[sz]e|sort|saaf|arrange|theek) "
+               rf"{_DO}", re.I),
+    re.compile(rf"(?:मेरा |मेरे )?{_PLACE} (?:को )?"
+               rf"(?:साफ़|साफ|व्यवस्थित|ऑर्गेनाइज़|ऑर्गनाइज़|सॉर्ट) {_DO_HINDI}"),
+)  # fmt: skip
+_PC = r"(?:(?:my |the |this |mera |meri |mere )?(?:pc|computer|laptop|system))"
+_PC_HINDI = r"(?:(?:मेरा |मेरे )?(?:पीसी|कंप्यूटर|कम्प्यूटर|लैपटॉप|सिस्टम))"
+_HEALTH = re.compile(
+    rf"why is {_PC}(?: so| running)? slow|check {_PC}(?:'s)?(?: health| performance)?|"
+    rf"how is {_PC}(?: doing)?|"
+    rf"{_PC} (?:itna |kyun |kyu )*slow (?:kyun |kyu )?(?:hai|chal raha hai)|"
+    rf"{_PC} (?:check {_DO}|kaisa (?:hai|chal raha hai))|"
+    rf"{_PC_HINDI} (?:इतना |क्यों )*(?:स्लो|धीमा) (?:क्यों )?(?:है|चल रहा है)|"
+    rf"{_PC_HINDI} (?:चेक {_DO_HINDI}|कैसा (?:है|चल रहा है))|"
+    r"(?:how much|what(?:'s| is) (?:my|the)|show(?: me)?(?: my| the)?|check(?: my| the)?) "
+    r"(?:free )?(?:ram|memory|cpu|disk|storage|battery)(?: space| usage| level)?"
+    r"(?: is (?:free|left|used))?|"
+    r"(?:ram|cpu|disk|storage|battery|memory) kitn[aei] (?:hai|bachi hai|bacha hai|khali hai|"
+    r"use ho rah[aei] hai)|(?:रैम|सीपीयू|डिस्क|स्टोरेज|बैटरी) कितन[ाीे] (?:है|बची है|खाली है)",
+    re.I,
+)
+_UNDO = re.compile(
+    rf"undo (?:that|it|this|the last (?:action|change|thing))|(?:yeh |ise |isko )?undo {_DO}|"
+    rf"wapas pehle jaisa {_DO}|(?:इसे |इसको )?(?:अनडू|वापस पहले जैसा) {_DO_HINDI}",
+    re.I,
+)
+_FLOW = re.compile(
+    rf"(?:run|start|begin)(?: the| my)? (?P<x>.+?)(?: workflow)?|"
+    rf"(?P<y>.+?)(?: workflow)? (?:shuru|start|chalu) {_DO}|"
+    rf"(?P<z>.+?) (?:शुरू|स्टार्ट|चालू) {_DO_HINDI}",
+    re.I,
+)
+# Said while PC control is off, these get an honest "it is off" and not a guess by a model.
+WELL_KNOWN = frozenset(
+    ("notepad", "calculator", "google chrome", "microsoft edge", "visual studio code", "word",
+     "excel", "powerpoint", "spotify", "discord", "steam", "settings", "camera", "file explorer",
+     "vlc media player", "command prompt", "windows powershell", "terminal", "task manager",
+     "paint", "photos", "opera", "opera gx browser", "whatsapp", "telegram", "outlook", "onenote",
+     "microsoft store", "youtube", "google", "gmail", "github", "wikipedia")
+)  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    kind: str  # open, close, switch, sort, health, undo, workflow, not_allowed
+    name: str = ""
+    params: Mapping[str, str] = field(default_factory=dict)
+
+
+def _said(patterns: Iterable[re.Pattern[str]], text: str) -> str:
+    for pattern in patterns:
+        if found := pattern.fullmatch(text):
+            return " ".join(found["x"].casefold().split())
+    return ""
+
+
+def match_app(name: str, apps: Iterable[str], aliases: Mapping[str, str]) -> str:
+    """Return the one allowed app that is meant, or "". `apps` are lower-case names."""
+    words = (aliases.get(name, name), name)
+    known = sorted(apps)
+    for wanted in words:
+        if wanted in known:
+            return wanted
+    hits = [app for app in known if any(f" {wanted} " in f" {app} " for wanted in words)]
+    return hits[0] if len(hits) == 1 else ""
+
+
+def match_site(name: str, sites: Iterable[str]) -> str:
+    """"youtube" and "youtube.com" both mean the allowed website youtube.com."""
+    name = name.removeprefix("www.").removesuffix(" website").strip()
+    for site in sites:
+        if name == site or name == site.split(".")[-2 if "." in site else 0]:
+            return site
+    return ""
+
+
+def understand_request(
+    text: str,
+    *,
+    apps: Iterable[str],
+    sites: Iterable[str],
+    workflows: Iterable[str],
+    aliases: Mapping[str, str],
+) -> Request | None:
+    """Return what the user asks for, or None if this is just talk."""
+    core = _CALL.sub("", text.strip(), count=1).strip(" \t\n.!?,।")
+    core = _POLITE_END.sub("", _POLITE.sub("", core, count=1))
+    if not core or len(core) > 120 or "\n" in core:
+        return None
+    if _HEALTH.fullmatch(core):
+        return Request("health")
+    if _UNDO.fullmatch(core):
+        return Request("undo")
+    if place := _said(_SORT, core):
+        return Request("sort", _PLACES[place])
+    if (flow := _FLOW.fullmatch(core)) and (
+        name := " ".join((flow["x"] or flow["y"] or flow["z"]).casefold().split())
+    ) in workflows:
+        return Request("workflow", name)
+    for kind, patterns in (("close", _CLOSE), ("open", _OPEN), ("switch", _SWITCH)):
+        name = _said(patterns, core)
+        if not name or len(name.split()) > 6:
+            continue
+        if app := match_app(name, apps, aliases):
+            return Request(kind, app)
+        if kind == "open" and (site := match_site(name, sites)):
+            return Request("site", site)
+        if kind != "switch" and aliases.get(name, name) in WELL_KNOWN:
+            return Request("not_allowed", aliases.get(name, name))
+    return None
