@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psutil
 
@@ -48,6 +48,7 @@ from sam.core.paths import ProjectPaths
 from sam.memory.errors import MemoryBusyError
 from sam.memory.manager import AdvisoryFileLock, MemoryManager
 from sam.monitoring.resources import ResourceMonitor
+from sam.pc_control.policy import Policy, Protected
 from sam.personality.loader import PersonalityConstitution, PersonalityLoader
 from sam.voice import VoiceManager, create_standby, create_voice_manager
 from sam.voice.activation import ActivationState
@@ -56,6 +57,9 @@ from sam.voice.interfaces import SpokenAnswer, Transcript
 from sam.voice.phrases import phrases_from_config
 from sam.voice.standby import StandbySession
 from sam.voice.wake import SherpaWakeDetector
+
+if TYPE_CHECKING:
+    from sam.pc_control.control import PCControl
 
 
 class SamApp:
@@ -81,6 +85,8 @@ class SamApp:
         self._voice_manager: VoiceManager | None = None
         self._standby: StandbySession | None = None
         self._avatar: Avatar | None = None
+        self._pc: PCControl | None = None
+        self._protected: Protected | None = None
         self._config_recovered = False
         self._conversation: ConversationEngine | None = None
         self._voice_session: Session | None = None  # One conversation per run, in RAM only.
@@ -180,6 +186,7 @@ class SamApp:
                     free_gpu_mb=self._free_gpu_mb,
                     free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
                     memory_on=lambda: self.registry.get("memory").enabled,
+                    pc=lambda: self.pc_control,
                 )
             except ConversationError as exc:  # The rest of SAM works without it.
                 self.startup_warnings.append(f"Conversation is off: {exc}")
@@ -286,6 +293,14 @@ class SamApp:
                 description="Optional 2D figure that shows what SAM does; it records nothing.",
                 health_fn=self._avatar_health_check,
                 shutdown_fn=self._shutdown_avatar,
+            ),
+            BuiltinModule(
+                module_id="pc_control",
+                name="PC Control",
+                version=__version__,
+                description="Looks at the PC and acts on it, only with permission and a yes.",
+                health_fn=self._pc_health_check,
+                shutdown_fn=self._shutdown_pc,
             ),
         ]
 
@@ -593,6 +608,71 @@ class SamApp:
         except ConfigError as exc:
             if self.logger:
                 self.logger.warning("The place of the avatar was not saved: %s", exc)
+
+    # PC control
+
+    @property
+    def pc_control(self) -> PCControl | None:
+        """PC control, or None before start and while the module is off. Loaded when needed."""
+        if self.safe_mode or not self.config or not self.registry.get("pc_control").enabled:
+            return None
+        if self._pc is None:
+            from sam.pc_control.control import PCControl
+
+            self._pc = PCControl(self.pc_policy, self.paths.data_dir / "pc")
+        return self._pc
+
+    def pc_policy(self) -> Policy:
+        """Read what the user allows right now, so that taking a permission back works at once.
+
+        Damaged settings allow nothing.
+        """
+        latest = self.config_manager.load(recover=True)
+        module = latest.config.get("modules", {}).get("pc_control", {})
+        if latest.recovered or self.safe_mode or module.get("enabled") is False:
+            return Policy()
+        if self._protected is None:
+            self._protected = Protected.usual(self.paths.root)
+        return Policy.from_config(latest.config, self._protected)
+
+    def pc_status(self) -> dict[str, Any]:
+        """Describe what SAM may do on the PC."""
+        pc = self.config.get("pc", {})
+        return {
+            "enabled": bool(pc.get("enabled", False)),
+            "permissions": dict(pc.get("permissions", {})),
+            "ask_before": pc.get("confirm"),
+            "folders": list(pc.get("folders", [])),
+            "apps": list(pc.get("apps", [])),
+            "sites": list(pc.get("sites", [])),
+            "workflows": sorted(pc.get("workflows", {})),
+            "privacy": "SAM asks before every change, and writes what it did to a local log.",
+        }
+
+    def save_pc_config(self, changes: dict[str, Any]) -> None:
+        """Change the `pc` section: checked, backed up, and written atomically.
+
+        Only the user's own commands call this. Nothing in a conversation or workflow can.
+        """
+        self._refuse_if_damaged()
+        pc = dict(self.config.get("pc", {})) | changes
+        online = pc.get("enabled") is True and pc.get("permissions", {}).get("browser") is True
+        network = "online_approved" if online else "offline"
+        updated = self.config | {
+            "pc": pc,
+            "modes": dict(self.config["modes"]) | {"network_mode": network},
+        }
+        self.config_manager.save(updated)
+        self.config = updated
+
+    def _pc_health_check(self) -> dict[str, object]:
+        """Starts nothing: PC control has no work in the background."""
+        return {"ok": True, "enabled": bool(self.config.get("pc", {}).get("enabled", False))}
+
+    def _shutdown_pc(self) -> None:
+        if self._pc is not None:
+            self._pc.close()
+            self._pc = None
 
     def _refuse_if_damaged(self) -> None:
         if self._config_recovered:

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app": {
     "name": "SAM",
-    "version": "0.8.0",
-    "roadmap_version": "V8"
+    "version": "0.9.0",
+    "roadmap_version": "V9"
   },
   "modes": {
     "personality_mode": "companion",
@@ -39,7 +39,8 @@
     "memory": { "enabled": true },
     "voice": { "enabled": true },
     "conversation": { "enabled": true },
-    "avatar": { "enabled": true }
+    "avatar": { "enabled": true },
+    "pc_control": { "enabled": true }
   },
   "memory": {
     "required": false,
@@ -112,5 +113,24 @@
     "lip_sync": true,
     "intensity": "balanced",
     "performance": "auto"
+  },
+  "pc": {
+    "enabled": false,
+    "permissions": {
+      "system": true,
+      "apps": false,
+      "files": false,
+      "documents": false,
+      "browser": false,
+      "development": false,
+      "terminal": false,
+      "settings": false
+    },
+    "confirm": "changes",
+    "approval_seconds": 120,
+    "folders": [],
+    "apps": [],
+    "sites": [],
+    "workflows": {}
   }
 }

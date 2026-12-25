@@ -17,6 +17,7 @@ from typing import Any
 
 from sam.companion.modes import custom_mode_errors
 from sam.core.errors import ConfigError
+from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, SITE_RE
 
 SCHEMA_VERSION = 1
 
@@ -84,8 +85,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.8.0",
-        "roadmap_version": "V8",
+        "version": "0.9.0",
+        "roadmap_version": "V9",
     },
     "modes": {
         "personality_mode": "companion",
@@ -122,6 +123,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "voice": {"enabled": True},
         "conversation": {"enabled": True},
         "avatar": {"enabled": True},
+        "pc_control": {"enabled": True},
     },
     "memory": {
         "required": False,
@@ -194,6 +196,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "lip_sync": True,
         "intensity": "balanced",
         "performance": "auto",
+    },
+    "pc": {
+        "enabled": False,
+        "permissions": {area: False for area in AREAS} | {"system": True},
+        "confirm": "changes",
+        "approval_seconds": 120,
+        "folders": [],
+        "apps": [],
+        "sites": [],
+        "workflows": {},
     },
 }
 
@@ -422,6 +434,85 @@ def _validate_avatar(cfg: Any) -> list[str]:
     return errors
 
 
+def _validate_pc(cfg: Any) -> list[str]:
+    """Validate the optional `pc` section: what SAM may do on this computer."""
+    if not isinstance(cfg, dict):
+        return ["pc section must be an object."]
+    errors: list[str] = []
+    known = {"enabled", "permissions", "confirm", "approval_seconds", "folders", "apps", "sites",
+             "workflows"}  # fmt: skip
+    if set(cfg) - known:
+        errors.append(f"pc may only contain {sorted(known)}.")
+    if not isinstance(cfg.get("enabled", False), bool):
+        errors.append("pc.enabled must be a boolean.")
+    permissions = cfg.get("permissions", {})
+    if not isinstance(permissions, dict) or not all(
+        name in AREAS and isinstance(on, bool) for name, on in permissions.items()
+    ):
+        errors.append(f"pc.permissions must have booleans for {list(AREAS)}.")
+    if cfg.get("confirm", "changes") not in CONFIRM:
+        errors.append(f"pc.confirm must be one of {list(CONFIRM)}.")
+    if not _is_number(cfg.get("approval_seconds", 120), 10, 600):
+        errors.append("pc.approval_seconds must be between 10 and 600.")
+    folders = cfg.get("folders", [])
+    if not isinstance(folders, list) or not all(
+        isinstance(item, dict)
+        and set(item) == {"path", "access"}
+        and _is_plain_text(item["path"], 400)
+        and re.match(r"[A-Za-z]:\\.", item["path"])
+        and item["access"] in ACCESS
+        for item in folders
+    ):
+        errors.append(f"pc.folders must be a list of a full 'path' and an 'access' of {ACCESS}.")
+    apps = cfg.get("apps", [])
+    if not isinstance(apps, list) or not all(_is_plain_text(name, 100) for name in apps):
+        errors.append("pc.apps must be a list of app names.")
+    sites = cfg.get("sites", [])
+    if not isinstance(sites, list) or not all(
+        isinstance(site, str) and SITE_RE.match(site) for site in sites
+    ):
+        errors.append("pc.sites must be a list of website names such as wikipedia.org.")
+    return errors + _validate_workflows(cfg.get("workflows", {}))
+
+
+def _validate_workflows(workflows: Any) -> list[str]:
+    if not isinstance(workflows, dict) or len(workflows) > 50:
+        return ["pc.workflows must be an object with at most 50 workflows."]
+    errors = []
+    for name, item in workflows.items():
+        steps = item.get("steps") if isinstance(item, dict) else None
+        if (
+            not re.match(r"[^\W_][\w -]{0,40}\Z", name)
+            or name != name.casefold()
+            or not isinstance(item, dict)
+            or set(item) - {"about", "steps"}
+            or not isinstance(item.get("about", ""), str)
+            or not isinstance(steps, list)
+            or not 1 <= len(steps) <= 12
+            or not all(_is_step(step) for step in steps)
+        ):
+            errors.append(
+                f"pc.workflows.{name[:40]} needs a lower-case name and 1 to 12 'steps', each "
+                "with an 'action' and text 'params'."
+            )
+    return errors
+
+
+def _browser_allowed(pc: Any) -> bool:
+    permissions = pc.get("permissions") if isinstance(pc, dict) else None
+    return isinstance(permissions, dict) and permissions.get("browser") is True
+
+
+def _is_step(step: Any) -> bool:
+    return (
+        isinstance(step, dict)
+        and not set(step) - {"action", "params"}
+        and isinstance(step.get("action"), str)
+        and isinstance(step.get("params", {}), dict)
+        and all(isinstance(value, str) for value in step.get("params", {}).values())
+    )
+
+
 def validate_config(data: Any) -> list[str]:
     """Validate a SAM configuration mapping and return a list of error messages."""
     errors: list[str] = []
@@ -445,8 +536,11 @@ def validate_config(data: Any) -> list[str]:
             errors.append(f"modes.resource_mode must be one of {sorted(ALLOWED_RESOURCE_MODES)}.")
         if modes.get("network_mode") not in ALLOWED_NETWORK_MODES:
             errors.append(f"modes.network_mode must be one of {sorted(ALLOWED_NETWORK_MODES)}.")
-        elif modes.get("network_mode") != "offline":
-            errors.append("V1 supports only modes.network_mode = 'offline'.")
+        elif modes.get("network_mode") != "offline" and not _browser_allowed(data.get("pc")):
+            errors.append(
+                "modes.network_mode can only be 'online_approved' while the pc permission "
+                "'browser' is on."
+            )
 
     personality = data.get("personality")
     if not isinstance(personality, dict):
@@ -563,6 +657,8 @@ def validate_config(data: Any) -> list[str]:
 
     if "avatar" in data:
         errors.extend(_validate_avatar(data["avatar"]))
+    if "pc" in data:
+        errors.extend(_validate_pc(data["pc"]))
 
     return errors
 
