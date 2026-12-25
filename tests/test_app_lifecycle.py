@@ -98,7 +98,8 @@ def test_module_discovery_returns_trusted_builtins(temp_workspace: Path) -> None
     discovered = app.discover_builtin_modules()
     ids = {m.module_id for m in discovered}
     assert ids == {
-        "personality", "resources", "diagnostics", "memory", "voice", "conversation", "avatar"
+        "personality", "resources", "diagnostics", "memory", "voice", "conversation", "avatar",
+        "pc_control",
     }  # fmt: skip
 
 
@@ -111,7 +112,7 @@ def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
     status = app.start()
     try:
         assert status["ok"] is True
-        assert len(app.discover_builtin_modules()) == 7
+        assert len(app.discover_builtin_modules()) == 8
     finally:
         app.shutdown()
 
@@ -134,6 +135,7 @@ def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
             "voice",
             "conversation",
             "avatar",
+            "pc_control",
             "diagnostics",
             "memory",
         }

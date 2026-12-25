@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.8.0%20(V8)-blue)
+![Version](https://img.shields.io/badge/version-v0.9.0%20(V9)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -21,7 +21,7 @@
 **SAM** is a ground-up Windows 11 desktop AI companion designed around three non-negotiable promises:
 
 - **Consistent Identity:** A permanent, protected [Personality Constitution](docs/PERSONALITY_CONSTITUTION.md) (Rev `2.0`) — warm, affectionate, playful, mature, independent-minded, and fluent across **English, Hindi, and Hinglish**, while always honest that she is an AI, not a human.
-- **Privacy & Control:** Local-first, offline by default, free by default (no mandatory paid APIs), no covert mic/camera access, and strict user approval (`SCAN → REPORT → APPROVE → EXECUTE → VERIFY`) for future PC control.
+- **Privacy & Control:** Local-first, offline by default, free by default (no mandatory paid APIs), no covert mic/camera access, and strict user approval (`SCAN → REPORT → APPROVE → EXECUTE → VERIFY`) for every change on your PC.
 - **Modular & Lightweight:** Cleanly separated modules built to respect shared laptop RAM/VRAM (never assuming full 16 GB RAM or 8 GB VRAM is free).
 
 ---
@@ -79,7 +79,7 @@ Speak and listen offline with `sam voice`. The microphone opens only after you p
 
 ### V5 — Wake Word (released in `v0.5.0`)
 
-After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` closes the microphone. It has been tested mostly with synthetic voices; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
+After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM", listens, and answers aloud. It is off by default, runs only while you keep it open, and works offline. `M` or saying "mic off" closes the microphone, and only `M` opens it again. It has been tested mostly with synthetic voices; see the [V5 Wake Word Design](docs/V5_WAKE_WORD_DESIGN.md) for setup, measured results, and limits.
 
 ### V6 — Conversation (released in `v0.6.0`)
 
@@ -92,6 +92,10 @@ SAM fits her words and the pace of her voice to how a message sounds, and has mo
 ### V8 — Desktop Avatar (released in `v0.8.0`)
 
 `sam avatar on` shows a small 2D figure of SAM in `sam chat` and `sam voice standby`. She blinks, shows expressions that fit the mood, moves her mouth while she speaks, and shows when the microphone is open. She is off by default, records nothing, and never looks at your screen; see the [V8 Avatar Design](docs/V8_AVATAR_DESIGN.md).
+
+### V9 — PC Control (released in `v0.9.0`)
+
+With your permission, SAM looks at your PC, opens apps, sorts files, writes documents, uses websites you allowed, and runs project tests. She shows every change first and needs your yes to exactly that; the AI model cannot start anything. It is off by default; see the [V9 PC Automation Design](docs/V9_PC_AUTOMATION_DESIGN.md).
 
 ### Everyday CLI Commands
 
@@ -145,6 +149,12 @@ $env:PYTHONPATH = "src"
 # V8 avatar
 .\.venv\Scripts\python.exe -m sam avatar show --demo   # Look at all faces and states
 .\.venv\Scripts\python.exe -m sam avatar on            # Show her in conversations (off by default)
+
+# V9 PC control
+.\sam pc on                 # Off by default; .\sam is short for .\.venv\Scripts\python.exe -m sam
+.\.venv\Scripts\python.exe -m sam pc do system.health   # Why is my PC slow?
+.\.venv\Scripts\python.exe -m sam pc actions            # List everything SAM can do
+.\.venv\Scripts\python.exe -m sam pc history            # What SAM did
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -175,6 +185,7 @@ sam-companion/
 │   ├── conversation/          # V6 conversation engine, sessions, and local AI models
 │   ├── companion/             # V7 signs of feelings, fitting answers, and modes
 │   ├── avatar/                # V8 2D figure: character, animation, and window
+│   ├── pc_control/            # V9 permission gate, PC actions, workflows, and action log
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
 ├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
@@ -293,7 +304,7 @@ Interaction modes change **presentation and task behavior** while keeping SAM's 
 | **Professional Assistant Mode** | `assistant` | Organized, efficient, direct, responsible, task-focused | Constitution defined (**Implemented**); AI dialog (**Planned**) |
 | **Learning & Educational Mode** | `teacher` | Patient, clear, encouraging, step-by-step explanations | Constitution defined (**Implemented**); AI dialog (**Planned**) |
 | **Research & Analysis Mode** | `researcher` | Analytical, curious, evidence-driven, skeptical | Constitution defined (**Implemented**); AI dialog (**Planned**) |
-| **Desktop Agent Mode** | `agent` | Careful, structured, permission-gated execution | Constitution defined (**Implemented**); PC actions (**Planned**) |
+| **Desktop Agent Mode** | `agent` | Careful, structured, permission-gated execution | Constitution defined (**Implemented**); PC actions (**Built in V9**, `sam pc`) |
 | **Calm Support Mode** | `support` | Reassuring, steady, empathetic, grounded | Constitution defined (**Implemented**); AI dialog (**Planned**) |
 
 *(Additional presentation tuning — such as `language_mix`, `warmth`, `playfulness`, `response_length`, and `quiet_hours` — is modeled in `config/default_config.json`. Productivity-oriented behavior spans `assistant` and `agent` modes.)*
@@ -386,14 +397,14 @@ SAM's visual identity complements voice and text without distracting the user or
 
 ---
 
-## 6. Windows PC Companion *(Planned — Not Yet Implemented)*
+## 6. Windows PC Companion *(First version released in `v0.9.0`)*
 
 Long-term, SAM is envisioned as a helpful, permission-gated Windows desktop partner across everyday computing workflows:
 
 - Launching and managing applications, files, and folders.
 - Assisting with Windows settings and read-only system diagnostics *(read-only resource checks already exist in `src/sam/monitoring/resources.py`)*.
 - Browser, VS Code, terminal, and software-development workflow assistance.
-- Screenshot workflows, Office productivity, and email/messaging drafts.
+- Office documents. Screenshot workflows and email/messaging drafts are still planned.
 - Gaming-friendly assistance (automatic quiet/low-resource awareness via `gaming_focus`).
 
 ### Mandatory Safety Workflow for Every Sensitive Action

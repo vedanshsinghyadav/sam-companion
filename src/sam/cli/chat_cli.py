@@ -12,7 +12,9 @@ from collections.abc import Callable
 from typing import Any
 
 from sam.avatar.expressions import AvatarState
+from sam.cli.hints import ready_to_paste
 from sam.cli.memory_cli import _read_stdin_utf8
+from sam.cli.pc_cli import handle_chat_line
 from sam.conversation import ConversationEngine
 from sam.conversation.errors import ConversationError, ConversationInputError
 from sam.conversation.reply import Reply
@@ -22,7 +24,8 @@ from sam.core.app import SamApp
 EmitFn = Callable[..., None]
 _HELP = (
     "Type a message. /new starts over, /mode NAME changes the mode, /mood shows what I "
-    "noticed, /avatar hides or shows my face, /quit ends, Ctrl+C stops an answer."
+    "noticed, /avatar hides or shows my face, /pc ACTION works on the PC, /quit ends, "
+    "Ctrl+C stops an answer."
 )
 
 
@@ -63,6 +66,8 @@ def _show(
         reply.cancel()
     if show:
         print()
+        if command := ready_to_paste(reply.text):
+            _notice(f"Copy this into another terminal: {command}")
 
 
 def _change_mode(engine: ConversationEngine, session: Session, name: str) -> str:
@@ -125,6 +130,8 @@ def _talk(app: SamApp, engine: ConversationEngine) -> None:
             _notice(_describe_mood(engine, session))
         elif text == "/avatar":
             _notice(app.toggle_avatar() or "Done.")
+        elif text.split(" ")[0] == "/pc":
+            handle_chat_line(app, text[3:].strip())
         elif text in ("/help", "/?"):
             _notice(_HELP)
         elif text:

@@ -178,6 +178,8 @@ The engine restarts itself after every 1.5 s of silence and loses a phrase that 
 - After a wake phrase, up to 20 s is held to recognize your command, then dropped.
 - No sound and no recognized text is saved, logged, or sent. The log holds the phrase name and the time it was heard.
 - **Mute closes the microphone** instead of ignoring it. Only you can unmute.
+- **You can mute by voice:** say "mic off", "mic band karo", or "stop listening" (since V9), with a short pause around it if others are talking. A fixed rule does this, not the AI model. SAM cannot hear you afterwards, so only `M` turns the microphone on again.
+- **"Chup" or "be quiet"** ends the conversation, and SAM waits for a wake phrase. The microphone stays on for that, and she says so.
 - **Hardware mute switches:** Windows gives apps no reliable way to read them. SAM never claims to know. She only warns if the microphone delivers no sound at all.
 - Changed or damaged model files are refused.
 

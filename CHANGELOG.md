@@ -6,6 +6,36 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [0.9.0] — V9 (2026-12-25) — PC Intelligence & Automation
+
+Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
+
+### Added
+- **`sam pc`:** 48 actions for the system, apps, files, documents, websites, projects, commands, and settings.
+- **One permission gate:** Every change is shown first and needs a yes that is tied to exactly that plan, works once, and expires after two minutes. Results are checked before SAM says "done".
+- **Permissions by area, folder, app, and website,** which count at once when you take them back.
+- **Undo** for moves, copies, new files, and sorted folders. Nothing is overwritten or deleted permanently.
+- **Workflows,** built in and your own, that stop at the first problem.
+- **Plain requests in conversations,** such as "open Notepad" or "mera laptop slow kyun hai". The AI model cannot start an action.
+- **A log of all actions** without contents, in `data/pc/audit.jsonl`.
+- **`pc_control` module and `pc` config section.** Older config files work unchanged.
+
+- **`sam pc open-apps any`** lets SAM open every installed app at once, without a yes or no, also several from one sentence. Off by default. Closing apps and all other changes still need a yes.
+- **"Mic off" by voice** closes the microphone until you press `M`. **"Chup"** or "be quiet" ends the conversation, and SAM waits to be called.
+
+### Changed
+- `network_mode` can be `online_approved`, only while you allow the browser area.
+
+### Fixed
+- SAM answered "mic off" as if she had stopped listening, but the microphone stayed on.
+- Requests such as "Theek hai. Open Notepad" were not understood because of the words in front.
+- The AI model claimed to open apps, or that they were allowed. Such claims are now replaced before you hear them.
+- The commands that SAM told you to type did not work, because Windows does not know `sam`. `.\sam` now works in the project folder, and SAM shows each command ready to copy.
+- One clear request among other sentences, and some misheard ones such as "Open mode pad", are understood. SAM still asks first.
+- "Calculator allow" made the AI model claim that permission was given. SAM now names the command to type, also when an app or website is not allowed yet.
+
+No new package.
+
 ## [0.8.0] — V8 (2026-12-25) — Lightweight 2D Avatar
 
 Not yet tried in a spoken conversation with a real person. See the [V8 design](docs/V8_AVATAR_DESIGN.md).

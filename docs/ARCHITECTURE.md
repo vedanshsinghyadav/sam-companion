@@ -1,7 +1,7 @@
 # SAM — System Architecture
 
 > **Document Purpose:** Explain how SAM is structured into simple, independent, easy-to-manage pieces — so you can add, replace, disable, or update compatible modules without tangling up the core app.
-> **Implementation Status:** **V8 (`v0.8.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). V7 adds `src/sam/companion/`, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md). V8 adds `src/sam/avatar/`, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md). PC control, research, browser, plugins, and updater remain planned for later eras.
+> **Implementation Status:** **V9 (`v0.9.0`)**: V2 core (`core/`, dependency-aware `modules.py`, `personality/`, `monitoring/`, `cli/`) plus the V3 Memory Foundation (see [V3_MEMORY_DESIGN.md](V3_MEMORY_DESIGN.md) — `src/sam/memory/`, `SamApp` lazy integration, `sam memory` CLI). V4 added voice (`src/sam/voice/`, see [V4_VOICE_DESIGN.md](V4_VOICE_DESIGN.md)). V7 adds `src/sam/companion/`, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md). V8 adds `src/sam/avatar/`, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md). V9 adds `src/sam/pc_control/` with PC and browser actions, see [V9_PC_AUTOMATION_DESIGN.md](V9_PC_AUTOMATION_DESIGN.md). Research, plugins, and updater remain planned for later eras.
 
 ---
 
@@ -54,7 +54,7 @@ Every single required area gets its own clear home. Core source code (`src/sam/`
 | 6 | **AI models** | `src/sam/models/` + `config/models/` | Common adapter for local (and optional opt-in cloud) models, streaming, context limits | Yes (switch compatible models & settings) |
 | 7 | **PC control** | `src/sam/pc_control/` | Windows actions strictly behind `SCAN → REPORT → APPROVE → EXECUTE → VERIFY` | Permissions/enablement yes |
 | 8 | **Research** | `src/sam/research/` | Structured web/doc research workflows with source citations and explicit network consent | Enable/disable & settings yes |
-| 9 | **Browser integration** | `src/sam/browser/` | Consent-gated browser assistance (only when explicitly authorized) | Enable/disable & permissions yes |
+| 9 | **Browser integration** | `src/sam/pc_control/browser.py` | Consent-gated browser assistance (only when explicitly authorized) | Enable/disable & permissions yes |
 | 10 | **Plugins & extensions** | `src/sam/plugins/` + `plugins/` | Manifest validator, permission gate, install/uninstall/enable/disable compatible plugins | Yes (install/remove compatible plugins) |
 | 11 | **Configuration** | `config/` | User settings, module toggles, resource profiles, schema-validated TOML/JSON | Yes (dashboard or config file) |
 | 12 | **User data** | `data/` *(gitignored)* | Encrypted memories, imported voice profiles, avatars, user files — never committed to Git | Yes (user-owned local data) |
@@ -117,9 +117,9 @@ Planned core interfaces:
 4. **`WakeDetector`** *(built in V5)* — Reports that a wake phrase was heard, without turning other speech into text. See [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md).
 5. **`Avatar`** *(built in V8)* — Receives the mood, the state, and the sound of SAM's voice, and shows a 2D figure (or does nothing when closed). The voice reaches it through `SpeechListener`. See [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md).
 6. **`MemoryStore`** — Stores, searches, edits, exports, and deletes encrypted memory records with user consent tags.
-7. **`ActionTool` (PC Control)** — Must implement all 5 steps: `scan()`, `report()`, await single-use hash-bound user approval token, `execute()`, and `verify()`.
+7. **`Action`** *(PC control, built in V9)* — Implements `scan()`, `execute()`, and `verify()`. `ActionEngine` shows the plan, checks permissions and the single-use, hash-bound approval, and writes the log, so an action cannot skip a step. See [V9_PC_AUTOMATION_DESIGN.md](V9_PC_AUTOMATION_DESIGN.md).
 8. **`ResearchProvider`** — Performs consent-gated local document or web research queries, declares destination domains, returns structured summaries with source citations, and respects `network_mode = offline`.
-9. **`BrowserProvider`** — Provides strictly opt-in, permission-gated browser assistance (never silent background scraping or credential access) and respects `network_mode = offline`.
+9. **Browser** *(built in V9 as actions of PC control)* — Strictly opt-in and permission-gated (never silent background scraping or credential access). Respects `network_mode = offline`.
 10. **`PluginManifest`** — Declares plugin ID, version, compatible SAM API version, required permissions, entry point, author, and checksum/signature metadata (exact signing policy is `OPEN QUESTION` under `OQ-11`).
 
 > **Honest Scope Caveat:** If you want a totally new kind of feature (for example, controlling a brand-new smart-home device SAM has never supported), someone still has to write a compatible plugin for it. What this architecture guarantees is that once that plugin exists, you can install, enable, configure, update, or remove it without modifying SAM's core code.
@@ -216,7 +216,7 @@ SAM keeps **three independent mode axes** so changing power/privacy settings nev
 |---|---|---|
 | **`personality_mode`** | `companion`, `best_friend`, `assistant`, `teacher`, `researcher`, `agent`, `support` | How SAM communicates (defined in [PERSONALITY_CONSTITUTION.md](PERSONALITY_CONSTITUTION.md) Rev `2.0`) |
 | **`resource_mode`** | `normal`, `eco`, `low_resource`, `gaming_focus` | How much RAM/VRAM/CPU SAM may consume |
-| **`network_mode`** | `offline` *(default in V1)*, `online_approved` | Whether network-capable modules are permitted to make outbound calls |
+| **`network_mode`** | `offline` *(default)*, `online_approved` *(only with the V9 browser permission)* | Whether network-capable modules are permitted to make outbound calls |
 
 ### Resource-Aware Operating Modes (`resource_mode`)
 
