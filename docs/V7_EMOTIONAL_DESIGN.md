@@ -2,8 +2,8 @@
 
 SAM notices how a message sounds and answers in a fitting way. Who she is stays the same in every mood, mode, and language, and with every AI model.
 
-> **Status:** Complete on the branch `feature/v7-emotional-intelligence`, not released yet.
-> **Not verified:** use by a real person. All results below come from typed test messages and computer-made voices. See the [status report](releases/V7_STATUS_REPORT.md).
+> **Status:** Released in `v0.7.0` ([notes](releases/V007_RELEASE_NOTES.md)).
+> **Not verified:** systematic checks with real people. All results below come from typed test messages and computer-made voices. See the [status report](releases/V7_STATUS_REPORT.md).
 
 | | |
 |---|---|

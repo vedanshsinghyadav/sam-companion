@@ -1,6 +1,6 @@
 # V7 Emotional Intelligence — Status Report
 
-Complete on `feature/v7-emotional-intelligence`, built on `v0.6.0` (`3ab652a`). Not pushed, merged, or released. State on 2026-12-25.
+Complete on `feature/v7-emotional-intelligence`, built on `v0.6.0` (`3ab652a`). State on 2026-12-25, before the release as `v0.7.0` ([notes](V007_RELEASE_NOTES.md)).
 
 ## Result per milestone
 
