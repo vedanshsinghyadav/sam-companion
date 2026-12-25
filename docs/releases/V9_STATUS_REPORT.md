@@ -37,7 +37,7 @@ Found by rereading the code, fixed, and covered by tests:
 - A look that turned into a change before it ran did not ask again.
 - "Undo last" could pick the wrong one of two actions in the same second.
 - "Mic off" by voice left the microphone on while the AI model claimed to be quiet (seen in the
-  user's test). A fixed rule now closes it. Not yet tried with a real voice.
+  user's test). A fixed rule now closes it. The user confirmed it with their own voice.
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules
   now answer with the command to type.
 - "Mera laptop slow kyun hai" got no normal answer while PC control was off.
