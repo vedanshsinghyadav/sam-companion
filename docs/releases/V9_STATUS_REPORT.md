@@ -15,7 +15,7 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 | V9.7 Commands | PASS | Blocked list, options, timeouts, output, exit codes | npm and Node projects |
 | V9.8 Settings and troubleshooting | PASS | Tests; startup switch tested on its own registry key | Switching a real startup app, opening a real settings page |
 | V9.9 Workflows | PASS | Tests for order, failure, stop, and unclear results | |
-| V9.10 Integration | PASS | Full suite, scans, measurements | A spoken PC request with a real voice |
+| V9.10 Integration | PASS | Full suite, scans, measurements; the user opened Notepad by voice with a spoken yes | Other spoken requests |
 
 ## Tests
 
@@ -65,4 +65,4 @@ you allow to run has all your Windows rights.
 ## Before a release
 
 1. Release V8 first, because V9 is built on it.
-2. Try one spoken request, one real website, and VS Code.
+2. Try one real website and VS Code.
