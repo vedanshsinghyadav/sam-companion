@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 # that means no is here.
 _LEAD = re.compile(
     r"(?:(?:hey|hi|ok|okay|all ?right|yes|haan|theek hai|thik hai|accha|achha|acha|now|so|and|ab|"
-    r"abhi|toh|chalo|yaar|arey|arre|sam|samriddhi|"
+    r"abhi|toh|chalo|yaar|arey|arre|sam|sham|samriddhi|"
     r"please|pls|plz|zara|jara|can you|could you|will you|would you|kya tum|kya aap|"
     r"हाँ|हां|ठीक है|अच्छा|अब|अभी|तो|चलो|यार|अरे|सैम|समृद्धि|"
     r"क्या तुम|क्या आप|ज़रा|जरा|प्लीज़|प्लीज)[\s,.!?:।]+)+",
@@ -137,6 +137,7 @@ class Request:
     kind: str
     name: str = ""
     params: Mapping[str, str] = field(default_factory=dict)
+    more: tuple[Request, ...] = ()  # Other apps to open after this one.
 
 
 def _said(patterns: Iterable[re.Pattern[str]], text: str) -> str:
@@ -167,14 +168,16 @@ def match_site(name: str, sites: Iterable[str]) -> str:
 
 
 _OPEN_ONLY = (
-    re.compile(r"(?:open|launch) (?P<x>\S+(?: \S+){0,4}?)(?: app)?", re.I),
-    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: app)? (?:khol(?:o| ?do)|open {_DO})", re.I),
-    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: ऐप)? (?:खोलो|खोल दो|ओपन {_DO_HINDI})"),
+    re.compile(r"(?:open|oper|launch),? (?P<x>\S+(?: \S+){0,4}?)(?: app)?", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: app)? (?:ko )?"
+               rf"(?:k?hol(?:o| ?do)|khol(?:na|un?)|open {_DO})", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,4}}?)(?: ऐप)? (?:को )?"
+               rf"(?:खोलो|खोल दो|खोलना|ओपन {_DO_HINDI})"),
 )
 # "Open your heart", "open the door", "open source", and "darwaza kholo" are not about apps.
 _NO_APP_RE = re.compile(
     r"(?:^|\s)(?:the|a|an|my|your|his|her|our|their|it|this|that|them|up|to|and|or|for|in|about|with|"
-    r"source|mind|door|window|heart|eyes?|mouth|book|gate|ise|isko|usko|apna|apni|apne|mera|meri|mere|"
+    r"main|kya|mujhe|मैं|क्या|मुझे|source|mind|door|window|heart|eyes?|mouth|book|gate|ise|isko|usko|apna|apni|apne|mera|meri|mere|"
     r"aur|mat|nahi|kaise|kyun|darwaza|khidki|aankh|aankhen|dil|muh|kitaab|इसे|इसको|उसे|उसको|अपना|अपनी|"
     r"अपने|मेरा|मेरी|मेरे|और|मत|नहीं|कैसे|क्यों|दरवाज़ा|दरवाजा|खिड़की|आँख|आँखें|आंखें|दिल|मुँह|किताब)(?=\s|$)|"
     r"[.,!?;:।]\s",
@@ -192,6 +195,44 @@ def unknown_app(text: str, *, words: int = 3) -> str:
     """The name in a short "open X" that fits no app, or "". Ask only if nothing else fits."""
     name = _said(_OPEN_ONLY, _core(text))
     return "" if len(name.split()) > words or len(name) > 40 or _NO_APP_RE.search(name) else name
+
+
+_NEXT = re.compile(
+    r"[,;]?\s+(?:and then|then|and|after that|aur phir|aur fir|aur|phir|fir|uske baad|और फिर|और|"
+    r"फिर|उसके बाद)[\s,]+|[,;]\s+",
+    re.I,
+)
+_OTHER_VERB = re.compile(
+    r"(?:^|\s)(?:open|close|kholo|kholna|band|not|don'?t|never|खोलो|खोलना|बंद)(?=\s|$)", re.I
+)
+MAX_APPS = 6
+
+
+def several_apps(text: str) -> tuple[str, ...]:
+    """The names in "open Spotify, then camera" or "Spotify aur camera kholo", or ().
+
+    Separate sentences each need their own "open", so that talk after a request is no name.
+    """
+    core = _core(text)
+    if len(core) > 200 or "\n" in core:
+        return ()
+    core = re.sub(r"^(open|oper|launch),\s+", r"\1 ", core, flags=re.I)
+    sentences = [part for part in re.split(r"[.!?।]\s+", core) if part]
+    names: list[str] = []
+    for sentence in sentences:
+        parts = [_core(part) for part in _NEXT.split(sentence)]
+        found = [_said(_OPEN_ONLY, part) for part in parts]
+        if not (found[0] or found[-1]):
+            return ()
+        for part, name in zip(parts, found, strict=True):
+            name = name or part.casefold().removeprefix("the ").removesuffix(" app")
+            if not name or len(name) > 40 or len(name.split()) > 5:
+                return ()
+            if _NO_APP_RE.search(name) or _OTHER_VERB.search(name):
+                return ()
+            names.append(name)
+    names = list(dict.fromkeys(names))
+    return tuple(names) if 2 <= len(names) <= MAX_APPS else ()
 
 
 def request_among_talk(understand: Callable[[str], Request | None], text: str) -> Request | None:

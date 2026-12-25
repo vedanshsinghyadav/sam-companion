@@ -19,6 +19,7 @@ from sam.pc_control.requests import (
     Request,
     allow_command,
     request_among_talk,
+    several_apps,
     understand_request,
     unknown_app,
 )
@@ -85,13 +86,31 @@ class PCControl:
             aliases=apps.ALIASES,
             any_app=policy.opens_any_app,
         )
-        found = understand(text) or request_among_talk(understand, text)
+        found = understand(text)
+        if found is None and policy.opens_any_app:
+            found = self._open_several(text)
+        found = found or request_among_talk(understand, text)
         if found is None and policy.enabled:
             freely = policy.opens_any_app
             if name := unknown_app(text, words=5 if freely else 3):
                 return Request("open" if freely else "unknown", name)
         clear = ("open", "close", "site", "not_allowed", "permission")
         return found if policy.enabled or (found and found.kind in clear) else None
+
+    def _open_several(self, text: str) -> Request | None:
+        """Several apps in one sentence. Without one installed app among them it is just talk."""
+        names: dict[str, None] = {}
+        installed = False
+        for name in several_apps(text):
+            try:
+                names[self.catalog.find(name).name] = None
+                installed = True
+            except (PCControlError, OSError):
+                names[name] = None  # Opening it will say what is wrong.
+        if not installed:
+            return None
+        first, *more = (Request("open", name) for name in names)
+        return Request("open", first.name, more=tuple(more))
 
     def ask(
         self, request: Request, language: Language, *, spoken: bool

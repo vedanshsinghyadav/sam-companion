@@ -19,7 +19,7 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 
 ## Tests
 
-2,168 passed, 0 failed, 4 skipped, over 55 files. V8 had 1,511 passed. No earlier test was
+2,190 passed, 0 failed, 4 skipped, over 55 files. V8 had 1,511 passed. No earlier test was
 weakened; three that count modules or name the version were updated. New code is covered to 76–100%
 per file, all of SAM to 92%. Ruff, Bandit, and `pip check` report nothing.
 
@@ -48,7 +48,7 @@ Found by rereading the code, fixed, and covered by tests:
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules
   now answer with the command to type.
 - The question before every app was too much for the user. `sam pc open-apps any` now opens installed
-  apps at once. Tried with Calculator from the terminal, not yet by voice.
+  apps at once. One sentence can open several. Tried with real apps, not yet by voice.
 - "Mera laptop slow kyun hai" got no normal answer while PC control was off.
 
 This was a review by the developer, not by an independent person.

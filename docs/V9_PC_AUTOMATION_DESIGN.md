@@ -43,7 +43,7 @@ A permission you take back counts at once, even for an action that was already a
 
 `open-apps any` is a standing permission that you give by typing it. It covers opening installed apps
 only. SAM cannot tell voices apart, so anybody she hears can then open an app. The log still names each
-one. `confirm everything` is stronger and brings the question back.
+one. One sentence can open up to six apps. `confirm everything` is stronger and brings the question back.
 
 One change runs at a time. An action with an unclear result is never repeated by itself. If SAM
 runs with administrator rights, she only looks.

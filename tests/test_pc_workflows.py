@@ -444,6 +444,60 @@ def test_without_the_setting_apps_do_not_open_unasked(
     assert opened == []
 
 
+@pytest.mark.parametrize(
+    ("text", "apps"),
+    [
+        ("Open, Notepad, then open blender, then open opera gx.", "nbo"),  # As heard.
+        ("Sham Notepad kholu, fir blender kholna, fir opera gx kholna.", "nbo"),
+        ("Open Notepad and Blender", "nb"), ("open blender, notepad and opera gx", "bno"),
+        ("Notepad aur Blender kholo", "nb"), ("नोटपैड और blender खोलो", "nb"),
+        ("Open Notepad. Open Blender.", "nb"), ("Open notepad and note pad", "n"),
+        ("Oper Blender,", "b"), ("Blender kholna", "b"), ("Open Notepad. Adios.", "n"),
+    ],
+)  # fmt: skip
+def test_several_apps_in_one_sentence(
+    talk: Any, opened: list[str], text: str, apps: str
+) -> None:
+    _, engine, model, _ = talk
+    answer = _say(engine, engine.new_session(), text, spoken=True)
+    names = {"n": "Notepad", "b": "Blender 4.2", "o": "Opera GX Browser"}
+    assert opened == [f"shell:AppsFolder\\id.{names[letter]}" for letter in apps]
+    assert all(names[letter] in answer for letter in apps)
+    assert model.seen == []
+
+
+def test_a_missing_app_among_several_is_named(talk: Any, opened: list[str]) -> None:
+    _, engine, _, _ = talk
+    answer = _say(engine, engine.new_session(), "open notepad, photoshop and blender")
+    assert len(opened) == 2
+    assert "photoshop" in answer
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "open your heart and mind", "Open Notepad and close Blender",
+        "notepad aur blender mat kholo", "I like notepad and blender",
+        "Don't open notepad and blender", "Open the door, then the window",
+        "kya main notepad aur blender kholu", "Open photoshop and gimp",
+        "Open Notepad and don't open Blender",
+    ],
+)  # fmt: skip
+def test_several_names_in_other_talk_open_nothing(
+    talk: Any, opened: list[str], text: str
+) -> None:
+    _, engine, _, _ = talk
+    _say(engine, engine.new_session(), text)
+    assert opened == []
+
+
+def test_several_apps_need_the_setting(talk: Any, opened: list[str]) -> None:
+    desk, engine, _, _ = talk
+    desk.allow(open_any_app=False, apps=frozenset({"notepad", "blender 4.2"}))
+    _say(engine, engine.new_session(), "open notepad and blender")
+    assert opened == []
+
+
 def test_taking_the_setting_back_counts_at_once(desk: Desk, opened: list[str]) -> None:
     proposal = desk.plan("apps.open", name="notepad")
     assert not proposal.needs_approval
