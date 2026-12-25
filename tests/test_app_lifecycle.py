@@ -97,7 +97,9 @@ def test_module_discovery_returns_trusted_builtins(temp_workspace: Path) -> None
     app = SamApp(root=temp_workspace)
     discovered = app.discover_builtin_modules()
     ids = {m.module_id for m in discovered}
-    assert ids == {"personality", "resources", "diagnostics", "memory", "voice", "conversation"}
+    assert ids == {
+        "personality", "resources", "diagnostics", "memory", "voice", "conversation", "avatar"
+    }  # fmt: skip
 
 
 def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
@@ -109,7 +111,7 @@ def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
     status = app.start()
     try:
         assert status["ok"] is True
-        assert len(app.discover_builtin_modules()) == 6
+        assert len(app.discover_builtin_modules()) == 7
     finally:
         app.shutdown()
 
@@ -131,6 +133,7 @@ def test_module_discovery_ignores_missing_and_untrusted_plugins_dir(
             "resources",
             "voice",
             "conversation",
+            "avatar",
             "diagnostics",
             "memory",
         }

@@ -62,6 +62,14 @@ COMPANION_CHOICES = {
     "intensity": ("subtle", "balanced", "expressive"),
     "address": ("neutral", "masculine", "feminine"),
 }
+AVATAR_SWITCHES = ("enabled", "always_on_top", "click_through", "animation", "idle_motion",
+                   "lip_sync")  # fmt: skip
+AVATAR_CHOICES = {
+    "intensity": ("subtle", "balanced", "expressive"),
+    "performance": ("auto", "smooth", "saver"),
+}
+AVATAR_SIZES = (120, 1000)  # The same limits as in `sam.avatar.window`.
+CHARACTER_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,30}\Z")
 _LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/?\Z")
 # Ollama passes messages for such models on to the internet.
 _CLOUD_MODEL_RE = re.compile(r"[:-]cloud\Z", re.IGNORECASE)
@@ -76,8 +84,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "app": {
         "name": "SAM",
-        "version": "0.7.0",
-        "roadmap_version": "V7",
+        "version": "0.8.0",
+        "roadmap_version": "V8",
     },
     "modes": {
         "personality_mode": "companion",
@@ -113,6 +121,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "memory": {"enabled": True},
         "voice": {"enabled": True},
         "conversation": {"enabled": True},
+        "avatar": {"enabled": True},
     },
     "memory": {
         "required": False,
@@ -172,6 +181,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "address": "neutral",
         "custom_mode": None,
         "custom_modes": {},
+    },
+    "avatar": {
+        "enabled": False,
+        "character": "samriddhi",
+        "size": 360,
+        "position": None,
+        "always_on_top": True,
+        "click_through": False,
+        "animation": True,
+        "idle_motion": True,
+        "lip_sync": True,
+        "intensity": "balanced",
+        "performance": "auto",
     },
 }
 
@@ -370,6 +392,36 @@ def _validate_companion(cfg: Any) -> list[str]:
     return errors
 
 
+def _validate_avatar(cfg: Any) -> list[str]:
+    """Validate the optional `avatar` section. It names a character, never a file."""
+    if not isinstance(cfg, dict):
+        return ["avatar section must be an object."]
+    errors: list[str] = []
+    known = {*AVATAR_SWITCHES, *AVATAR_CHOICES, "character", "size", "position"}
+    if set(cfg) - known:
+        errors.append(f"avatar may only contain {sorted(known)}.")
+    for key in AVATAR_SWITCHES:
+        if not isinstance(cfg.get(key, True), bool):
+            errors.append(f"avatar.{key} must be a boolean.")
+    for key, allowed in AVATAR_CHOICES.items():
+        if key in cfg and cfg[key] not in allowed:
+            errors.append(f"avatar.{key} must be one of {list(allowed)}.")
+    name = cfg.get("character", "samriddhi")
+    if not isinstance(name, str) or not CHARACTER_NAME_RE.match(name):
+        errors.append("avatar.character must be a name of lower-case letters, digits, and '_'.")
+    size = cfg.get("size", 360)
+    if not isinstance(size, int) or not _is_number(size, *AVATAR_SIZES):
+        errors.append(f"avatar.size must be {AVATAR_SIZES[0]} to {AVATAR_SIZES[1]}.")
+    position = cfg.get("position")
+    if position is not None and not (
+        isinstance(position, list)
+        and len(position) == 2
+        and all(isinstance(v, int) and _is_number(v, -100_000, 100_000) for v in position)
+    ):
+        errors.append("avatar.position must be null or two whole numbers.")
+    return errors
+
+
 def validate_config(data: Any) -> list[str]:
     """Validate a SAM configuration mapping and return a list of error messages."""
     errors: list[str] = []
@@ -508,6 +560,9 @@ def validate_config(data: Any) -> list[str]:
         errors.extend(_validate_conversation(data["conversation"]))
     if "companion" in data:
         errors.extend(_validate_companion(data["companion"]))
+
+    if "avatar" in data:
+        errors.extend(_validate_avatar(data["avatar"]))
 
     return errors
 

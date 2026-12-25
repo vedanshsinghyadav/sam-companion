@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.cli.avatar_cli import add_avatar_subparser, handle_avatar_command
 from sam.cli.chat_cli import add_chat_subparser, handle_chat_command
 from sam.cli.companion_cli import add_companion_subparser, handle_companion_command
 from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
@@ -87,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_voice_subparser(sub)
     add_chat_subparser(sub)
     add_companion_subparser(sub)
+    add_avatar_subparser(sub)
     return parser
 
 
@@ -245,6 +247,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if cmd == "companion":
             return handle_companion_command(app, args, emit=_emit)
+        if cmd == "avatar":
+            return handle_avatar_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2

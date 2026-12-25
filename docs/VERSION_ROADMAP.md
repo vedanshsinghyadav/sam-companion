@@ -45,6 +45,7 @@
 | **V5 (`v0.5.0`)** | **Wake word & voice activation** (offline phrases, standby, mute, activation states), see [V5_WAKE_WORD_DESIGN.md](V5_WAKE_WORD_DESIGN.md) | **Released** (2026-12-25) |
 | **V6 (`v0.6.0`)** | **Conversation engine** (moved here from Era 4): local AI model, context, follow-ups, interruptions, memory with consent, see [V6_CONVERSATION_DESIGN.md](V6_CONVERSATION_DESIGN.md) | **Released** (2026-12-25) |
 | **V7 (`v0.7.0`)** | **Emotional intelligence & adaptive personality** (moved here from Era 10): signs of feelings, fitting answers and voice pace, modes, preferences with consent, see [V7_EMOTIONAL_DESIGN.md](V7_EMOTIONAL_DESIGN.md) | **Released** (2026-12-25) |
+| **V8 (`v0.8.0`)** | **Lightweight 2D avatar** (moved here from Era 6): figure on the desktop with expressions, states, lip-sync, and own characters, see [V8_AVATAR_DESIGN.md](V8_AVATAR_DESIGN.md) | **Released** (2026-12-25) |
 | **Not scheduled** (was V5) | Full configuration backup/restore manager (multi-snapshot, diff, one-command rollback) + Era 1 hardening & `OQ-10` baseline lock | Planned |
 
 ---

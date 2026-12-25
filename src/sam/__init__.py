@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-__version__ = "0.7.0"
-ROADMAP_VERSION = "V7"
+__version__ = "0.8.0"
+ROADMAP_VERSION = "V8"
 APP_NAME = "SAM"
 
 __all__ = ["APP_NAME", "ROADMAP_VERSION", "__version__"]

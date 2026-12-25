@@ -15,6 +15,10 @@ from typing import Any
 import psutil
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
+from sam.avatar.avatar import Avatar, settings_from_config
+from sam.avatar.character import available_characters
+from sam.avatar.errors import AvatarError
+from sam.avatar.expressions import AvatarState, expression_for
 from sam.companion.modes import all_modes
 from sam.conversation.engine import ConversationEngine
 from sam.conversation.errors import ConversationError, ModelUnavailableError
@@ -24,6 +28,8 @@ from sam.conversation.session import Session
 from sam.conversation.setup import create_engine
 from sam.conversation.spoken import SpokenReply
 from sam.core.config import (
+    AVATAR_CHOICES,
+    AVATAR_SWITCHES,
     COMPANION_CHOICES,
     COMPANION_SWITCHES,
     ConfigManager,
@@ -74,6 +80,7 @@ class SamApp:
         self.memory_manager: MemoryManager | None = None
         self._voice_manager: VoiceManager | None = None
         self._standby: StandbySession | None = None
+        self._avatar: Avatar | None = None
         self._config_recovered = False
         self._conversation: ConversationEngine | None = None
         self._voice_session: Session | None = None  # One conversation per run, in RAM only.
@@ -143,6 +150,12 @@ class SamApp:
         # 3c. Construct voice (opens no microphone or speaker, loads no model)
         self._voice_manager = create_voice_manager(
             self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
+        )
+
+        # 3d. Construct the avatar (opens no window and reads no character)
+        self._avatar = Avatar(
+            settings_from_config(self.config, self.paths.data_dir / "avatars"),
+            guard=self._only_avatar,
         )
 
         # 4. Load read-only Personality Constitution (fail closed on mismatch!)
@@ -266,6 +279,14 @@ class SamApp:
                 health_fn=self._conversation_health_check,
                 shutdown_fn=self._shutdown_conversation,
             ),
+            BuiltinModule(
+                module_id="avatar",
+                name="Desktop Avatar",
+                version=__version__,
+                description="Optional 2D figure that shows what SAM does; it records nothing.",
+                health_fn=self._avatar_health_check,
+                shutdown_fn=self._shutdown_avatar,
+            ),
         ]
 
     def _memory_health_check(self) -> dict[str, object]:
@@ -333,6 +354,8 @@ class SamApp:
             soon = state in (ActivationState.STANDBY, ActivationState.WAKE_DETECTED)
             if soon and self.conversation is not None:
                 self.conversation.prepare()
+            if self.avatar is not None:
+                self.avatar.show_activation(state)
             on_change(state)
 
         def paused() -> None:
@@ -457,6 +480,120 @@ class SamApp:
         self.config_manager.save(updated)
         self.config = updated
 
+    # Avatar
+
+    @property
+    def avatar(self) -> Avatar | None:
+        """The avatar, or None before start and while the avatar module is off."""
+        if self._avatar is None or not self.registry.get("avatar").enabled:
+            return None
+        return self._avatar
+
+    def open_avatar(self, *, if_wanted: bool = True) -> str | None:
+        """Show the avatar. Returns why that did not work, or None.
+
+        With `if_wanted` nothing happens unless the user turned the avatar on.
+        """
+        if if_wanted and not self.config.get("avatar", {}).get("enabled", False):
+            return None
+        if self.avatar is None:
+            return None if if_wanted else "The avatar module is turned off."
+        if self.config["modes"]["resource_mode"] == "gaming_focus":
+            return "The avatar stays away while the resource mode is gaming_focus."
+        try:
+            self.avatar.open()
+        except AvatarError as exc:
+            return str(exc)
+        if self.voice_manager is not None:
+            self.voice_manager.speech_listener = self.avatar  # Moves the mouth.
+        return None
+
+    def toggle_avatar(self) -> str | None:
+        """Minimize the avatar, bring it back, or open it. Returns a problem or None."""
+        if self.avatar is not None and self.avatar.is_open:
+            self.avatar.toggle()
+            return None
+        return self.open_avatar(if_wanted=False)
+
+    def show_mood(self, session: Session, state: AvatarState | None = None) -> None:
+        """Let the avatar's face fit the conversation. It never changes an answer."""
+        if self.avatar is None or self.conversation is None:
+            return
+        feelings = self.conversation.settings.companion
+        self.avatar.feel(expression_for(session.mood, feelings))
+        if state is not None:
+            self.avatar.show_state(state)
+
+    @contextmanager
+    def _only_avatar(self) -> Iterator[None]:
+        """Allow one avatar per SAM folder. Windows frees the lock even after a crash."""
+        lock = AdvisoryFileLock(self.paths.data_dir / "avatar.lock", timeout_s=0.5)
+        try:
+            lock.acquire()
+        except MemoryBusyError:
+            raise AvatarError("The avatar is already shown by another SAM window.") from None
+        except OSError as exc:
+            raise AvatarError(
+                f"The avatar could not create its lock file ({type(exc).__name__})."
+            ) from exc
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def avatar_status(self) -> dict[str, Any]:
+        """Describe the avatar settings. Opens no window."""
+        avatar = self.config.get("avatar", {})
+        return {
+            "enabled": bool(avatar.get("enabled", False)),
+            "character": avatar.get("character"),
+            "characters": available_characters(self.paths.data_dir / "avatars"),
+            "size": avatar.get("size"),
+            "position": avatar.get("position"),
+            "settings": {
+                key: avatar.get(key)
+                for key in (*AVATAR_SWITCHES, *AVATAR_CHOICES)
+                if key != "enabled"
+            },
+            "privacy": "The avatar records nothing and never looks at your screen.",
+        }
+
+    def save_avatar_config(self, changes: dict[str, Any]) -> None:
+        """Change the `avatar` section: checked, backed up, and written atomically."""
+        self._refuse_if_damaged()
+        updated = self.config | {"avatar": dict(self.config.get("avatar", {})) | changes}
+        self.config_manager.save(updated)
+        self.config = updated
+
+    def _avatar_health_check(self) -> dict[str, object]:
+        if self.avatar is None:
+            return {"ok": True, "status": "disabled"}
+        return {"ok": True, "shown": self.avatar.is_open, "problem": self.avatar.problem}
+
+    def _shutdown_avatar(self) -> None:
+        if self._avatar is None:
+            return
+        self._avatar.close()
+        before, after = self._avatar.settings.placement, self._avatar.placement
+        if after == before or self._config_recovered:
+            return
+        # Read again: another window may have changed other settings since this one started.
+        latest = self.config_manager.load(recover=True)
+        if latest.recovered:
+            return
+        moved = {
+            "size": after.height,
+            "position": None if after.position is None else list(after.position),
+            "always_on_top": after.always_on_top,
+        }
+        try:
+            self.config_manager.save(
+                latest.config | {"avatar": dict(latest.config.get("avatar", {})) | moved}
+            )
+        except ConfigError as exc:
+            if self.logger:
+                self.logger.warning("The place of the avatar was not saved: %s", exc)
+
     def _refuse_if_damaged(self) -> None:
         if self._config_recovered:
             raise ConfigError(
@@ -519,8 +656,10 @@ class SamApp:
         engine = self.conversation
         if engine is None:
             return None
+        session = self._spoken_session(engine)
         try:
-            reply = engine.ask(self._spoken_session(engine), heard.text, spoken=True)
+            reply = engine.ask(session, heard.text, spoken=True)
+            self.show_mood(session)
         except ConversationError as exc:
             on_problem(str(exc))
             return None

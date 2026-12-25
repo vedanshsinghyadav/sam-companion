@@ -32,6 +32,7 @@ from sam.voice.interfaces import (
     AudioClip,
     AudioInput,
     AudioOutput,
+    SpeechListener,
     SpeechModel,
     SpeechToText,
     TextToSpeech,
@@ -94,6 +95,7 @@ class VoiceManager:
         self._state = "idle"
         self._stop_speaking = threading.Event()
         self._recording: object | None = None  # Identifies the recording in progress.
+        self.speech_listener: SpeechListener | None = None
         self.keep_both_loaded = False  # Saves about a second per turn in a conversation.
 
     @property
@@ -403,6 +405,7 @@ class VoiceManager:
                     if not on_start():
                         return False
                 self.speaker.play(clip)
+                self._tell_listener(lambda listener, clip=clip: listener.speaking(clip))
                 on_clip(text, clip)
                 deadline = time.monotonic() + clip.duration_s + _SPEAKER_GRACE_S
                 while self.speaker.is_playing:
@@ -415,9 +418,20 @@ class VoiceManager:
         finally:
             quit_worker.set()
             self.speaker.stop()
+            if started:
+                self._tell_listener(lambda listener: listener.silent(complete=complete))
             if not complete:
                 on_stop()  # Before waiting: the worker may be waiting for the next text.
             worker.join()  # The model must be idle before anything may unload it.
+
+    def _tell_listener(self, what: Callable[..., None]) -> None:
+        """A fault in the listener must not interrupt SAM's voice."""
+        if self.speech_listener is None:
+            return
+        try:
+            what(self.speech_listener)
+        except Exception as exc:
+            logger.warning("The speech listener failed (%s).", type(exc).__name__)
 
     def stop_speaking(self) -> None:
         """Stop speech from any thread."""

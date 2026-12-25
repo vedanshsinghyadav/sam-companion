@@ -287,7 +287,12 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
             failure.append(exc)
 
     say = ", ".join(p["say"] for p in app.wake_status()["phrases"] if p["enabled"])
-    _notice(f"Wake phrases: {say}. Keys: M = mute, C = cancel, Q = quit.")
+    if problem := app.open_avatar():
+        warn(problem)
+    keys = "M = mute, C = cancel, Q = quit"
+    if app.avatar is not None and app.avatar.is_open:
+        keys += ", V = hide or show the avatar"
+    _notice(f"Wake phrases: {say}. Keys: {keys}.")
     started = time.monotonic()
     worker = threading.Thread(target=work, name="sam-voice-standby", daemon=True)
     worker.start()
@@ -300,6 +305,8 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
                     session.cancel()
                 elif key == "q":
                     session.stop()
+                elif key == "v" and (problem := app.toggle_avatar()):
+                    warn(problem)
             if args.seconds and time.monotonic() - started >= args.seconds:
                 session.stop()
             worker.join(_KEY_POLL_S)

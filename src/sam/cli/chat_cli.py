@@ -11,16 +11,18 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from sam.avatar.expressions import AvatarState
 from sam.cli.memory_cli import _read_stdin_utf8
 from sam.conversation import ConversationEngine
 from sam.conversation.errors import ConversationError, ConversationInputError
+from sam.conversation.reply import Reply
 from sam.conversation.session import Session
 from sam.core.app import SamApp
 
 EmitFn = Callable[..., None]
 _HELP = (
     "Type a message. /new starts over, /mode NAME changes the mode, /mood shows what I "
-    "noticed, /quit ends, Ctrl+C stops an answer."
+    "noticed, /avatar hides or shows my face, /quit ends, Ctrl+C stops an answer."
 )
 
 
@@ -43,15 +45,24 @@ def _notice(message: str) -> None:
 def _answer(engine: ConversationEngine, session: Session, text: str, *, show: bool) -> Any:
     """Stream one answer. Ctrl+C stops the answer and keeps the conversation."""
     with engine.ask(session, text) as reply:
-        try:
-            for piece in reply:
-                if show:
-                    print(piece, end="", flush=True)
-        except KeyboardInterrupt:
-            reply.cancel()
-        if show:
-            print()
+        _show(reply, show=show)
     return reply
+
+
+def _show(
+    reply: Reply, *, show: bool = True, on_first: Callable[[], None] = lambda: None
+) -> None:
+    """Print an answer while it is being written. `on_first` runs with the first words."""
+    try:
+        for number, piece in enumerate(reply):
+            if not number:
+                on_first()
+            if show:
+                print(piece, end="", flush=True)
+    except KeyboardInterrupt:
+        reply.cancel()
+    if show:
+        print()
 
 
 def _change_mode(engine: ConversationEngine, session: Session, name: str) -> str:
@@ -77,8 +88,24 @@ def _describe_mood(engine: ConversationEngine, session: Session) -> str:
     return f"In your last message I noticed: {heard}. It is not saved."
 
 
-def _talk(engine: ConversationEngine) -> None:
+def _answer_with_face(app: SamApp, engine: ConversationEngine, session: Session, text: str) -> None:
+    """Answer while the avatar, if there is one, thinks and then shows the mood."""
+    print("SAM: ", end="", flush=True)
+    try:
+        with engine.ask(session, text) as reply:
+            app.show_mood(session, AvatarState.THINKING)
+            _show(reply, on_first=lambda: app.show_mood(session, AvatarState.SPEAKING))
+    except ConversationError as exc:
+        _notice(f"\n{exc}")
+    finally:
+        if app.avatar is not None:
+            app.avatar.show_state(AvatarState.IDLE)
+
+
+def _talk(app: SamApp, engine: ConversationEngine) -> None:
     session = engine.new_session()
+    if problem := app.open_avatar():
+        _notice(f"Warning: {problem}")
     engine.prepare()  # The model loads while the user reads and types.
     _notice(_HELP)
     while True:
@@ -96,14 +123,12 @@ def _talk(engine: ConversationEngine) -> None:
             _notice(_change_mode(engine, session, text[5:].strip()))
         elif text == "/mood":
             _notice(_describe_mood(engine, session))
+        elif text == "/avatar":
+            _notice(app.toggle_avatar() or "Done.")
         elif text in ("/help", "/?"):
             _notice(_HELP)
         elif text:
-            print("SAM: ", end="", flush=True)
-            try:
-                _answer(engine, session, text, show=True)
-            except ConversationError as exc:
-                _notice(f"\n{exc}")
+            _answer_with_face(app, engine, session, text)
 
 
 def handle_chat_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn) -> int:
@@ -130,7 +155,7 @@ def handle_chat_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn) 
             return 0
         if not sys.stdin.isatty():
             raise ConversationInputError("Without a terminal, use --text-stdin.")
-        _talk(engine)
+        _talk(app, engine)
         return 0
     finally:
         app.shutdown()

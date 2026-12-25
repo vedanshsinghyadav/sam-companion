@@ -6,7 +6,7 @@
 
 *Warm, expressive, independent-minded, and trustworthy — built cleanly one tested version at a time.*
 
-![Version](https://img.shields.io/badge/version-v0.7.0%20(V7)-blue)
+![Version](https://img.shields.io/badge/version-v0.8.0%20(V8)-blue)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white)
 ![Network](https://img.shields.io/badge/default%20mode-offline--first-success)
@@ -89,6 +89,10 @@ After `sam voice wake on`, `sam voice standby` waits for "Hey Samriddhi" or "SAM
 
 SAM fits her words and the pace of her voice to how a message sounds, and has modes such as `teacher` or your own. Moods are guesses, are never saved or logged, and can be turned off. SAM is not a safe way to detect that somebody is in danger, and how well her answers fit has not been checked systematically with real people; see the [V7 Emotional Design](docs/V7_EMOTIONAL_DESIGN.md).
 
+### V8 — Desktop Avatar (released in `v0.8.0`)
+
+`sam avatar on` shows a small 2D figure of SAM in `sam chat` and `sam voice standby`. She blinks, shows expressions that fit the mood, moves her mouth while she speaks, and shows when the microphone is open. She is off by default, records nothing, and never looks at your screen; see the [V8 Avatar Design](docs/V8_AVATAR_DESIGN.md).
+
 ### Everyday CLI Commands
 
 ```powershell
@@ -137,6 +141,10 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m sam companion               # Show settings and modes
 .\.venv\Scripts\python.exe -m sam companion mode teacher  # Change the mode
 .\.venv\Scripts\python.exe -m sam companion set notice_feelings off
+
+# V8 avatar
+.\.venv\Scripts\python.exe -m sam avatar show --demo   # Look at all faces and states
+.\.venv\Scripts\python.exe -m sam avatar on            # Show her in conversations (off by default)
 ```
 
 Piped text must be UTF-8. Windows PowerShell 5.1 replaces Hindi with `?` before SAM receives it, so set this once per session before piping:
@@ -166,6 +174,7 @@ sam-companion/
 │   ├── voice/                 # V4 microphone, speaker, speech engines; V5 wake word and standby
 │   ├── conversation/          # V6 conversation engine, sessions, and local AI models
 │   ├── companion/             # V7 signs of feelings, fitting answers, and modes
+│   ├── avatar/                # V8 2D figure: character, animation, and window
 │   └── cli/                   # main.py, memory_cli.py, voice_cli.py
 ├── tools/                     # Opt-in voice model setup + voice and wake-word benchmarks
 ├── tests/                     # Unit, integration, fuzz & CLI tests
@@ -365,15 +374,15 @@ Key verified implementation properties:
 
 ---
 
-## 5. Desktop Avatar *(Planned — Not Yet Implemented)*
+## 5. Desktop Avatar *(Released in V8)*
 
-An operational desktop avatar does **not** exist in the current repository. When built in a future era, SAM's visual identity is intended to complement voice and text without distracting the user or wasting laptop resources:
+SAM's visual identity complements voice and text without distracting the user or wasting laptop resources:
 
 - **Desktop presence:** Optional floating companion window with an **always-on-top** toggle and instant hide/show control.
 - **Clear interaction states:** Visual cues for **Idle**, **Listening**, **Thinking**, and **Speaking** — doubling as a clear privacy indicator when the microphone is active.
 - **Emotion-based expressions:** Subtle, context-matched facial or visual expressions aligned with SAM's tone (warm, playful, focused, calm, serious).
-- **Customizable appearance:** Swappable visual themes or models without touching SAM's core logic or Personality Constitution.
-- **Low-resource operation:** Hardware-friendly rendering that scales down or pauses automatically under `eco`, `low_resource`, or `gaming_focus` modes.
+- **Customizable appearance:** Swappable characters without touching SAM's core logic or Personality Constitution.
+- **Low-resource operation:** Drawing scales down under `eco` and `low_resource`, stops while minimized, and stays off under `gaming_focus`.
 
 ---
 
