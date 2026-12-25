@@ -138,7 +138,7 @@ def _script(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
         ("print('no json')", "can't open"),
         ("print('[1]')", "can't open"),
         ('print(\'{"problem": "PRIVATE"}\')', "can't open"),
-        ('print(\'{"problem": "password"}\')', "password"),
+        ('print(\'{"problem": "locked"}\')', "password"),
     ],
 )
 def test_strange_answers_of_the_helper(
