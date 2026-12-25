@@ -19,7 +19,7 @@ Complete on `feature/v9-pc-automation`, built on V8. Not pushed, merged, or rele
 
 ## Tests
 
-2,062 passed, 0 failed, 4 skipped, over 53 files. V8 had 1,511 passed. No earlier test was
+2,120 passed, 0 failed, 4 skipped, over 54 files. V8 had 1,511 passed. No earlier test was
 weakened; three that count modules or name the version were updated. New code is covered to 76–100%
 per file, all of SAM to 92%. Ruff, Bandit, and `pip check` report nothing.
 
@@ -39,6 +39,9 @@ Found by rereading the code, fixed, and covered by tests:
 - "Mic off" by voice left the microphone on while the AI model claimed to be quiet (seen in the
   user's test). A fixed rule now closes it. Not yet
   confirmed with a real voice: the SAM in the user's terminal still ran the old code.
+- The AI model said "I am opening Opera" and "you have allowed Opera" while nothing happened (seen in
+  the user's test). Unknown names now get a fixed answer, and such claims are replaced before they
+  are spoken or shown. Tested with the user's sentences, not yet with the real model.
 - "Chup" did not end the conversation, and "Theek hai. Open calculator" was not understood (seen in
   the user's test). Not yet tried again with a real voice.
 - By voice, the AI model claimed that it could turn PC control on (found by the user). Fixed rules

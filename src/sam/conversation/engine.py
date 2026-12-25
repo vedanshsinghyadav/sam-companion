@@ -25,6 +25,7 @@ from typing import Any, Protocol
 from sam.companion.adapt import CAREFUL_FOR, CompanionSettings, advice, delivery, general_advice
 from sam.companion.cues import Reading, in_crisis, read_cues
 from sam.companion.modes import BUILT_IN, Mode, all_modes, requested_mode, style_for
+from sam.conversation.claims import about_the_pc, without_false_claims
 from sam.conversation.errors import (
     ConversationError,
     ConversationInputError,
@@ -105,6 +106,7 @@ class PCLink(Protocol):
 Produce = Callable[["Reply", Cancellation], Iterator[str]]
 
 _WARM_UP_S = 10.0
+_PC_TALK_TURNS = 4  # A model picks up a request from a few messages ago.
 _ACTION_WAIT_S = 1900.0  # Actions have their own, shorter limits.
 _NEXT_MESSAGE_TOKENS = 100  # Room for a usual message and the language rule.
 
@@ -390,6 +392,7 @@ class ConversationEngine:
             if choice == "yes":
 
                 def act(_reply: Reply, cancelled: Cancellation) -> Iterator[str]:
+                    session.acted = True
                     yield pc.do(
                         waiting, language, spoken=spoken, is_cancelled=lambda: bool(cancelled)
                     )
@@ -576,7 +579,11 @@ class ConversationEngine:
                 timeout_s=settings.first_wait_s,
             )
             empty = True
-            for piece in without_thinking(self._generate(reply, messages, limits, cancelled)):
+            pieces = without_thinking(self._generate(reply, messages, limits, cancelled))
+            if about_the_pc([m.text for m in recent if m.role == "user"][-_PC_TALK_TURNS:]):
+                correction = say("pc_nothing_done", language)
+                pieces = without_false_claims(pieces, correction, acted=session.acted)
+            for piece in pieces:
                 empty = empty and not piece.strip()
                 yield piece
             if empty and not cancelled:

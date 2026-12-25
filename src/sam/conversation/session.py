@@ -32,6 +32,7 @@ class Session:
         self.messages: list[Message] = []
         self.topic = ""  # The last message that stood on its own, for later follow-ups.
         self.has_answers = False  # Something was said that "why?" could refer to.
+        self.acted = False  # Something was tried on the PC after a yes.
         self.chosen_language: Language | None = None  # "Reply in Hindi", until changed.
         self.language: Language | None = None
         self.mode = ""  # Chosen in this conversation; empty means the one from the settings.
@@ -47,7 +48,7 @@ class Session:
         self._to_forget = ("", "")
         self._to_do = None
         self.mood.clear()
-        self.has_answers = False
+        self.has_answers = self.acted = False
         self.language = self.chosen_language = None
 
     def ask_to_remember(self, note: str) -> None:

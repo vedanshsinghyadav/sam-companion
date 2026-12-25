@@ -292,20 +292,26 @@ class Quiet(Enum):
 
 
 def wants_quiet(text: str) -> Quiet | None:
-    """What a message asks for that contains nothing else, also when said twice."""
+    """What a message asks for, also when said twice.
+
+    "Mic off" between commas or full stops counts even if other talk was picked up around it:
+    closing the microphone by mistake costs one key, leaving it open may cost privacy. "Be
+    quiet" must stand alone.
+    """
     wanted: Quiet | None = None
+    other = False
     for part in re.split(r"[.,!?…।]+", _CALL_RE.sub("", text.strip())):
         part = " ".join(part.split())
         if not part or _ONLY_BESIDE_RE.fullmatch(part):
             continue
         part = _AFTER_QUIET_RE.sub("", _BEFORE_QUIET_RE.sub("", part))
         if _MIC_OFF.fullmatch(part):
-            wanted = Quiet.MIC_OFF
-        elif not _PAUSE.fullmatch(part):
-            return None
+            return Quiet.MIC_OFF
+        if _PAUSE.fullmatch(part):
+            wanted = Quiet.PAUSE
         else:
-            wanted = wanted or Quiet.PAUSE
-    return wanted
+            other = True
+    return None if other else wanted
 
 
 def is_unfinished(text: str) -> bool:

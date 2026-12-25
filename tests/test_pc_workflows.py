@@ -343,6 +343,50 @@ def test_what_is_not_allowed_comes_with_the_command(talk: Any, text: str, comman
     assert model.seen == []
 
 
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Open Kupera.", "kupera"), ("Open upera.", "upera"), ("Open open.", "open"),
+        ("Theek hai. Open node pad", "node pad"), ("kupera kholo", "kupera"),
+        ("open python", "python"), ("कुपेरा खोलो", "कुपेरा"),
+    ],
+)  # fmt: skip
+def test_an_unknown_app_is_never_left_to_the_model(talk: Any, text: str, name: str) -> None:
+    _, engine, model, probe = talk
+    session = engine.new_session()
+    answer = _say(engine, session, text, spoken=True)
+    assert name in answer
+    assert "opened nothing" in answer or "कुछ नहीं खोला" in answer
+    assert _say(engine, session, "yes") == "Just talk."
+    assert (probe.runs, len(model.seen)) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "open your heart", "open the door", "open source software", "Open up", "darwaza kholo",
+        "open a bank account", "how do I open a jar", "दरवाज़ा खोलो", "notepad mat kholo",
+        "open questions about physics and life", "Open.",
+    ],
+)  # fmt: skip
+def test_open_in_ordinary_talk_goes_to_the_model(talk: Any, text: str) -> None:
+    _, engine, _, _ = talk
+    assert _say(engine, engine.new_session(), text) == "Just talk."
+
+
+def test_a_false_claim_is_replaced_and_not_kept(desk: Desk) -> None:
+    desk.allow()
+    engine, _ = _engine(desk, "ठीक है। मैं Opera खोल रही हूँ। और कुछ?", "Sure. I'm opening it. Bye.")
+    session = engine.new_session()
+    first = _say(engine, session, "Woh jo maine open bola tha", spoken=True)
+    assert "खोल रही" not in first
+    assert first.startswith("ठीक है। मैंने अभी")
+    assert "और कुछ" not in first
+    second = _say(engine, session, "Operate.")
+    assert "opening it" not in second
+    assert all("खोल रही" not in m.text and "opening it" not in m.text for m in session.messages)
+
+
 def test_a_new_request_is_not_a_yes_to_the_question_before(talk: Any) -> None:
     _, engine, _, probe = talk
     session = engine.new_session()

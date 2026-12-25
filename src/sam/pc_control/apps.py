@@ -29,6 +29,7 @@ ALIASES = {
     "microsoft word": "word", "microsoft excel": "excel", "ms excel": "excel",
     "microsoft powerpoint": "powerpoint", "powershell": "windows powershell",
     "cmd": "command prompt", "store": "microsoft store",
+    "opera gx": "opera gx browser", "opera.gx": "opera gx browser",
     "नोटपैड": "notepad", "नोट पैड": "notepad", "कैलकुलेटर": "calculator", "क्रोम": "google chrome",
     "एज": "microsoft edge", "वीएस कोड": "visual studio code", "वी एस कोड": "visual studio code",
     "वर्ड": "word", "एक्सेल": "excel", "पावरपॉइंट": "powerpoint", "स्पॉटिफाई": "spotify",

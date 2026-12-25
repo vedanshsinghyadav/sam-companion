@@ -164,6 +164,17 @@ _PHRASES = {
         "Tumne mujhe abhi {note} ki ijazat nahi di hai. "
         "Terminal mein yeh likho: {command}",
     ),
+    "pc_unknown": (
+        "I don't know which app you mean by {note}, so I opened nothing.",
+        "मुझे नहीं पता कि {note} से तुम्हारा मतलब कौन सा ऐप है, इसलिए मैंने कुछ नहीं खोला।",
+        "Mujhe nahi pata ki {note} se tumhara matlab kaun sa app hai, isliye maine kuch nahi "
+        "khola.",
+    ),
+    "pc_nothing_done": (
+        "I did nothing on your PC just now. Say only open and the name of the app.",
+        "मैंने अभी तुम्हारे पीसी पर कुछ नहीं किया। सिर्फ़ open और ऐप का नाम बोलो।",
+        "Maine abhi tumhare PC par kuch nahi kiya. Sirf open aur app ka naam bolo.",
+    ),
     "pc_no_permission": ("{note}", "इसकी इजाज़त नहीं है। {note}", "Iski ijazat nahi hai. {note}"),
     "pc_type_it": (
         "This is a bigger step, so a spoken yes is not enough. Please ask me in sam chat.",

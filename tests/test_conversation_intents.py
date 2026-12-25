@@ -193,6 +193,7 @@ def test_symbols_are_spoken_as_words() -> None:
         "stop listening", "don't listen to me", "mic band karo", "Accha Sam mic off kar do",
         "theek hai, mic ko band kar do", "mat suno", "sunna band karo", "माइक बंद करो",
         "अच्छा, माइक ऑफ कर दो।", "मुझे मत सुनो", "Mic off?", "Chup. Mic off.",
+        "Mic off, miss laga di, wali uske andar dhyan lagna. Hain? Haan.",
     ],
 )  # fmt: skip
 def test_requests_to_close_the_microphone(text: str) -> None:
@@ -231,7 +232,7 @@ def test_requests_to_be_quiet(text: str) -> None:
         "", "okay", "chup kyun ho", "woh chup hai", "main chup hoon", "don't stop",
         "stop the music", "how do I stop smoking", "quiet place movie",
         "chup mat raho", "वह चुप है", "bus stop", "chop the onions",
-        "he told me to shut up",
+        "he told me to shut up", "Chup. Woh kya bol raha hai?",
     ],
 )  # fmt: skip
 def test_other_talk_goes_on(text: str) -> None:

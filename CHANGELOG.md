@@ -28,6 +28,7 @@ Off by default. See the [V9 design](docs/V9_PC_AUTOMATION_DESIGN.md).
 ### Fixed
 - SAM answered "mic off" as if she had stopped listening, but the microphone stayed on.
 - Requests such as "Theek hai. Open Notepad" were not understood because of the words in front.
+- The AI model claimed to open apps, or that they were allowed. Such claims are now replaced before you hear them.
 - "Calculator allow" made the AI model claim that permission was given. SAM now names the command to type, also when an app or website is not allowed yet.
 
 No new package.

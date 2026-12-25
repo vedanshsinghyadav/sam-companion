@@ -130,8 +130,8 @@ def allow_command(name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Request:
-    # open, close, switch, site, sort, health, undo, workflow, not_allowed, or permission. The
-    # name of a permission is the command that the user has to type.
+    # open, close, switch, site, sort, health, undo, workflow, not_allowed, unknown, or permission.
+    # The name of a permission is the command that the user has to type.
     kind: str
     name: str = ""
     params: Mapping[str, str] = field(default_factory=dict)
@@ -164,6 +164,34 @@ def match_site(name: str, sites: Iterable[str]) -> str:
     return ""
 
 
+_OPEN_ONLY = (
+    re.compile(r"(?:open|launch) (?P<x>\S+(?: \S+){0,2}?)(?: app)?", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,2}}?)(?: app)? (?:khol(?:o| ?do)|open {_DO})", re.I),
+    re.compile(rf"(?P<x>\S+(?: \S+){{0,2}}?)(?: ऐप)? (?:खोलो|खोल दो|ओपन {_DO_HINDI})"),
+)
+# "Open your heart", "open the door", "open source", and "darwaza kholo" are not about apps.
+_NO_APP_RE = re.compile(
+    r"(?:^|\s)(?:the|a|an|my|your|his|her|our|their|it|this|that|them|up|to|and|or|for|in|about|with|"
+    r"source|mind|door|window|heart|eyes?|mouth|book|gate|ise|isko|usko|apna|apni|apne|mera|meri|mere|"
+    r"aur|mat|nahi|kaise|kyun|darwaza|khidki|aankh|aankhen|dil|muh|kitaab|इसे|इसको|उसे|उसको|अपना|अपनी|"
+    r"अपने|मेरा|मेरी|मेरे|और|मत|नहीं|कैसे|क्यों|दरवाज़ा|दरवाजा|खिड़की|आँख|आँखें|आंखें|दिल|मुँह|किताब)(?=\s|$)|"
+    r"[.,!?;:।]\s",
+    re.I,
+)
+
+
+def _core(text: str) -> str:
+    """The request without the small words around it."""
+    match = _LEAD.match(text := text.strip())
+    return _POLITE_END.sub("", text[match.end() if match else 0 :].strip(" \t\n.!?,।"))
+
+
+def unknown_app(text: str) -> str:
+    """The name in a short "open X" that fits no app, or "". Ask only if nothing else fits."""
+    name = _said(_OPEN_ONLY, _core(text))
+    return "" if len(name) > 40 or _NO_APP_RE.search(name) else name
+
+
 def understand_request(
     text: str,
     *,
@@ -173,8 +201,7 @@ def understand_request(
     aliases: Mapping[str, str],
 ) -> Request | None:
     """Return what the user asks for, or None if this is just talk."""
-    match = _LEAD.match(text := text.strip())
-    core = _POLITE_END.sub("", text[match.end() if match else 0 :].strip(" \t\n.!?,।"))
+    core = _core(text)
     if not core or len(core) > 120 or "\n" in core:
         return None
     if _TURN_ON.fullmatch(core):

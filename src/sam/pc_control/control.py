@@ -14,7 +14,7 @@ from sam.pc_control.engine import ActionEngine, Proposal
 from sam.pc_control.errors import ApprovalError, NotAllowedError, PCControlError
 from sam.pc_control.model import Action, Plan, Result, Risk, Status
 from sam.pc_control.policy import Policy
-from sam.pc_control.requests import Request, allow_command, understand_request
+from sam.pc_control.requests import Request, allow_command, understand_request, unknown_app
 from sam.pc_control.workflows import WorkflowPlan, WorkflowRunner
 
 _UNDO_HINT = " You can undo this with"
@@ -72,6 +72,8 @@ class PCControl:
             workflows=self.workflows.known() if policy.enabled else (),
             aliases=apps.ALIASES,
         )
+        if found is None and policy.enabled and (name := unknown_app(text)):
+            return Request("unknown", name)
         clear = ("open", "close", "site", "not_allowed", "permission")
         return found if policy.enabled or (found and found.kind in clear) else None
 
@@ -85,6 +87,8 @@ class PCControl:
             return say("pc_permission", language, note=request.name), None
         if not self.is_on():
             return say("pc_off", language), None
+        if request.kind == "unknown":
+            return say("pc_unknown", language, note=request.name), None
         if request.kind == "not_allowed":
             command = allow_command(request.name)
             return say("pc_not_allowed", language, note=request.name, command=command), None
