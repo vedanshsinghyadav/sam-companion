@@ -10,6 +10,8 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +22,7 @@ from sam.core.errors import ConfigError
 from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, OPEN_APPS, SITE_RE
 
 SCHEMA_VERSION = 1
+KEPT_BACKUPS = 50  # Of the settings; the oldest ones go first.
 
 ALLOWED_PERSONALITY_MODES = frozenset(
     {"companion", "best_friend", "assistant", "teacher", "researcher", "agent", "support"}
@@ -69,6 +72,8 @@ AVATAR_CHOICES = {
     "intensity": ("subtle", "balanced", "expressive"),
     "performance": ("auto", "smooth", "saver"),
 }
+DESKTOP_SWITCHES = ("close_to_tray", "listen_on_start", "free_memory_when_low")
+DESKTOP_THEMES = ("auto", "light", "dark")
 AVATAR_SIZES = (120, 1000)  # The same limits as in `sam.avatar.window`.
 CHARACTER_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,30}\Z")
 _LOOPBACK_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})/?\Z")
@@ -125,6 +130,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "avatar": {"enabled": True},
         "pc_control": {"enabled": True},
     },
+    "desktop": {
+        "theme": "auto",
+        "close_to_tray": False,
+        "listen_on_start": False,
+        "free_memory_when_low": True,
+    },
     "memory": {
         "required": False,
         "incognito": False,
@@ -149,6 +160,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "backend": "kokoro",
             "voice": "hf_alpha",
             "speed": 1.0,
+            "volume": 1.0,
         },
         "wake": {
             "enabled": False,
@@ -334,6 +346,8 @@ def _validate_voice(voice: Any) -> list[str]:
             errors.append(f"voice.{section}.{name_key} must be a plain name without a path.")
         if section == "tts" and not _is_number(cfg.get("speed", 1.0), 0.5, 2.0):
             errors.append("voice.tts.speed must be between 0.5 and 2.0.")
+        if section == "tts" and not _is_number(cfg.get("volume", 1.0), 0.0, 1.0):
+            errors.append("voice.tts.volume must be between 0.0 and 1.0.")
     return errors + _validate_wake(voice.get("wake", {}))
 
 
@@ -434,6 +448,22 @@ def _validate_avatar(cfg: Any) -> list[str]:
         and all(isinstance(v, int) and _is_number(v, -100_000, 100_000) for v in position)
     ):
         errors.append("avatar.position must be null or two whole numbers.")
+    return errors
+
+
+def _validate_desktop(cfg: Any) -> list[str]:
+    """Validate the optional `desktop` section: how the window behaves."""
+    if not isinstance(cfg, dict):
+        return ["desktop section must be an object."]
+    errors = [
+        f"desktop.{key} must be a boolean."
+        for key in DESKTOP_SWITCHES
+        if not isinstance(cfg.get(key, False), bool)
+    ]
+    if set(cfg) - {*DESKTOP_SWITCHES, "theme"}:
+        errors.append(f"desktop may only contain {sorted((*DESKTOP_SWITCHES, 'theme'))}.")
+    if cfg.get("theme", "auto") not in DESKTOP_THEMES:
+        errors.append(f"desktop.theme must be one of {list(DESKTOP_THEMES)}.")
     return errors
 
 
@@ -548,6 +578,8 @@ def validate_config(data: Any) -> list[str]:
 
     if data.get("schema_version") != SCHEMA_VERSION:
         errors.append(f"schema_version must be {SCHEMA_VERSION}.")
+    if "desktop" in data:
+        errors.extend(_validate_desktop(data["desktop"]))
 
     modes = data.get("modes")
     if not isinstance(modes, dict):
@@ -727,11 +759,30 @@ def atomic_write_json(
         raise
 
 
-def _read_config_json(path: Path) -> Any:
+def read_config_json(path: Path) -> Any:
     """Parse JSON config, accepting the BOM-marked encodings Windows editors and shells write."""
     raw = path.read_bytes()
     is_utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
     return json.loads(raw.decode("utf-16" if is_utf16 else "utf-8-sig"))
+
+
+# Each function turns settings of that schema version into the next one. V1 to V11 only added
+# settings, which the defaults fill in, so there has been no need for one yet.
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+
+
+def migrate(raw: dict[str, Any]) -> dict[str, Any]:
+    """Bring older settings up to the schema version of this SAM. The file is not touched."""
+    version = raw.get("schema_version", SCHEMA_VERSION)
+    if type(version) is int and version > SCHEMA_VERSION:
+        raise ConfigError(
+            "These settings were saved by a newer SAM. Update SAM, or go back to an earlier "
+            "copy from the backups folder."
+        )
+    while type(version) is int and version < SCHEMA_VERSION and version in MIGRATIONS:
+        raw = MIGRATIONS[version](copy.deepcopy(raw)) | {"schema_version": version + 1}
+        version += 1
+    return raw
 
 
 def _recovered_defaults(defaults: dict[str, Any], raw: Any = None) -> dict[str, Any]:
@@ -798,7 +849,7 @@ class ConfigManager:
     def _base_defaults(self) -> dict[str, Any]:
         if self.default_config_path is not None and self.default_config_path.exists():
             try:
-                raw = _read_config_json(self.default_config_path)
+                raw = read_config_json(self.default_config_path)
                 if isinstance(raw, dict) and not validate_config(raw):
                     return copy.deepcopy(raw)
             except (OSError, ValueError):
@@ -819,7 +870,7 @@ class ConfigManager:
             )
 
         try:
-            raw = _read_config_json(self.local_config_path)
+            raw = read_config_json(self.local_config_path)
         except (OSError, ValueError) as exc:  # ValueError covers bad JSON and bad encoding
             if not recover:
                 raise ConfigError(f"Failed to read configuration: {exc}") from exc
@@ -847,8 +898,11 @@ class ConfigManager:
                 warnings=warnings,
             )
 
-        merged = deep_merge(defaults, raw)
-        errors = validate_config(merged)
+        try:
+            merged = deep_merge(defaults, migrate(raw))
+            errors = validate_config(merged)
+        except ConfigError as exc:
+            merged, errors = defaults, [str(exc)]
         if errors:
             if not recover:
                 raise ConfigError("Configuration validation failed: " + "; ".join(errors))
@@ -880,6 +934,9 @@ class ConfigManager:
         stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%fZ")
         backup_path = self.backups_dir / f"local_config.{stamp}.json.bak"
         shutil.copy2(self.local_config_path, backup_path)
+        for old in sorted(self.backups_dir.glob("local_config.*.json.bak"))[:-KEPT_BACKUPS]:
+            with suppress(OSError):
+                old.unlink()
         return backup_path
 
     def save(self, config: dict[str, Any]) -> Path | None:

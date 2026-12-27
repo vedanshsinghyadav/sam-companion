@@ -42,6 +42,12 @@
     "avatar": { "enabled": true },
     "pc_control": { "enabled": true }
   },
+  "desktop": {
+    "theme": "auto",
+    "close_to_tray": false,
+    "listen_on_start": false,
+    "free_memory_when_low": true
+  },
   "memory": {
     "required": false,
     "incognito": false,
@@ -65,7 +71,8 @@
     "tts": {
       "backend": "kokoro",
       "voice": "hf_alpha",
-      "speed": 1.0
+      "speed": 1.0,
+      "volume": 1.0
     },
     "wake": {
       "enabled": false,

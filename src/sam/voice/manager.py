@@ -39,6 +39,7 @@ from sam.voice.interfaces import (
     Transcript,
     WakeDetector,
 )
+from sam.voice.numeric import load_numpy
 
 logger = logging.getLogger("sam.voice")
 
@@ -97,6 +98,7 @@ class VoiceManager:
         self._recording: object | None = None  # Identifies the recording in progress.
         self.speech_listener: SpeechListener | None = None
         self.keep_both_loaded = False  # Saves about a second per turn in a conversation.
+        self.saves_memory = False  # Never keeps both, however much memory is free.
 
     @property
     def state(self) -> str:
@@ -134,7 +136,8 @@ class VoiceManager:
 
     def _room_for_both(self, engine: SpeechModel) -> bool:
         needed = engine.required_ram_mb + _SPARE_RAM_MB
-        return self.keep_both_loaded and self._available_ram_mb() >= needed
+        wanted = self.keep_both_loaded and not self.saves_memory
+        return wanted and self._available_ram_mb() >= needed
 
     def _check_files(self, engine: SpeechModel) -> None:
         missing = engine.missing()
@@ -154,6 +157,7 @@ class VoiceManager:
                 "Close some apps and try again."
             )
         started = time.perf_counter()
+        load_numpy()
         engine.load()
         logger.info(
             "Voice model loaded: %s in %.2f s.", engine.model_name, time.perf_counter() - started
@@ -247,6 +251,22 @@ class VoiceManager:
     def find_speech(self, clip: AudioClip) -> list[tuple[float, float]]:
         """Return the start and end, in seconds, of each stretch of speech."""
         return self.stt.find_speech(clip)
+
+    def load_model(self, *, listening: bool) -> None:
+        """Load one speech model because the user wants it in memory."""
+        with self._operation("loading"):
+            self._load(self.stt if listening else self.tts)
+
+    def free_model(self, *, listening: bool) -> bool:
+        """Free one speech model. Returns False, and does nothing, while voice is at work."""
+        if not self._busy.acquire(blocking=False):
+            return False
+        try:
+            with self._models:
+                (self.stt if listening else self.tts).unload()
+            return True
+        finally:
+            self._busy.release()
 
     def release_models(self) -> None:
         """Free the large speech models; standby does not need them."""

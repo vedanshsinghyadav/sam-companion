@@ -155,6 +155,12 @@ class ConversationEngine:
         self._stopped = False
         self._warming: tuple[threading.Thread, Cancellation] | None = None
 
+    def follow(self, settings: EngineSettings, memory: MemoryLink) -> None:
+        """Use new settings from the next message on. The models stay as they are."""
+        with self._lock:
+            self.settings, self.memory = settings, memory
+            self.modes = all_modes(settings.companion.custom_modes)
+
     # Sessions
 
     def new_session(self) -> Session:

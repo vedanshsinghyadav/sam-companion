@@ -16,6 +16,41 @@ from sam.memory.manager import MemoryManager
 from sam.personality.loader import PersonalityConstitution
 
 _SIGHT_TOKENS = 6144  # A picture alone takes over a thousand.
+_LOW_RESOURCE_KEEP_MIN = 1.0  # An unused model goes earlier in the low-resource mode.
+
+
+def keep_loaded_s(config: dict[str, Any]) -> float:
+    """How long a model stays in memory after its last answer."""
+    minutes = float(config.get("conversation", {}).get("keep_loaded_minutes", 5))
+    if config.get("modes", {}).get("resource_mode") == "low_resource":
+        minutes = min(minutes, _LOW_RESOURCE_KEEP_MIN)
+    return minutes * 60
+
+
+def engine_settings(config: dict[str, Any]) -> EngineSettings:
+    """Everything about talking that needs no other model."""
+    cfg, personality = config.get("conversation", {}), config.get("personality", {})
+    defaults = EngineSettings()
+    companion = CompanionSettings(**config.get("companion", {}))
+    return EngineSettings(
+        context_tokens=int(cfg.get("context_tokens", 4096)),
+        max_reply_tokens=int(cfg.get("max_reply_tokens", 320)),
+        temperature=float(cfg.get("temperature", 0.7)),
+        first_wait_s=float(cfg.get("first_wait_seconds", 60)),
+        next_wait_s=float(cfg.get("next_wait_seconds", 20)),
+        idle_s=float(cfg.get("session_idle_minutes", 30)) * 60,
+        mode=companion.custom_mode
+        or str(config.get("modes", {}).get("personality_mode", defaults.mode)),
+        companion=companion,
+        style={k: personality.get(k, v) for k, v in defaults.style.items()},
+    )
+
+
+def memory_link(
+    config: dict[str, Any], memory: MemoryManager | None, memory_on: Callable[[], bool]
+) -> MemoryLink:
+    wanted = bool(config.get("conversation", {}).get("use_memory", True))
+    return MemoryLink(memory, enabled=lambda: wanted and memory_on())
 
 
 def create_engine(
@@ -42,7 +77,7 @@ def create_engine(
             str(name),
             models_dir,
             context_tokens=context_tokens,
-            keep_loaded_s=float(cfg.get("keep_loaded_minutes", 5)) * 60,
+            keep_loaded_s=keep_loaded_s(config),
             free_gpu_mb=free_gpu_mb,
             free_ram_mb=free_ram_mb,
             paused="Gaming mode is on, so SAM starts no AI model." if gaming else "",
@@ -61,27 +96,11 @@ def create_engine(
         paused="Gaming mode is on, so SAM starts no AI model." if gaming else "",
         sees=True,
     ) if able else None  # fmt: skip
-    personality = config.get("personality", {})
-    defaults = EngineSettings()
-    companion = CompanionSettings(**config.get("companion", {}))
     return ConversationEngine(
         models,
         constitution,
         pc=pc,
         sight=sight,
-        memory=MemoryLink(
-            memory, enabled=lambda: bool(cfg.get("use_memory", True)) and memory_on()
-        ),
-        settings=EngineSettings(
-            context_tokens=context_tokens,
-            max_reply_tokens=int(cfg.get("max_reply_tokens", 320)),
-            temperature=float(cfg.get("temperature", 0.7)),
-            first_wait_s=float(cfg.get("first_wait_seconds", 60)),
-            next_wait_s=float(cfg.get("next_wait_seconds", 20)),
-            idle_s=float(cfg.get("session_idle_minutes", 30)) * 60,
-            mode=companion.custom_mode
-            or str(config.get("modes", {}).get("personality_mode", defaults.mode)),
-            companion=companion,
-            style={k: personality.get(k, v) for k, v in defaults.style.items()},
-        ),
+        memory=memory_link(config, memory, memory_on),
+        settings=engine_settings(config),
     )

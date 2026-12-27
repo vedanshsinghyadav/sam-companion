@@ -182,11 +182,22 @@ class Microphone:
         self._release()
 
 
+def quieter(clip: AudioClip, volume: float) -> AudioClip:
+    """The same sound at 0 to 100 percent of its volume."""
+    if volume >= 1.0:
+        return clip
+    import numpy as np
+
+    samples = np.frombuffer(clip.pcm, dtype="<i2") * max(0.0, volume)
+    return AudioClip(samples.astype("<i2").tobytes(), clip.sample_rate)
+
+
 class Speaker:
     """Plays one clip at a time and can be stopped at any moment."""
 
-    def __init__(self, *, device: str | None = None) -> None:
+    def __init__(self, *, device: str | None = None, volume: float = 1.0) -> None:
         self._device = device
+        self._volume = volume
         self._lock = threading.Lock()
         self._stream: Any = None
 
@@ -205,6 +216,7 @@ class Speaker:
     def play(self, clip: AudioClip) -> None:
         sd = _sounddevice()
         self.stop()
+        clip = quieter(clip, self._volume)
         position = 0
 
         def on_audio(outdata: Any, _frames: int, _time: Any, _status: Any) -> None:

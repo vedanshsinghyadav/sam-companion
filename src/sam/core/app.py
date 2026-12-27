@@ -6,9 +6,11 @@ import logging
 import os
 import platform
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,7 +28,7 @@ from sam.conversation.errors import ConversationError, ModelUnavailableError
 from sam.conversation.intents import Quiet, is_unfinished, wants_quiet
 from sam.conversation.phrases import say
 from sam.conversation.session import Session
-from sam.conversation.setup import create_engine
+from sam.conversation.setup import create_engine, engine_settings, memory_link
 from sam.conversation.spoken import SpokenReply
 from sam.core.config import (
     AVATAR_CHOICES,
@@ -38,6 +40,7 @@ from sam.core.config import (
 )
 from sam.core.errors import (
     ConfigError,
+    ModuleRegistryError,
     PersonalityIntegrityError,
     ResourceMonitorError,
     SamError,
@@ -61,6 +64,8 @@ from sam.voice.wake import SherpaWakeDetector
 
 if TYPE_CHECKING:
     from sam.pc_control.control import PCControl
+
+_GPU_ANSWER_S = 2.0
 
 
 class SamApp:
@@ -103,6 +108,9 @@ class SamApp:
         self.startup_warnings: list[str] = []
         self.startup_errors: list[str] = []
         self.startup_ms: float = 0.0
+        self._gpu_lock = threading.Lock()
+        self._gpu_asked = float("-inf")
+        self._gpu_free: float | None = None
 
     def start(self) -> dict[str, Any]:
         """Start SAM safely, handling failures cleanly without crashing silently."""
@@ -143,27 +151,13 @@ class SamApp:
         )
 
         # 3b. Construct lazy MemoryManager (zero disk IO, zero DPAPI unlock at startup)
-        mem_cfg = self.config.get("memory", {})
-        self.memory_manager = MemoryManager(
-            self.paths.data_dir / "memory",
-            incognito=bool(mem_cfg.get("incognito", False)),
-            allow_init=False,
-            allow_short_term_persistence=bool(
-                mem_cfg.get("allow_short_term_persistence", False)
-            ),
-            vector_dim=int(mem_cfg.get("vector_dim", 256)),
-        )
+        self.memory_manager = self._create_memory()
 
         # 3c. Construct voice (opens no microphone or speaker, loads no model)
-        self._voice_manager = create_voice_manager(
-            self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
-        )
+        self._voice_manager = self._create_voice()
 
         # 3d. Construct the avatar (opens no window and reads no character)
-        self._avatar = Avatar(
-            settings_from_config(self.config, self.paths.data_dir / "avatars"),
-            guard=self._only_avatar,
-        )
+        self._avatar = self._create_avatar()
 
         # 4. Load read-only Personality Constitution (fail closed on mismatch!)
         try:
@@ -179,16 +173,7 @@ class SamApp:
         self._conversation = None
         if self.constitution is not None:
             try:
-                self._conversation = create_engine(
-                    self.config,
-                    self.paths.data_dir / "models" / "chat",
-                    self.constitution,
-                    memory=self.memory_manager,
-                    free_gpu_mb=self._free_gpu_mb,
-                    free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
-                    memory_on=lambda: self.registry.get("memory").enabled,
-                    pc=lambda: self.pc_control,
-                )
+                self._conversation = self._create_conversation(self.constitution)
             except ConversationError as exc:  # The rest of SAM works without it.
                 self.startup_warnings.append(f"Conversation is off: {exc}")
 
@@ -228,6 +213,138 @@ class SamApp:
             self.startup_ms,
         )
         return self.health()
+
+    # The parts, as the settings describe them. Creating one opens and loads nothing.
+
+    def _create_memory(self) -> MemoryManager:
+        cfg = self.config.get("memory", {})
+        return MemoryManager(
+            self.paths.data_dir / "memory",
+            incognito=bool(cfg.get("incognito", False)),
+            allow_init=False,
+            allow_short_term_persistence=bool(cfg.get("allow_short_term_persistence", False)),
+            vector_dim=int(cfg.get("vector_dim", 256)),
+        )
+
+    def _create_voice(self) -> VoiceManager:
+        manager = create_voice_manager(
+            self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
+        )
+        if self.config["modes"]["resource_mode"] == "low_resource":
+            manager.saves_memory = True
+        return manager
+
+    def _create_avatar(self) -> Avatar:
+        return Avatar(
+            settings_from_config(self.config, self.paths.data_dir / "avatars"),
+            guard=self._only_avatar,
+        )
+
+    def _create_conversation(self, constitution: PersonalityConstitution) -> ConversationEngine:
+        return create_engine(
+            self.config,
+            self.paths.data_dir / "models" / "chat",
+            constitution,
+            memory=self.memory_manager,
+            free_gpu_mb=self._free_gpu_mb,
+            free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
+            memory_on=lambda: self.registry.get("memory").enabled,
+            pc=lambda: self.pc_control,
+        )
+
+    def follow_config(self, config: dict[str, Any]) -> list[str]:
+        """Let the running parts follow settings that were already checked and saved.
+
+        Only what a change touches is rebuilt, so that a new tone of voice does not reload a
+        model of several gigabytes. Standby is ended if it would use an old part. Returns
+        problems in plain words.
+        """
+        old, self.config = self.config, config
+        self._config_recovered = False
+        problems: list[str] = []
+
+        def changed(section: str, *keys: str) -> bool:
+            before, after = old.get(section, {}), config.get(section, {})
+            return any(before.get(k) != after.get(k) for k in keys or {*before, *after})
+
+        saver = changed("modes", "resource_mode")
+        spoken = {k: v for k, v in config["voice"].items() if k != "wake"}
+        voice = saver or spoken != {k: v for k, v in old["voice"].items() if k != "wake"}
+        on, off = self._switched_modules(config)
+        # Memory that is no longer wanted closes before anything else goes on.
+        if changed("memory") and self.memory_manager is not None:
+            self.memory_manager.close()
+            self.memory_manager = self._create_memory()
+        if self._standby is not None and (voice or changed("voice") or "voice" in off):
+            self._standby.stop()
+            self._standby = None
+        for module_id in off:
+            self.registry.set_enabled(module_id, False)
+        for module_id in on:
+            self.registry.set_enabled(module_id, True)
+        self.registry.initialize_all()
+        if voice and self._voice_manager is not None:
+            self._voice_manager.close()
+            self._voice_manager = self._create_voice()
+
+        models = changed(
+            "conversation", "models", "own_server", "context_tokens", "keep_loaded_minutes"
+        )
+        talk = saver or models or "conversation" in on
+        if self.constitution is not None and (talk or self._conversation is None):
+            if self._conversation is not None:
+                self._conversation.close()
+                self._conversation = None
+            try:
+                self._conversation = self._create_conversation(self.constitution)
+            except ConversationError as exc:
+                problems.append(f"Conversation is off: {exc}")
+        elif self._conversation is not None:
+            self._conversation.follow(
+                engine_settings(config),
+                memory_link(
+                    config, self.memory_manager, lambda: self.registry.get("memory").enabled
+                ),
+            )
+        if (changed("avatar") or saver) and self._avatar is not None:
+            problems += self._follow_avatar(old.get("avatar", {}))
+        elif voice and self.avatar is not None and self.voice_manager is not None:
+            self.voice_manager.speech_listener = self.avatar if self.avatar.is_open else None
+        if self.logger is not None:
+            self.logger.setLevel(str(config["logging"]["level"]))
+        return problems
+
+    def _switched_modules(self, config: dict[str, Any]) -> tuple[list[str], list[str]]:
+        on, off = [], []
+        for module_id, wanted in config.get("modules", {}).items():
+            with suppress(ModuleRegistryError):  # A module that is not installed.
+                record = self.registry.get(module_id)
+                if record.enabled is not bool(wanted.get("enabled", True)):
+                    (off if record.enabled else on).append(module_id)
+        return on, off
+
+    def _follow_avatar(self, old: dict[str, Any]) -> list[str]:
+        """Show the avatar as the new settings say. It stays where the user moved it."""
+        before = self._avatar
+        if before is None:
+            return []
+        was_open, wanted = before.is_open, self.config["avatar"]
+        before.close()
+        self._avatar = self._create_avatar()
+        moved, fresh = before.placement, self._avatar.placement
+        self._avatar.placement = replace(
+            fresh,
+            height=moved.height if wanted["size"] == old.get("size") else fresh.height,
+            position=moved.position
+            if wanted["position"] == old.get("position")
+            else fresh.position,
+            always_on_top=moved.always_on_top
+            if wanted["always_on_top"] == old.get("always_on_top")
+            else fresh.always_on_top,
+        )
+        shows = wanted["enabled"] and (was_open or not old.get("enabled"))
+        problem = self.open_avatar() if shows else None
+        return [problem] if problem else []
 
     def discover_builtin_modules(self) -> list[BuiltinModule]:
         """Discover trusted V1 built-in modules without executing external plugins."""
@@ -367,7 +484,11 @@ class SamApp:
         def changed(state: ActivationState) -> None:
             # Loading takes seconds, so it starts with standby, and again at a wake phrase if
             # the model was released meanwhile.
-            soon = state in (ActivationState.STANDBY, ActivationState.WAKE_DETECTED)
+            # In low-resource mode it waits for the wake phrase.
+            soon = state is ActivationState.WAKE_DETECTED or (
+                state is ActivationState.STANDBY
+                and self.config["modes"]["resource_mode"] != "low_resource"
+            )
             if soon and self.conversation is not None:
                 self.conversation.prepare()
             if self.avatar is not None:
@@ -731,10 +852,22 @@ class SamApp:
         return self._conversation
 
     def _free_gpu_mb(self) -> float | None:
+        """Free graphics memory, asked anew only if the last answer is over two seconds old.
+
+        One start of a model asks several times, and each question starts a program.
+        """
         if self.resource_monitor is None:
             return None
-        gpu = self.resource_monitor.snapshot(include_gpu=True).gpu or {}
-        return float(gpu["memory_free_mb"]) if gpu.get("available") else None
+        with self._gpu_lock:
+            if time.monotonic() - self._gpu_asked > _GPU_ANSWER_S:
+                gpu = self.resource_monitor.gpu()
+                self._gpu_free = float(gpu["memory_free_mb"]) if gpu.get("available") else None
+                self._gpu_asked = time.monotonic()
+            return self._gpu_free
+
+    def forget_gpu_answer(self) -> None:
+        """Something was just loaded or freed, so the next check must ask again."""
+        self._gpu_asked = float("-inf")
 
     def conversation_status(self) -> dict[str, Any]:
         """Describe models and memory use. Starts, loads, and unlocks nothing."""

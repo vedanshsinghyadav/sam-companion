@@ -9,12 +9,11 @@ example, sends it to the internet for its cloud models, so the settings refuse t
 from __future__ import annotations
 
 import base64
-import http.client
 import json
 import socket
 from collections.abc import Iterator, Sequence
 from contextlib import suppress
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from sam.conversation.errors import (
@@ -24,6 +23,9 @@ from sam.conversation.errors import (
     ModelUnavailableError,
 )
 from sam.conversation.interfaces import Cancellation, GenerationLimits, Message
+
+if TYPE_CHECKING:
+    import http.client
 
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_LINE = 1_000_000
@@ -61,6 +63,8 @@ class LocalServerModel:
         self._extra = extra or {}
 
     def _connect(self, timeout_s: float) -> http.client.HTTPConnection:
+        import http.client  # Not at the top: it makes every start of SAM slower.
+
         connection = http.client.HTTPConnection(self._host, self._port, timeout=_CONNECT_S)
         try:
             connection.connect()
@@ -75,6 +79,8 @@ class LocalServerModel:
         return headers | {"Authorization": f"Bearer {self._key}"} if self._key else headers
 
     def problem(self) -> str | None:
+        import http.client
+
         try:
             connection = self._connect(_CHECK_TIMEOUT_S)
         except ModelUnavailableError as exc:
@@ -97,6 +103,8 @@ class LocalServerModel:
     def stream(
         self, messages: Sequence[Message], limits: GenerationLimits, cancelled: Cancellation
     ) -> Iterator[str]:
+        import http.client
+
         body = {
             "model": self.name,
             "messages": [{"role": m.role, "content": _content(m)} for m in messages],

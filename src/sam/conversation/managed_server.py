@@ -93,6 +93,11 @@ class ManagedServerModel:
         return process is not None and process.poll() is None
 
     @property
+    def in_use(self) -> bool:
+        """True while it answers or is being asked."""
+        return self._users > 0
+
+    @property
     def process_id(self) -> int | None:
         return self._process.pid if self._process is not None and self.is_loaded else None
 
@@ -241,6 +246,17 @@ class ManagedServerModel:
         with self._lock:
             if self._users == 0:
                 self._stop()
+
+    def release(self) -> bool:
+        """Free it unless it is at work. Returns whether it is out of memory now."""
+        with self._lock:
+            if self._users:
+                return False
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._stop()
+            return True
 
     def unload(self) -> None:
         """End the process, which frees all of its memory."""

@@ -477,6 +477,7 @@ def restrict_envelope_permissions(path: Path) -> bool:
             timeout=5,
             check=False,
             shell=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         return proc.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -507,6 +508,7 @@ def restrict_directory_permissions(path: Path) -> bool:
             timeout=5,
             check=False,
             shell=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         return proc.returncode == 0
     except (OSError, subprocess.SubprocessError):
