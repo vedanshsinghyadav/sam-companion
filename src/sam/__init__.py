@@ -1,9 +1,9 @@
-"""SAM — Personal AI Companion (V2 Module Intelligence & Reliability)."""
+"""SAM — Personal AI Companion."""
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
-ROADMAP_VERSION = "V10"
+__version__ = "1.1.0"
+ROADMAP_VERSION = "V11"
 APP_NAME = "SAM"
 
 __all__ = ["APP_NAME", "ROADMAP_VERSION", "__version__"]

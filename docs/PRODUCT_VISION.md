@@ -119,7 +119,7 @@ SAM's visual identity complements voice and text without distracting the user or
 
 ---
 
-## 6. Windows PC Companion *(first version in V9)*
+## 6. Windows PC Companion *(first version in V9, own window in V11)*
 
 Long-term, SAM is envisioned as a helpful, permission-gated Windows desktop partner across everyday computing workflows:
 

@@ -6,6 +6,28 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
+## [1.1.0] — V11 (not released) — Performance, Control Center & Windows App
+
+See the [V11 design](docs/V11_CONTROL_CENTER_DESIGN.md).
+
+### Added
+- **A window for everything:** Chat, personality, voice, avatar, AI models, features, memory, permissions, and system. No terminal needed.
+- **SAM on the desktop and in the Start menu,** with her own icon. Opening her again shows the open window. Optional: an icon by the clock, and opening when you sign in.
+- **`Install SAM.cmd`** for a new computer. It asks before each download.
+- **Updates on request,** checked and tried before use, with a way back. If a new version does not open, SAM goes back by herself.
+- **One settings engine:** Every change is checked, saved safely, and backed up. More access needs a yes that names it. Settings can be exported, imported, reset, and restored.
+- **Settings count at once,** without starting SAM anew.
+- **A model manager** that shows what is loaded and what it needs, and frees SAM's own unused models when Windows runs out of memory.
+- **A volume for her voice,** a careful start after crashes, and a report about problems without private contents.
+- **`sam app`** with `install`, `status`, `check`, `update`, `rollback`, `report`, and `uninstall`.
+
+### Changed
+- Commands start about a third faster, because they load only what they need.
+- Speech needs about 740 MB less reserved memory, and frees almost everything afterwards.
+- `.\sam` works without installing the project into Python first.
+
+No new package.
+
 ## [1.0.0] — V10 (2026-12-25) — Vision, Awareness & Connected Devices
 
 Off by default. See the [V10 design](docs/V10_VISION_DESIGN.md).
