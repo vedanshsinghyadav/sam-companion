@@ -12,6 +12,7 @@ data/
 logs/
 backups/
 updates/
+app/
 plugins/*
 !plugins/README.md
 config/local.*

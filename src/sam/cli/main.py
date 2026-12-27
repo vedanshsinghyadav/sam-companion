@@ -14,6 +14,7 @@ from sam import APP_NAME, ROADMAP_VERSION, __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from sam.cli.app_cli import add_app_subparser
     from sam.cli.avatar_cli import add_avatar_subparser
     from sam.cli.chat_cli import add_chat_subparser
     from sam.cli.companion_cli import add_companion_subparser
@@ -91,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_avatar_subparser(sub)
     add_pc_subparser(sub)
     add_vision_subparsers(sub)
+    add_app_subparser(sub)
     return parser
 
 
@@ -132,6 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words in (["version"], ["--json", "version"]):  # Needs nothing else of SAM.
         return _show_version(as_json=len(words) == 2)
 
+    from sam.cli.app_cli import handle_app_command
     from sam.cli.avatar_cli import handle_avatar_command
     from sam.cli.chat_cli import handle_chat_command
     from sam.cli.companion_cli import handle_companion_command
@@ -274,6 +277,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return handle_pc_command(app, args, emit=_emit)
         if cmd in ("vision", "phone", "home"):
             return handle_vision_command(app, args, emit=_emit)
+
+        if cmd == "app":
+            return handle_app_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2
