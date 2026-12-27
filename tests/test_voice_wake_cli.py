@@ -244,7 +244,7 @@ def test_standby_answers_honestly_without_a_brain(
     assert _run(tmp_path, "standby", "--seconds", "20") == 0
     seen = capsys.readouterr()
     assert json.loads(seen.out)["activations"] == 1
-    for text in (SPOKEN, "microphone ON", "microphone off", voice_cli._NO_ANSWER["hi"]):
+    for text in (SPOKEN, "microphone ON", "microphone off", app_module._NO_ANSWER["hi"]):
         assert text in seen.err
     assert len(rig["manager"].speaker.played) == 2
     written = [p for p in tmp_path.rglob("*") if p.is_file()]

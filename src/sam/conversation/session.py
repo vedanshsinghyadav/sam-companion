@@ -73,6 +73,12 @@ class Session:
         self._to_do, self._asked_at = pending, self._clock()
         self._to_remember, self._to_forget = "", ("", "")
 
+    @property
+    def waits_for_yes(self) -> bool:
+        """True while SAM asked something that a yes or no answers."""
+        asked = self._to_do is not None or self._to_remember or self._to_forget[0]
+        return bool(asked) and self._clock() - self._asked_at <= _YES_WITHIN_S
+
     def take_to_do(self) -> Any:
         """Return the action that waits for a yes, once, and only for a short time."""
         pending, self._to_do = self._to_do, None

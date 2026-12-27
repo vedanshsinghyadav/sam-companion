@@ -32,10 +32,6 @@ EmitFn = Callable[..., None]
 _POLL_S = 0.05
 _KEY_POLL_S = 0.1
 # Spoken while the conversation engine is off, so the user knows the command was heard.
-_NO_ANSWER = {
-    "hi": "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
-    "en": "I heard you, but I can't answer yet.",
-}
 _STATE_TEXT = {
     ActivationState.STANDBY: "○ STANDBY — microphone ON, waiting for a wake phrase",
     ActivationState.LISTENING: "● LISTENING — microphone ON, speak now",
@@ -269,22 +265,9 @@ def _run_standby(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
         if command := ready_to_paste(text):
             _notice(f"     Copy this into another terminal: {command}")
 
-    def reply(heard: Transcript) -> str | SpokenAnswer | None:
+    def reply(heard: Transcript) -> str | SpokenAnswer:
         _notice(f"You said: {heard.text}")
-        answer: str | SpokenAnswer | None = app.quiet_answer(heard)
-        if answer is not None:
-            pass  # Comes first: it must work without a model, too.
-        elif app.text_handler is not None:
-            answer = app.submit_text(heard.text, source="wake_word")
-        else:
-            answer = app.answer_aloud(
-                heard, on_sentence=said, on_problem=warn
-            )
-        if answer is None:
-            answer = _NO_ANSWER[heard.language]
-        if isinstance(answer, str):
-            said(answer)
-        return answer
+        return app.reply_to_voice(heard, on_sentence=said, on_problem=warn)
 
     session = app.create_standby(reply=reply, on_change=on_change, on_problem=warn)
 

@@ -66,6 +66,10 @@ if TYPE_CHECKING:
     from sam.pc_control.control import PCControl
 
 _GPU_ANSWER_S = 2.0
+_NO_ANSWER = {
+    "hi": "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
+    "en": "I heard you, but I can't answer yet.",
+}
 
 
 class SamApp:
@@ -92,6 +96,8 @@ class SamApp:
         self._standby: StandbySession | None = None
         self._avatar: Avatar | None = None
         self._pc: PCControl | None = None
+        # Told what SAM looks at and whether she does it now, next to the line in the terminal.
+        self.sight_listener: Callable[[str, bool], None] | None = None
         self._protected: Protected | None = None
         self._config_recovered = False
         self._conversation: ConversationEngine | None = None
@@ -754,6 +760,8 @@ class SamApp:
         """Never look without a sign: a line in the terminal, and an eye next to the avatar."""
         if self.avatar is not None:
             self.avatar.looking(on)
+        if self.sight_listener is not None:
+            self.sight_listener(what, on)
         if what == "the camera":
             line = f"[The camera is {'ON' if on else 'off'}]"
         elif on:
@@ -789,9 +797,14 @@ class SamApp:
         module = latest.config.get("modules", {}).get("pc_control", {})
         if latest.recovered or self.safe_mode or module.get("enabled") is False:
             return Policy()
+        return Policy.from_config(latest.config, self.protected)
+
+    @property
+    def protected(self) -> Protected:
+        """Places that nobody can allow SAM to touch."""
         if self._protected is None:
             self._protected = Protected.usual(self.paths.root)
-        return Policy.from_config(latest.config, self._protected)
+        return self._protected
 
     def pc_status(self) -> dict[str, Any]:
         """Describe what SAM may do on the PC."""
@@ -893,6 +906,11 @@ class SamApp:
         if self._conversation is not None:
             self._conversation.close()
 
+    def talk_session(self) -> Session | None:
+        """The one conversation of this run, shared by voice and the window. RAM only."""
+        engine = self.conversation
+        return None if engine is None else self._spoken_session(engine)
+
     def _spoken_session(self, engine: ConversationEngine) -> Session:
         if self._voice_session is None:
             self._voice_session = engine.new_session()
@@ -937,6 +955,27 @@ class SamApp:
         return SpokenReply(
             reply, excuse=excuse, on_sentence=on_sentence, on_problem=on_problem
         )
+
+    def reply_to_voice(
+        self,
+        heard: Transcript,
+        *,
+        on_sentence: Callable[[str], None],
+        on_problem: Callable[[str], None],
+    ) -> str | SpokenAnswer:
+        """What SAM says to recognized speech in standby. `on_sentence` gets every line."""
+        answer: str | SpokenAnswer | None = self.quiet_answer(heard)
+        if answer is not None:
+            pass  # Comes first: it must work without a model, too.
+        elif self.text_handler is not None:
+            answer = self.submit_text(heard.text, source="wake_word")
+        else:
+            answer = self.answer_aloud(heard, on_sentence=on_sentence, on_problem=on_problem)
+        if answer is None:
+            answer = _NO_ANSWER[heard.language]
+        if isinstance(answer, str):
+            on_sentence(answer)
+        return answer
 
     def submit_text(self, text: str, *, source: str) -> str | None:
         """Return SAM's whole answer to approved user text, or None without an AI model.
