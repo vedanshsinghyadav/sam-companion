@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # SAM is a Windows application, so the checks run on Windows.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # numpy comes with the optional voice extra; the voice tests import it directly.
+      - run: python -m pip install -e ".[dev]" numpy
+      - run: python -m ruff check .
+      - run: python -m bandit -c pyproject.toml -r src -q
+      - run: python -m pytest
