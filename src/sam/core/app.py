@@ -6,9 +6,11 @@ import logging
 import os
 import platform
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,7 +28,7 @@ from sam.conversation.errors import ConversationError, ModelUnavailableError
 from sam.conversation.intents import Quiet, is_unfinished, wants_quiet
 from sam.conversation.phrases import say
 from sam.conversation.session import Session
-from sam.conversation.setup import create_engine
+from sam.conversation.setup import create_engine, engine_settings, memory_link
 from sam.conversation.spoken import SpokenReply
 from sam.core.config import (
     AVATAR_CHOICES,
@@ -35,9 +37,11 @@ from sam.core.config import (
     COMPANION_SWITCHES,
     ConfigManager,
     atomic_write_json,
+    rebase,
 )
 from sam.core.errors import (
     ConfigError,
+    ModuleRegistryError,
     PersonalityIntegrityError,
     ResourceMonitorError,
     SamError,
@@ -61,6 +65,12 @@ from sam.voice.wake import SherpaWakeDetector
 
 if TYPE_CHECKING:
     from sam.pc_control.control import PCControl
+
+_GPU_ANSWER_S = 2.0
+_NO_ANSWER = {
+    "hi": "मैंने सुन लिया, लेकिन मैं अभी जवाब नहीं दे सकती।",
+    "en": "I heard you, but I can't answer yet.",
+}
 
 
 class SamApp:
@@ -87,6 +97,8 @@ class SamApp:
         self._standby: StandbySession | None = None
         self._avatar: Avatar | None = None
         self._pc: PCControl | None = None
+        # Told what SAM looks at and whether she does it now, next to the line in the terminal.
+        self.sight_listener: Callable[[str, bool], None] | None = None
         self._protected: Protected | None = None
         self._config_recovered = False
         self._conversation: ConversationEngine | None = None
@@ -103,6 +115,9 @@ class SamApp:
         self.startup_warnings: list[str] = []
         self.startup_errors: list[str] = []
         self.startup_ms: float = 0.0
+        self._gpu_lock = threading.Lock()
+        self._gpu_asked = float("-inf")
+        self._gpu_free: float | None = None
 
     def start(self) -> dict[str, Any]:
         """Start SAM safely, handling failures cleanly without crashing silently."""
@@ -143,27 +158,13 @@ class SamApp:
         )
 
         # 3b. Construct lazy MemoryManager (zero disk IO, zero DPAPI unlock at startup)
-        mem_cfg = self.config.get("memory", {})
-        self.memory_manager = MemoryManager(
-            self.paths.data_dir / "memory",
-            incognito=bool(mem_cfg.get("incognito", False)),
-            allow_init=False,
-            allow_short_term_persistence=bool(
-                mem_cfg.get("allow_short_term_persistence", False)
-            ),
-            vector_dim=int(mem_cfg.get("vector_dim", 256)),
-        )
+        self.memory_manager = self._create_memory()
 
         # 3c. Construct voice (opens no microphone or speaker, loads no model)
-        self._voice_manager = create_voice_manager(
-            self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
-        )
+        self._voice_manager = self._create_voice()
 
         # 3d. Construct the avatar (opens no window and reads no character)
-        self._avatar = Avatar(
-            settings_from_config(self.config, self.paths.data_dir / "avatars"),
-            guard=self._only_avatar,
-        )
+        self._avatar = self._create_avatar()
 
         # 4. Load read-only Personality Constitution (fail closed on mismatch!)
         try:
@@ -179,16 +180,7 @@ class SamApp:
         self._conversation = None
         if self.constitution is not None:
             try:
-                self._conversation = create_engine(
-                    self.config,
-                    self.paths.data_dir / "models" / "chat",
-                    self.constitution,
-                    memory=self.memory_manager,
-                    free_gpu_mb=self._free_gpu_mb,
-                    free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
-                    memory_on=lambda: self.registry.get("memory").enabled,
-                    pc=lambda: self.pc_control,
-                )
+                self._conversation = self._create_conversation(self.constitution)
             except ConversationError as exc:  # The rest of SAM works without it.
                 self.startup_warnings.append(f"Conversation is off: {exc}")
 
@@ -228,6 +220,139 @@ class SamApp:
             self.startup_ms,
         )
         return self.health()
+
+    # The parts, as the settings describe them. Creating one opens and loads nothing.
+
+    def _create_memory(self) -> MemoryManager:
+        cfg = self.config.get("memory", {})
+        return MemoryManager(
+            self.paths.data_dir / "memory",
+            incognito=bool(cfg.get("incognito", False)),
+            allow_init=False,
+            allow_short_term_persistence=bool(cfg.get("allow_short_term_persistence", False)),
+            vector_dim=int(cfg.get("vector_dim", 256)),
+        )
+
+    def _create_voice(self) -> VoiceManager:
+        manager = create_voice_manager(
+            self.config.get("voice", {}), self.paths.data_dir / "models" / "voice"
+        )
+        if self.config["modes"]["resource_mode"] == "low_resource":
+            manager.saves_memory = True
+        return manager
+
+    def _create_avatar(self) -> Avatar:
+        return Avatar(
+            settings_from_config(self.config, self.paths.data_dir / "avatars"),
+            guard=self._only_avatar,
+        )
+
+    def _create_conversation(self, constitution: PersonalityConstitution) -> ConversationEngine:
+        return create_engine(
+            self.config,
+            self.paths.data_dir / "models" / "chat",
+            constitution,
+            memory=self.memory_manager,
+            free_gpu_mb=self._free_gpu_mb,
+            on_freed=self.forget_gpu_answer,
+            free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
+            memory_on=lambda: self.registry.get("memory").enabled,
+            pc=lambda: self.pc_control,
+        )
+
+    def follow_config(self, config: dict[str, Any]) -> list[str]:
+        """Let the running parts follow settings that were already checked and saved.
+
+        Only what a change touches is rebuilt, so that a new tone of voice does not reload a
+        model of several gigabytes. Standby is ended if it would use an old part. Returns
+        problems in plain words.
+        """
+        old, self.config = self.config, config
+        self._config_recovered = False
+        problems: list[str] = []
+
+        def changed(section: str, *keys: str) -> bool:
+            before, after = old.get(section, {}), config.get(section, {})
+            return any(before.get(k) != after.get(k) for k in keys or {*before, *after})
+
+        saver = changed("modes", "resource_mode")
+        spoken = {k: v for k, v in config["voice"].items() if k != "wake"}
+        voice = saver or spoken != {k: v for k, v in old["voice"].items() if k != "wake"}
+        on, off = self._switched_modules(config)
+        # Memory that is no longer wanted closes before anything else goes on.
+        if changed("memory") and self.memory_manager is not None:
+            self.memory_manager.close()
+            self.memory_manager = self._create_memory()
+        if self._standby is not None and (voice or changed("voice") or "voice" in off):
+            self._standby.stop()
+            self._standby = None
+        for module_id in off:
+            self.registry.set_enabled(module_id, False)
+        for module_id in on:
+            self.registry.set_enabled(module_id, True)
+        self.registry.initialize_all()
+        if voice and self._voice_manager is not None:
+            self._voice_manager.close()
+            self._voice_manager = self._create_voice()
+
+        models = changed(
+            "conversation", "models", "own_server", "context_tokens", "keep_loaded_minutes"
+        )
+        talk = saver or models or "conversation" in on
+        if self.constitution is not None and (talk or self._conversation is None):
+            if self._conversation is not None:
+                self._conversation.close()
+                self._conversation = None
+            try:
+                self._conversation = self._create_conversation(self.constitution)
+            except ConversationError as exc:
+                problems.append(f"Conversation is off: {exc}")
+        elif self._conversation is not None:
+            self._conversation.follow(
+                engine_settings(config),
+                memory_link(
+                    config, self.memory_manager, lambda: self.registry.get("memory").enabled
+                ),
+            )
+        if (changed("avatar") or saver) and self._avatar is not None:
+            problems += self._follow_avatar(old.get("avatar", {}))
+        elif voice and self.avatar is not None and self.voice_manager is not None:
+            self.voice_manager.speech_listener = self.avatar if self.avatar.is_open else None
+        if self.logger is not None:
+            self.logger.setLevel(str(config["logging"]["level"]))
+        return problems
+
+    def _switched_modules(self, config: dict[str, Any]) -> tuple[list[str], list[str]]:
+        on, off = [], []
+        for module_id, wanted in config.get("modules", {}).items():
+            with suppress(ModuleRegistryError):  # A module that is not installed.
+                record = self.registry.get(module_id)
+                if record.enabled is not bool(wanted.get("enabled", True)):
+                    (off if record.enabled else on).append(module_id)
+        return on, off
+
+    def _follow_avatar(self, old: dict[str, Any]) -> list[str]:
+        """Show the avatar as the new settings say. It stays where the user moved it."""
+        before = self._avatar
+        if before is None:
+            return []
+        was_open, wanted = before.is_open, self.config["avatar"]
+        before.close()
+        self._avatar = self._create_avatar()
+        moved, fresh = before.placement, self._avatar.placement
+        self._avatar.placement = replace(
+            fresh,
+            height=moved.height if wanted["size"] == old.get("size") else fresh.height,
+            position=moved.position
+            if wanted["position"] == old.get("position")
+            else fresh.position,
+            always_on_top=moved.always_on_top
+            if wanted["always_on_top"] == old.get("always_on_top")
+            else fresh.always_on_top,
+        )
+        shows = wanted["enabled"] and (was_open or not old.get("enabled"))
+        problem = self.open_avatar() if shows else None
+        return [problem] if problem else []
 
     def discover_builtin_modules(self) -> list[BuiltinModule]:
         """Discover trusted V1 built-in modules without executing external plugins."""
@@ -367,7 +492,11 @@ class SamApp:
         def changed(state: ActivationState) -> None:
             # Loading takes seconds, so it starts with standby, and again at a wake phrase if
             # the model was released meanwhile.
-            soon = state in (ActivationState.STANDBY, ActivationState.WAKE_DETECTED)
+            # In low-resource mode it waits for the wake phrase.
+            soon = state is ActivationState.WAKE_DETECTED or (
+                state is ActivationState.STANDBY
+                and self.config["modes"]["resource_mode"] != "low_resource"
+            )
             if soon and self.conversation is not None:
                 self.conversation.prepare()
             if self.avatar is not None:
@@ -440,8 +569,7 @@ class SamApp:
         voice = dict(self.config.get("voice", {}))
         voice["wake"] = dict(voice.get("wake", {})) | changes
         updated = self.config | {"voice": voice}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     def _shutdown_voice(self) -> None:
         if self._standby is not None:
@@ -493,8 +621,7 @@ class SamApp:
         }
         if mode is not None:
             updated["modes"] = dict(self.config["modes"]) | {"personality_mode": mode}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     # Avatar
 
@@ -578,8 +705,7 @@ class SamApp:
         """Change the `avatar` section: checked, backed up, and written atomically."""
         self._refuse_if_damaged()
         updated = self.config | {"avatar": dict(self.config.get("avatar", {})) | changes}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     def _avatar_health_check(self) -> dict[str, object]:
         if self.avatar is None:
@@ -593,19 +719,18 @@ class SamApp:
         before, after = self._avatar.settings.placement, self._avatar.placement
         if after == before or self._config_recovered:
             return
-        # Read again: another window may have changed other settings since this one started.
-        latest = self.config_manager.load(recover=True)
-        if latest.recovered:
-            return
         moved = {
             "size": after.height,
             "position": None if after.position is None else list(after.position),
             "always_on_top": after.always_on_top,
         }
         try:
-            self.config_manager.save(
-                latest.config | {"avatar": dict(latest.config.get("avatar", {})) | moved}
-            )
+            with self._settings_lock():
+                # Read again: another window may have changed other settings meanwhile.
+                latest = self.config_manager.load(recover=True)
+                if not latest.recovered:
+                    avatar = dict(latest.config.get("avatar", {})) | moved
+                    self.config_manager.save(latest.config | {"avatar": avatar})
         except ConfigError as exc:
             if self.logger:
                 self.logger.warning("The place of the avatar was not saved: %s", exc)
@@ -633,6 +758,8 @@ class SamApp:
         """Never look without a sign: a line in the terminal, and an eye next to the avatar."""
         if self.avatar is not None:
             self.avatar.looking(on)
+        if self.sight_listener is not None:
+            self.sight_listener(what, on)
         if what == "the camera":
             line = f"[The camera is {'ON' if on else 'off'}]"
         elif on:
@@ -668,9 +795,14 @@ class SamApp:
         module = latest.config.get("modules", {}).get("pc_control", {})
         if latest.recovered or self.safe_mode or module.get("enabled") is False:
             return Policy()
+        return Policy.from_config(latest.config, self.protected)
+
+    @property
+    def protected(self) -> Protected:
+        """Places that nobody can allow SAM to touch."""
         if self._protected is None:
             self._protected = Protected.usual(self.paths.root)
-        return Policy.from_config(latest.config, self._protected)
+        return self._protected
 
     def pc_status(self) -> dict[str, Any]:
         """Describe what SAM may do on the PC."""
@@ -695,15 +827,7 @@ class SamApp:
         Only the user's own commands call this. Nothing in a conversation or workflow can.
         """
         self._refuse_if_damaged()
-        pc = dict(self.config.get("pc", {})) | changes
-        online = pc.get("enabled") is True and pc.get("permissions", {}).get("browser") is True
-        network = "online_approved" if online else "offline"
-        updated = self.config | {
-            "pc": pc,
-            "modes": dict(self.config["modes"]) | {"network_mode": network},
-        }
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(self.config | {"pc": dict(self.config.get("pc", {})) | changes})
 
     def _pc_health_check(self) -> dict[str, object]:
         """Starts nothing: PC control has no work in the background."""
@@ -713,6 +837,34 @@ class SamApp:
         if self._pc is not None:
             self._pc.close()
             self._pc = None
+
+    @contextmanager
+    def _settings_lock(self) -> Iterator[None]:
+        lock = AdvisoryFileLock(self.paths.data_dir / "settings.lock", timeout_s=3.0)
+        try:
+            lock.acquire()
+        except (MemoryBusyError, OSError):
+            raise ConfigError("Another SAM window is saving settings. Please try again.") from None
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _save_changes(self, updated: dict[str, Any]) -> Path | None:
+        """Save what differs from the settings this SAM knows, on top of the newest file.
+
+        Another window may have changed other settings meanwhile, such as taken permissions back.
+        """
+        with self._settings_lock():
+            latest = self.config_manager.load(recover=False).config
+            merged: dict[str, Any] = rebase(self.config, updated, latest)
+            pc = merged.get("pc", {})
+            if pc != latest.get("pc", {}):
+                online = pc.get("enabled") is True and pc["permissions"].get("browser") is True
+                merged["modes"]["network_mode"] = "online_approved" if online else "offline"
+            backup = self.config_manager.save(merged)
+        self.config = merged
+        return backup
 
     def _refuse_if_damaged(self) -> None:
         if self._config_recovered:
@@ -731,10 +883,22 @@ class SamApp:
         return self._conversation
 
     def _free_gpu_mb(self) -> float | None:
+        """Free graphics memory, asked anew only if the last answer is over two seconds old.
+
+        One start of a model asks several times, and each question starts a program.
+        """
         if self.resource_monitor is None:
             return None
-        gpu = self.resource_monitor.snapshot(include_gpu=True).gpu or {}
-        return float(gpu["memory_free_mb"]) if gpu.get("available") else None
+        with self._gpu_lock:
+            if time.monotonic() - self._gpu_asked > _GPU_ANSWER_S:
+                gpu = self.resource_monitor.gpu()
+                self._gpu_free = float(gpu["memory_free_mb"]) if gpu.get("available") else None
+                self._gpu_asked = time.monotonic()
+            return self._gpu_free
+
+    def forget_gpu_answer(self) -> None:
+        """Something was just loaded or freed, so the next check must ask again."""
+        self._gpu_asked = float("-inf")
 
     def conversation_status(self) -> dict[str, Any]:
         """Describe models and memory use. Starts, loads, and unlocks nothing."""
@@ -759,6 +923,11 @@ class SamApp:
         self._voice_session = None
         if self._conversation is not None:
             self._conversation.close()
+
+    def talk_session(self) -> Session | None:
+        """The one conversation of this run, shared by voice and the window. RAM only."""
+        engine = self.conversation
+        return None if engine is None else self._spoken_session(engine)
 
     def _spoken_session(self, engine: ConversationEngine) -> Session:
         if self._voice_session is None:
@@ -804,6 +973,27 @@ class SamApp:
         return SpokenReply(
             reply, excuse=excuse, on_sentence=on_sentence, on_problem=on_problem
         )
+
+    def reply_to_voice(
+        self,
+        heard: Transcript,
+        *,
+        on_sentence: Callable[[str], None],
+        on_problem: Callable[[str], None],
+    ) -> str | SpokenAnswer:
+        """What SAM says to recognized speech in standby. `on_sentence` gets every line."""
+        answer: str | SpokenAnswer | None = self.quiet_answer(heard)
+        if answer is not None:
+            pass  # Comes first: it must work without a model, too.
+        elif self.text_handler is not None:
+            answer = self.submit_text(heard.text, source="wake_word")
+        else:
+            answer = self.answer_aloud(heard, on_sentence=on_sentence, on_problem=on_problem)
+        if answer is None:
+            answer = _NO_ANSWER[heard.language]
+        if isinstance(answer, str):
+            on_sentence(answer)
+        return answer
 
     def submit_text(self, text: str, *, source: str) -> str | None:
         """Return SAM's whole answer to approved user text, or None without an AI model.
@@ -929,8 +1119,7 @@ class SamApp:
             modules_map = dict(updated.get("modules", {}))
             modules_map[module_id] = {"enabled": enabled}
             updated["modules"] = modules_map
-            backup_path = self.config_manager.save(updated)
-            self.config = updated
+            backup_path = self._save_changes(updated)
             if self.logger:
                 self.logger.info("Module '%s' set enabled=%s", module_id, enabled)
             return {

@@ -140,9 +140,11 @@ class ConversationEngine:
         pc: Callable[[], PCLink | None] = lambda: None,
         sight: ChatModel | None = None,
         settings: EngineSettings | None = None,
+        on_freed: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.models = list(models)
+        self._on_freed = on_freed  # Free memory must be measured anew after this.
         self._constitution = constitution
         self.memory = memory or MemoryLink(None)
         self._pc = pc
@@ -154,6 +156,12 @@ class ConversationEngine:
         self._active: Reply | None = None
         self._stopped = False
         self._warming: tuple[threading.Thread, Cancellation] | None = None
+
+    def follow(self, settings: EngineSettings, memory: MemoryLink) -> None:
+        """Use new settings from the next message on. The models stay as they are."""
+        with self._lock:
+            self.settings, self.memory = settings, memory
+            self.modes = all_modes(settings.companion.custom_modes)
 
     # Sessions
 
@@ -312,6 +320,7 @@ class ConversationEngine:
     def _prepare(self) -> None:
         with self._lock:  # So that nothing is started after `close()`.
             for model in [] if self._stopped else self.models:
+                self._make_room(model)
                 if model.problem() is None:
                     model.prepare()
                     return
@@ -803,6 +812,7 @@ class ConversationEngine:
         """Try each model in order. Once one has started to answer, no other takes over."""
         reasons = []
         for model in self.models if models is None else models:
+            self._make_room(model)
             started = self._clock()
             empty = True
             try:
@@ -821,6 +831,21 @@ class ConversationEngine:
         raise ModelUnavailableError(
             " ".join(dict.fromkeys(reasons)) or "No language model is set up. See: sam chat status"
         )
+
+    def _make_room(self, model: ChatModel) -> None:
+        """Two models are never in memory together. One at work or without files changes nothing.
+
+        Nor does one that would not fit: then the model that is loaded goes on answering.
+        """
+        startable = getattr(model, "can_start", None)
+        if getattr(model, "is_loaded", True) or startable is None or not startable():
+            return
+        all_models = (*self.models, *([self.sight] if self.sight else []))
+        others = [m for m in all_models if m is not model and getattr(m, "is_loaded", False)]
+        if others and model.fits_after(others):  # type: ignore[attr-defined]
+            for other in others:
+                other.release()  # type: ignore[attr-defined]
+            self._on_freed()
 
     # Lifecycle
 

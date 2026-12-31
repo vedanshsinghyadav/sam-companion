@@ -11,19 +11,18 @@ from pathlib import Path
 from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
-from sam.cli.avatar_cli import add_avatar_subparser, handle_avatar_command
-from sam.cli.chat_cli import add_chat_subparser, handle_chat_command
-from sam.cli.companion_cli import add_companion_subparser, handle_companion_command
-from sam.cli.memory_cli import add_memory_subparser, handle_memory_command
-from sam.cli.pc_cli import add_pc_subparser, handle_pc_command
-from sam.cli.vision_cli import add_vision_subparsers, handle_vision_command
-from sam.cli.voice_cli import add_voice_subparser, handle_voice_command
-from sam.core.app import SamApp
-from sam.core.config import validate_config
-from sam.core.errors import ResourceMonitorError, SamError
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from sam.cli.app_cli import add_app_subparser
+    from sam.cli.avatar_cli import add_avatar_subparser
+    from sam.cli.chat_cli import add_chat_subparser
+    from sam.cli.companion_cli import add_companion_subparser
+    from sam.cli.memory_cli import add_memory_subparser
+    from sam.cli.pc_cli import add_pc_subparser
+    from sam.cli.vision_cli import add_vision_subparsers
+    from sam.cli.voice_cli import add_voice_subparser
+
     parser = argparse.ArgumentParser(
         prog="sam",
         description=f"{APP_NAME} — Personal AI Companion ({ROADMAP_VERSION} / v{__version__})",
@@ -93,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_avatar_subparser(sub)
     add_pc_subparser(sub)
     add_vision_subparsers(sub)
+    add_app_subparser(sub)
     return parser
 
 
@@ -115,9 +115,37 @@ def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
             print(f"{key}: {value}")
 
 
+def _show_version(*, as_json: bool) -> int:
+    payload = {
+        "ok": True,
+        "app": APP_NAME,
+        "roadmap_version": ROADMAP_VERSION,
+        "version": __version__,
+        "tag": f"v{__version__}",
+    }
+    _emit(payload, as_json=as_json, title="SAM Version")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point returning POSIX-style exit codes (0=ok, 1=error, 2=usage)."""
     _use_utf8_output()
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words in (["version"], ["--json", "version"]):  # Needs nothing else of SAM.
+        return _show_version(as_json=len(words) == 2)
+
+    from sam.cli.app_cli import handle_app_command
+    from sam.cli.avatar_cli import handle_avatar_command
+    from sam.cli.chat_cli import handle_chat_command
+    from sam.cli.companion_cli import handle_companion_command
+    from sam.cli.memory_cli import handle_memory_command
+    from sam.cli.pc_cli import handle_pc_command
+    from sam.cli.vision_cli import handle_vision_command
+    from sam.cli.voice_cli import handle_voice_command
+    from sam.core.app import SamApp
+    from sam.core.config import validate_config
+    from sam.core.errors import ResourceMonitorError, SamError
+
     parser = build_parser()
     args = parser.parse_args(argv)
     app = SamApp(root=args.root)
@@ -126,15 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd = args.command
 
         if cmd == "version":
-            payload = {
-                "ok": True,
-                "app": APP_NAME,
-                "roadmap_version": ROADMAP_VERSION,
-                "version": __version__,
-                "tag": f"v{__version__}",
-            }
-            _emit(payload, as_json=args.as_json, title="SAM Version")
-            return 0
+            return _show_version(as_json=args.as_json)
 
         if cmd == "start":
             status = app.start()
@@ -257,6 +277,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return handle_pc_command(app, args, emit=_emit)
         if cmd in ("vision", "phone", "home"):
             return handle_vision_command(app, args, emit=_emit)
+
+        if cmd == "app":
+            return handle_app_command(app, args, emit=_emit)
 
         parser.error(f"Unknown command: {cmd}")
         return 2

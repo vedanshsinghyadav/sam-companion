@@ -582,7 +582,7 @@ def test_disconnecting_and_revoking_removes_the_access_key(run: Any, temp_worksp
     assert pc is not None
     key = pc.home_key.path
     for command in (("home", "disconnect"), ("pc", "revoke")):
-        pc.home_key.save("k" * 40)
+        pc.home_key.save("k" * 40, "http://192.168.1.5:8123")
         assert run(*command)[0] == 0
         assert not key.exists()
     app.shutdown()

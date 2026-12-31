@@ -72,6 +72,7 @@ def _query_nvidia_gpu_lazy() -> dict[str, Any]:
             timeout=3,
             check=False,
             shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"available": False, "reason": f"nvidia-smi failed: {exc}"}
@@ -107,6 +108,10 @@ class ResourceMonitor:
     ) -> None:
         self.low_ram_free_mb = low_ram_free_mb
         self.eco_on_battery = eco_on_battery
+
+    def gpu(self) -> dict[str, Any]:
+        """Ask the graphics card once."""
+        return _query_nvidia_gpu_lazy()
 
     def snapshot(
         self,
@@ -145,7 +150,7 @@ class ResourceMonitor:
 
         gpu_info: dict[str, Any] | None = None
         if include_gpu:
-            gpu_info = _query_nvidia_gpu_lazy()
+            gpu_info = self.gpu()
 
         recommended = "normal"
         if ram_avail_mb < self.low_ram_free_mb:

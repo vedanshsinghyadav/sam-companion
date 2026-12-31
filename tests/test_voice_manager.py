@@ -263,3 +263,12 @@ def test_nothing_private_is_logged_or_written(
     assert "Microphone on" in caplog.text
     assert "Microphone off" in caplog.text
     assert list(tmp_path.rglob("*")) == []
+
+
+def test_models_are_not_freed_in_the_middle_of_a_conversation(voice: VoiceManager) -> None:
+    """Between two sentences nothing is busy, but the next one needs the models at once."""
+    voice.prepare_listening()
+    voice.keep_both_loaded = True
+    assert not voice.free_model(listening=True) and voice.stt.is_loaded
+    voice.keep_both_loaded = False
+    assert voice.free_model(listening=True) and not voice.stt.is_loaded

@@ -45,7 +45,9 @@ def create_voice_manager(config: dict[str, Any], models_dir: Path) -> VoiceManag
             sample_rate=int(config.get("sample_rate", 16_000)),
             max_seconds=float(config.get("max_record_seconds", 60)),
         ),
-        speaker=Speaker(device=config.get("output_device")),
+        speaker=Speaker(
+            device=config.get("output_device"), volume=float(tts.get("volume", 1.0))
+        ),
     )
 
 

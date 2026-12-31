@@ -367,3 +367,19 @@ def wipe_memory(
         physical_ssd_erasure_guaranteed=False,
         notice=notice,
     )
+
+
+def update_copies(backups_dir: Path) -> list[Path]:
+    """The encrypted copies of the memory that SAM made before updates of the program."""
+    folder = backups_dir / "before_update"
+    if not folder.is_dir():
+        return []
+    return sorted(copy for copy in folder.glob("*/memory") if copy.is_dir())
+
+
+def remove_update_copies(backups_dir: Path) -> int:
+    """Remove these copies. They hold the notes and their key, so a wipe must not leave them."""
+    copies = update_copies(backups_dir)
+    for copy in copies:
+        safe_rmtree_validated(backups_dir, copy)
+    return len(copies)

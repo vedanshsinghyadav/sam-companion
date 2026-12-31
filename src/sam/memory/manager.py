@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 import unicodedata
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -185,7 +185,8 @@ class AdvisoryFileLock:
         try:
             # Ensure at least 1 byte exists for msvcrt byte-range locking (no secrets).
             if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\x00")
+                with suppress(OSError):  # Another one was faster and holds the lock already.
+                    os.write(fd, b"\x00")
             while True:
                 try:
                     if sys.platform == "win32":

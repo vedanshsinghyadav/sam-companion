@@ -82,7 +82,8 @@ class PCControl:
         self._sight = SightTalk(self.engine, self.eyes)
 
     def home_link(self, ctx: Context) -> home.HomeLink:
-        return home.HomeAssistantLink(ctx.policy.home_address, self.home_key.load)
+        address = ctx.policy.home_address
+        return home.HomeAssistantLink(address, lambda: self.home_key.load(address))
 
     def close(self) -> None:
         self.engine.revoke_all()
