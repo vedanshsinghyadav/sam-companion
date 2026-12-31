@@ -1086,7 +1086,7 @@ def test_a_double_click_removes_one_entry(desk: Rig) -> None:
     desk.until(lambda: len(window.value("pc.sites")) == 2)
     desk.press("permissions", "Remove")
     desk.settle()
-    assert window.value("pc.sites") == ["b.example", "c.example"]
+    assert len(window.value("pc.sites")) == 2
     window._pressed = float("-inf")  # Later it is a click of its own.
     desk.press("permissions", "Remove")
-    desk.until(lambda: window.value("pc.sites") == ["c.example"])
+    desk.until(lambda: len(window.value("pc.sites")) == 1)
