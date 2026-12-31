@@ -24,6 +24,7 @@ from sam.voice.activation import ActivationState
 
 logger = logging.getLogger("sam.desktop")
 ICON = Path(__file__).parent / "sam.ico"
+LIVE_ICON = ICON.with_name("sam-live.ico")
 _BUSY_MS, _CALM_MS, _HIDDEN_MS = 30, 150, 400
 _NOTICE_S = 9.0
 _LOOK_AT_FILE_S = 2.0
@@ -414,6 +415,8 @@ class ControlCenter:
         self._draw_face(face_of(face).value, face)
         using = ["The microphone is on"] if self.service.microphone_on else []
         using += [f"SAM is looking at: {self._sees}"] if self._sees else []
+        if self._tray is not None:  # The window and its yellow line may be closed.
+            self._tray.show(". ".join(["SAM", *using]) if using else f"SAM: {words}", bool(using))
         if using:
             _say(self._live, ".  ".join(using) + ".")
             if not self._live.winfo_ismapped():
@@ -546,7 +549,7 @@ class ControlCenter:
         wanted = bool(self.value("desktop.close_to_tray"))
         if wanted and self._tray is None:
             self._tray = native.TrayIcon(
-                ICON, self._tray_menu, lambda key: self.service.tell("tray", key)
+                ICON, LIVE_ICON, self._tray_menu, lambda key: self.service.tell("tray", key)
             )
         elif not wanted and self._tray is not None:
             self._tray.close()

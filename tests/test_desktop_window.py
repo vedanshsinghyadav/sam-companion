@@ -1090,3 +1090,24 @@ def test_a_double_click_removes_one_entry(desk: Rig) -> None:
     window._pressed = float("-inf")  # Later it is a click of its own.
     desk.press("permissions", "Remove")
     desk.until(lambda: len(window.value("pc.sites")) == 1)
+
+
+def test_the_icon_by_the_clock_tells_that_the_microphone_is_on(
+    desk: Rig, rig: dict[str, Any]
+) -> None:
+    """The window with its yellow line may be closed while SAM waits for her name."""
+    window, service = desk.window, desk.window.service
+    window.save({"desktop.close_to_tray": True})
+    desk.until(lambda: window._tray is not None)
+    service.change({"voice.wake.enabled": True}, confirmed=_reasons(service))
+    assert window._tray is not None and not window._tray._now[1]
+    service.start_listening()
+    window.close_button()
+    desk.until(lambda: rig["mic"].is_recording and window._tray._now[1])
+    assert window._tray._now[0] == "SAM. The microphone is on"
+    window._sees = "a window"
+    desk.until(lambda: "looking at: a window" in window._tray._now[0])
+    window._sees = ""
+    service.stop_listening()
+    desk.until(lambda: not window._tray._now[1])
+    assert window._tray._now[0] == "SAM: Not listening"

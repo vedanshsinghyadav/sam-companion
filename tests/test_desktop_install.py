@@ -107,8 +107,8 @@ def test_a_package_is_the_same_each_time_and_complete(
     assert again.read_bytes() == packages[NEW].read_bytes()
     with zipfile.ZipFile(again) as file:
         names = set(file.namelist())
-    assert {"sam/desktop/sam.ico", "sam/desktop/launcher.py", "sam/vision/worker.ps1",
-            "sam/personality/constitution.json"} <= names  # fmt: skip
+    assert {"sam/desktop/sam.ico", "sam/desktop/sam-live.ico", "sam/desktop/launcher.py",
+            "sam/vision/worker.ps1", "sam/personality/constitution.json"} <= names  # fmt: skip
     assert not [n for n in names if "local_config" in n or "__pycache__" in n or "data/" in n]
     assert update.check_package(again) == NEW
 
@@ -477,7 +477,8 @@ def test_a_second_start_calls_the_first(tmp_path: Path, monkeypatch: pytest.Monk
 def test_the_icon_by_the_clock_answers_and_goes(home: Path) -> None:
     chosen: list[str] = []
     icon = Path(install.__file__).parent / "sam.ico"
-    tray = native.TrayIcon(icon, lambda: [("quit", "Quit")], chosen.append)
+    live = icon.with_name("sam-live.ico")
+    tray = native.TrayIcon(icon, live, lambda: [("quit", "Quit")], chosen.append)
     if not tray.is_shown:
         pytest.skip("There is no task bar here")
     native._user().PostMessageW(tray._window, native._WM_TRAY, 1, native._LEFT_UP)

@@ -15,7 +15,7 @@ from sam.desktop.launcher import signal_name
 APP_ID = "SAM.Samriddhi.Companion"  # Joins the window with its shortcut on the task bar.
 _LRESULT = ctypes.c_ssize_t
 _ALREADY_EXISTS = 183
-_WM_TRAY, _WM_CLOSE = 0x8001, 0x0010
+_WM_TRAY, _WM_SHOW, _WM_CLOSE = 0x8001, 0x8002, 0x0010
 _LEFT_UP, _LEFT_DOUBLE, _RIGHT_UP = 0x0202, 0x0203, 0x0205
 _MOD_FLAGS = 0x1 | 0x2 | 0x4  # NIF_MESSAGE, NIF_ICON, NIF_TIP
 _WndProc = ctypes.WINFUNCTYPE(
@@ -140,10 +140,11 @@ class TrayIcon:
     """SAM's icon next to the clock. `on_choice` gets `show` or a menu key, in its own thread."""
 
     def __init__(
-        self, icon: Path, menu: Callable[[], list[tuple[str, str]]],
+        self, icon: Path, live_icon: Path, menu: Callable[[], list[tuple[str, str]]],
         on_choice: Callable[[str], None],
     ) -> None:  # fmt: skip
-        self._icon_path, self._menu, self._on_choice = icon, menu, on_choice
+        self._icon_paths, self._menu, self._on_choice = (icon, live_icon), menu, on_choice
+        self._now = ("SAM", False)
         self._window: int | None = None
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, name="sam-tray", daemon=True)
@@ -153,6 +154,13 @@ class TrayIcon:
     @property
     def is_shown(self) -> bool:
         return self._window is not None
+
+    def show(self, text: str, live: bool) -> None:
+        """Say what SAM does. `live` adds the yellow dot: she hears or sees something."""
+        if (text, live) != self._now:
+            self._now = (text, live)
+            if (window := self._window) is not None:
+                self._user.PostMessageW(window, _WM_SHOW, 0, 0)
 
     def close(self) -> None:
         if self._window is not None:
@@ -166,10 +174,16 @@ class TrayIcon:
         name = f"SamTray{id(self):x}"
         explorer_back = user.RegisterWindowMessageW("TaskbarCreated")
         size = user.GetSystemMetrics(49)
-        picture = user.LoadImageW(None, str(self._icon_path), 1, size, size, 0x10)
+        pictures = [user.LoadImageW(None, str(p), 1, size, size, 0x10) for p in self._icon_paths]
         data = _IconData(size=ctypes.sizeof(_IconData), number=1, flags=_MOD_FLAGS,
-                         message=_WM_TRAY, tip="SAM")  # fmt: skip
-        data.icon = picture or user.LoadIconW(None, 32512)
+                         message=_WM_TRAY)  # fmt: skip
+
+        def fill() -> None:
+            text, live = self._now
+            data.tip = text[:127]
+            data.icon = pictures[live] or user.LoadIconW(None, 32515 if live else 32512)
+
+        fill()
 
         def handle(window: int, message: int, first: int, second: int) -> int:
             if message == _WM_TRAY:
@@ -177,6 +191,10 @@ class TrayIcon:
                     self._on_choice("show")
                 elif second == _RIGHT_UP:
                     self._open_menu(window)
+                return 0
+            if message == _WM_SHOW:
+                fill()
+                shell.Shell_NotifyIconW(1, ctypes.byref(data))
                 return 0
             if message == explorer_back:  # The task bar was started anew.
                 shell.Shell_NotifyIconW(0, ctypes.byref(data))
@@ -209,7 +227,7 @@ class TrayIcon:
             if data.window:
                 shell.Shell_NotifyIconW(2, ctypes.byref(data))
             user.UnregisterClassW(name, module)
-            if picture:
+            for picture in filter(None, pictures):
                 user.DestroyIcon(picture)
             self._ready.set()
 

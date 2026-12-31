@@ -41,7 +41,7 @@ where = ["src"]
 "sam.personality" = ["constitution.json"]
 "sam.avatar" = ["characters/*/character.json"]
 "sam.vision" = ["worker.ps1"]
-"sam.desktop" = ["sam.ico"]
+"sam.desktop" = ["sam.ico", "sam-live.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
