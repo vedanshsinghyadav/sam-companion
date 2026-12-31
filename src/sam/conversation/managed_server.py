@@ -92,6 +92,10 @@ class ManagedServerModel:
         process = self._process
         return process is not None and process.poll() is None
 
+    def can_start(self) -> bool:
+        """Whether it is allowed and installed. It may still need more free memory."""
+        return not self._paused and not self.missing()
+
     @property
     def in_use(self) -> bool:
         """True while it answers or is being asked."""

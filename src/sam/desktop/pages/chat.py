@@ -6,10 +6,12 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
+from sam.conversation.engine import MAX_MESSAGE_CHARS
 from sam.desktop.pages.base import Page, text_box
 from sam.desktop.service import Event, for_window
 
 _KEPT_LINES = 2000
+_SHOWN_CHARS = 1500  # Of one message of the user. A pasted text can be very long.
 
 
 class ChatPage(Page):
@@ -23,6 +25,8 @@ class ChatPage(Page):
         self._lines: list[tuple[str, str]] = []
         self._answer = ""
         self._prepared = False
+        self._open = 0  # Answers that have not come to their end yet.
+        self._old = 0  # How many of them belong to a conversation that is over.
 
         top = ttk.Frame(self, padding=(px(36), px(22), px(24), px(8)))
         top.pack(side="top", fill="x")
@@ -93,25 +97,36 @@ class ChatPage(Page):
         del self._lines[:-_KEPT_LINES]
         self._put(who, text + "\n")
 
-    def _put(self, who: str, text: str) -> None:
+    def _write_above(self, who: str, text: str) -> None:
+        """Write a whole line. While an answer is being written, it comes before that one."""
+        if self._open == self._old:
+            self._write(who, text)
+            return
+        self._lines.append((who, text))
+        self._text.mark_gravity("answer", "right")  # The mark moves on with the new line.
+        self._put(who, text + "\n", "answer")
+        self._text.mark_gravity("answer", "left")
+
+    def _put(self, who: str, text: str, where: str = "end") -> None:
         at_end = self._text.yview()[1] > 0.98
         self._text.configure(state="normal")
-        self._text.insert("end", text, who)
+        self._text.insert(where, text, who)
         self._text.configure(state="disabled")
         if at_end or who == "you":
             self._text.see("end")
 
     def saved(self) -> Any:
-        return self._lines, self._input.get("1.0", "end").rstrip("\n"), self._answer
+        typed = self._input.get("1.0", "end").rstrip("\n")
+        return self._lines, typed, self._answer, self._open, self._old
 
     def restore(self, kept: Any) -> None:
-        lines, typed, self._answer = kept
+        lines, typed, self._answer, self._open, self._old = kept
         for who, text in lines[1:]:
             self._write(who, text)
-        if self._answer:
-            self._text.mark_set("answer", "end-1c")
-            self._text.mark_gravity("answer", "left")
+        if self._open > self._old:
+            self._mark_answer()
             self._put("sam", self._answer)
+            self._send.configure(text="Stop")
         self._input.insert("1.0", typed)
 
     # Asking
@@ -133,7 +148,12 @@ class ChatPage(Page):
             self.service.stop_answer()
             return
         text = self._input.get("1.0", "end").strip()
-        if text and self.window.ready:
+        if len(text) > MAX_MESSAGE_CHARS:
+            self.window.notice(
+                f"This message has {len(text):,} characters. SAM can read {MAX_MESSAGE_CHARS:,} at "
+                "once, so please send it in parts."
+            )
+        elif text and self.window.ready:
             self._input.delete("1.0", "end")
             self._say(text)
 
@@ -141,16 +161,23 @@ class ChatPage(Page):
         if self.service.is_answering:
             return
         self._ask.pack_forget()
-        self._write("you", text)
+        more = len(text) - _SHOWN_CHARS
+        self._write("you", f"{text[:_SHOWN_CHARS]} … ({more:,} more)" if more > 0 else text)
         self._answer = ""
-        self._text.mark_set("answer", "end-1c")
-        self._text.mark_gravity("answer", "left")
+        self._mark_answer()
+        self._open += 1
         self.service.send(text)
         self._send.configure(text="Stop")
+
+    def _mark_answer(self) -> None:
+        self._text.mark_set("answer", "end-1c")
+        self._text.mark_gravity("answer", "left")
 
     def _new(self) -> None:
         self._ask.pack_forget()
         self.service.new_conversation()
+        self._old, self._answer = self._open, ""  # What still comes of them is not shown.
+        self._send.configure(text="Send")
         self._lines.clear()
         self._text.configure(state="normal")
         self._text.delete("1.0", "end")
@@ -159,14 +186,18 @@ class ChatPage(Page):
         self._prepared = False
 
     def on_event(self, event: Event) -> None:
-        if event.kind == "piece":
+        if event.kind == "heard":
+            self._write_above("you", event.text)
+        elif event.kind == "said":
+            self._write_above("sam", event.text)
+        elif self._old:  # Answers come one after the other, so this is still an old one.
+            if event.kind == "answered":
+                self._open, self._old = self._open - 1, self._old - 1
+        elif event.kind == "piece":
             self._answer += event.text
             self._put("sam", event.text)
-        elif event.kind == "heard":
-            self._write("you", event.text)
-        elif event.kind == "said":
-            self._write("sam", event.text)
         elif event.kind == "answered":
+            self._open = max(0, self._open - 1)
             self._finish(event)
 
     def _finish(self, event: Event) -> None:

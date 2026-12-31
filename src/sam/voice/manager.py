@@ -259,7 +259,8 @@ class VoiceManager:
 
     def free_model(self, *, listening: bool) -> bool:
         """Free one speech model. Returns False, and does nothing, while voice is at work."""
-        if not self._busy.acquire(blocking=False):
+        # During a spoken conversation the next step would find voice busy and end it.
+        if self.keep_both_loaded or not self._busy.acquire(blocking=False):
             return False
         try:
             with self._models:

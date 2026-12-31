@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess  # nosec B404  # Only runs SAM's own Python for the trial.
 import sys
+import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,7 +34,14 @@ from urllib.parse import urlsplit
 import sam
 from sam.core.errors import SamError
 from sam.desktop.install import app_folder, install_from_source, windowed_python, write_launcher
-from sam.desktop.launcher import folder_of, read_state, source_version, version_key, write_state
+from sam.desktop.launcher import (
+    folder_of,
+    read_state,
+    runs_source,
+    source_version,
+    version_key,
+    write_state,
+)
 
 REPOSITORY = "vedanshsinghyadav/sam-companion"
 _API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -232,9 +240,14 @@ def _fits(have: str, wanted: str) -> bool:
 def back_up(home: Path) -> Path:
     """Copy the settings and the encrypted memory. The memory stays encrypted in the copy."""
     folder = home / "backups" / "before_update"
-    stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%f")
-    target = folder / f"{stamp}-{sam.__version__}"
-    target.mkdir(parents=True)
+    while True:
+        stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%f")
+        target = folder / f"{stamp}-{sam.__version__}"
+        try:
+            target.mkdir(parents=True)
+            break
+        except FileExistsError:  # The clock of Windows does not move at each look.
+            time.sleep(0.002)
     config = home / "config" / "local_config.json"
     if config.is_file():
         shutil.copy2(config, target)
@@ -270,10 +283,12 @@ def try_version(home: Path, folder: Path) -> str | None:
 
 def use_package(package: Path, home: Path, *, first: bool = False) -> str:
     """Unpack a checked package next to the version in use, try it, and switch to it."""
-    version = check_package(package)
-    if not first and version_key(version) <= version_key(sam.__version__):
-        raise UpdateError(f"Version {version} is not newer than yours ({sam.__version__}).")
-    app = app_folder(home)
+    version, app = check_package(package), app_folder(home)
+    state = read_state(app)
+    installed = str(state["version"]) if folder_of(app, state.get("version")) else ""
+    yours = max(sam.__version__, installed, key=version_key)
+    if version == installed or not first and version_key(version) <= version_key(yours):
+        raise UpdateError(f"Version {version} is not newer than yours ({yours}).")
     target = app / "versions" / version
     temporary = target.with_name(f".{version}.new")
     shutil.rmtree(temporary, ignore_errors=True)
@@ -294,7 +309,7 @@ def use_package(package: Path, home: Path, *, first: bool = False) -> str:
     backup = back_up(home)
     state = read_state(app)
     before = state.get("version")
-    if folder_of(app, before) is None and source_version(home):
+    if runs_source(home, state):
         before = install_from_source(home)  # So that there is something to go back to.
     write_launcher(home)
     write_state(
@@ -325,7 +340,9 @@ def confirm_start(home: Path) -> None:
 def can_go_back(home: Path) -> str | None:
     """The version before, if it is still there."""
     app = app_folder(home)
-    previous = read_state(app).get("previous")
+    state = read_state(app)
+    # Whoever uses the source code goes back to the version that is installed next to it.
+    previous = state.get("version" if runs_source(home, state) else "previous")
     return str(previous) if folder_of(app, previous) else None
 
 
@@ -356,5 +373,8 @@ def go_back(home: Path) -> str:
             backups_dir=paths.backups_dir / "config",
         ).backup_existing()  # fmt: skip
         shutil.copyfile(old, paths.local_config_file)
-    write_state(app, {"version": previous, "previous": state.get("version"), "chosen": True})
+    # The version left now stays there to come back to. Source code has no such place.
+    left = state.get("previous" if runs_source(home, state) else "version")
+    chosen = {"chosen": source} if (source := source_version(home)) else {}
+    write_state(app, {"version": previous, "previous": left} | chosen)
     return previous

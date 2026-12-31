@@ -611,3 +611,166 @@ def test_the_installer_runs_where_everything_is_there(home: Path) -> None:
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
     assert "SAM is installed" in done.stdout and str(home / "src") in done.stdout
+
+
+# Found by the review before the release
+
+
+def test_a_foreign_folder_called_app_is_never_touched(home: Path, tmp_path: Path) -> None:
+    """The folder `app` next to SAM may be a project of the user."""
+    work = home / "app"
+    (work / "versions" / "draft").mkdir(parents=True)
+    (work / "main.py").write_text("mine")
+    with pytest.raises(install.InstallError, match="not from SAM"):
+        install.uninstall(home, places=_places(tmp_path))
+    install.install(home, places=_places(tmp_path))  # Next to it is fine.
+    install.uninstall(home, places=_places(tmp_path))
+    assert (work / "main.py").read_text() == "mine" and (work / "versions" / "draft").is_dir()
+    assert not (work / "launch.pyw").exists()
+    (work / "launch.pyw").write_text("print('mine')")
+    with pytest.raises(install.InstallError, match="already uses"):
+        install.install(home, places=_places(tmp_path))
+    assert (work / "launch.pyw").read_text() == "print('mine')"
+
+
+def test_a_shortcut_of_something_else_is_not_replaced(home: Path, tmp_path: Path) -> None:
+    places = _places(tmp_path)
+    make_shortcut(places["desktop"], Path(sys.executable), "", tmp_path, tmp_path, "Other")
+    before = places["desktop"].read_bytes()
+    with pytest.raises(install.InstallError, match="something else"):
+        install.install(home, places=places)
+    assert places["desktop"].read_bytes() == before and not (home / "app").exists()
+    moved = f'"{tmp_path / "old place" / "app" / "launch.pyw"}"'
+    make_shortcut(places["desktop"], Path(sys.executable), moved, tmp_path, tmp_path, "SAM")
+    assert install.install(home, places=places)["shortcuts"]["desktop"]
+
+
+def test_the_login_shortcut_of_another_program_is_not_ours(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(install, "known_folder", lambda _name: tmp_path)
+    make_shortcut(install.login_shortcut(), Path(sys.executable), "", tmp_path, tmp_path, "Other")
+    assert not install.status(home)["opens_at_login"]
+    with pytest.raises(install.InstallError, match="something else"):
+        install.set_login(home, True)
+
+
+def test_only_starts_of_the_window_count_as_tries(packages: dict[str, Path], home: Path) -> None:
+    update.use_package(packages[NEW], home)
+    new = home / "app" / "versions" / NEW
+    assert [launcher.choose(home, count=False) for _ in range(5)] == [new] * 5
+    assert launcher.read_state(home / "app")["tries"] == 0
+    assert not launcher.window_is_open(home)
+    first = native.OneWindow(home)
+    assert launcher.window_is_open(home) and not launcher.window_is_open(home / "other")
+    first.close()
+    assert not launcher.window_is_open(home)
+
+
+def test_tries_that_cannot_be_counted_use_the_version_before(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update.use_package(packages[NEW], home)
+
+    def full(_app: Path, _state: Any) -> None:
+        raise OSError("The disk is full")
+
+    monkeypatch.setattr(launcher, "write_state", full)
+    assert launcher.choose(home) == home / "app" / "versions" / "1.0.0"
+
+
+def test_two_starts_do_not_share_a_temporary_file(tmp_path: Path) -> None:
+    launcher.write_state(tmp_path, {"version": "1.0.0"})
+    (tmp_path / "current.json").unlink()
+    (tmp_path / "current.json").mkdir()  # Now it cannot be replaced.
+    with pytest.raises(OSError):
+        launcher.write_state(tmp_path, {})
+    assert [p.name for p in tmp_path.iterdir()] == ["current.json"]
+
+
+def test_an_old_installed_copy_does_not_hide_what_is_used(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Source code 1.0.0 was copied, then grew to 9.9.7, and now comes an update."""
+    install.install_from_source(home)
+    install.install_from_source(home)
+    assert launcher.read_state(home / "app") == {"version": "1.0.0", "previous": None}
+    (home / "src" / "sam" / "__init__.py").write_text('__version__ = "9.9.7"\n')
+    assert launcher.choose(home) == home / "src"
+    assert update.can_go_back(home) == "1.0.0"
+    update.use_package(packages[NEW], home)
+    assert launcher.read_state(home / "app")["previous"] == "9.9.7"
+    with pytest.raises(UpdateError, match="not newer than yours"):
+        update.use_package(packages[NEW], home)  # Although the old SAM is still running.
+    with pytest.raises(UpdateError, match="not newer than yours"):
+        update.use_package(packages[OLD], home)
+    assert launcher.read_state(home / "app")["previous"] == "9.9.7"
+
+
+def test_newer_source_code_counts_again_after_going_back(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update.use_package(packages[OLD], home)
+    monkeypatch.setattr(sam, "__version__", OLD)
+    source = home / "src" / "sam" / "__init__.py"
+    source.write_text('__version__ = "9.9.10"\n')
+    assert launcher.choose(home) == home / "src"
+    assert update.go_back(home) == OLD
+    assert launcher.choose(home) == home / "app" / "versions" / OLD
+    source.write_text('__version__ = "9.9.11"\n')
+    assert launcher.choose(home) == home / "src"
+
+
+def test_the_terminal_uses_the_chosen_version(packages: dict[str, Path], home: Path) -> None:
+    update.use_package(packages[NEW], home)
+    command = (ROOT / "sam.cmd").read_text(encoding="utf-8")
+    script = home / "sam.cmd"
+    script.write_text(
+        command.replace("%~dp0.venv\\Scripts\\python.exe", sys.executable), encoding="utf-8",
+        newline="\r\n",
+    )  # fmt: skip
+
+    def version() -> tuple[int, str]:
+        done = subprocess.run(  # noqa: S603
+            ["cmd", "/c", str(script), "version"], capture_output=True, text=True,  # noqa: S607
+            timeout=60, check=False,
+        )  # fmt: skip
+        return done.returncode, done.stdout + done.stderr
+
+    code, text = version()
+    assert code == 0 and NEW in text, text
+    assert launcher.read_state(home / "app")["tries"] == 0
+    (home / "app" / "launch.pyw").write_text("raise SystemExit('an old starter')")
+    code, text = version()  # Falls back to the source code, which is only a stub here.
+    assert "an old starter" not in text
+
+
+def test_the_trial_uses_the_users_own_defaults(home: Path, capfd: Any) -> None:
+    from sam.desktop.main import self_test
+
+    config = home / "config" / "local_config.json"
+    assert self_test(config) == 0
+    older = {"schema_version": 1, "personality": {"warmth": "reserved"}}
+    config.with_name("default_config.json").write_text(json.dumps(older), encoding="utf-8")
+    assert self_test(config) == 0
+
+
+def test_the_installer_mends_a_half_made_python_folder() -> None:
+    text = (ROOT / "Install SAM.cmd").read_text(encoding="utf-8")
+    assert "import sys, pip" in text and "-m venv --clear .venv" in text
+    voice = next(line for line in text.splitlines() if '"faster-whisper' in line)
+    assert voice.endswith("&& goto app")  # Without voice SAM is installed all the same.
+
+
+def test_a_report_about_wrong_settings_does_not_repeat_names(temp_workspace: Path) -> None:
+    config = {"pc": {"workflows": {"HIDDEN_NAME": {"steps": 5}}},
+              "companion": {"custom_modes": {"HIDDEN_MODE": {"manner": 7}}},
+              "voice": {"wake": {"phrases": {"HIDDEN_WORD": 1}}}}  # fmt: skip
+    (temp_workspace / "config" / "local_config.json").write_text(json.dumps(config))
+    app = SamApp(root=temp_workspace)
+    app.start()
+    text = health.report(app)
+    warnings = str(app.startup_warnings)
+    app.shutdown()
+    assert "HIDDEN_" in warnings, "Otherwise this shows nothing"
+    assert "HIDDEN_" not in text and "pc.workflows (not shown)" in text

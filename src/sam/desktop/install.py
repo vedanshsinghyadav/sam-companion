@@ -7,8 +7,10 @@ Data, settings, and models are never touched here.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +45,14 @@ def windowed_python(home: Path) -> Path:
     raise InstallError("pythonw.exe is missing. Please install Python 3.12 for Windows.")
 
 
+def _is_sams(app: Path) -> bool:
+    """Whether the folder `app` was made by SAM. Other programs use this name, too."""
+    launcher = app / "launch.pyw"
+    if launcher.is_file():
+        return b"Starts SAM's window." in launcher.read_bytes()[:200]
+    return isinstance(read_state(app).get("version"), str)
+
+
 def _same(a: Path, b: Path) -> bool:
     return b.is_file() and a.read_bytes() == b.read_bytes()
 
@@ -50,14 +60,24 @@ def _same(a: Path, b: Path) -> bool:
 def write_launcher(home: Path) -> Path:
     """Copy the small starter and the icon. They stay in place when SAM is updated."""
     app, here = app_folder(home), Path(__file__).parent
-    app.mkdir(parents=True, exist_ok=True)
     launcher = app / "launch.pyw"
+    if launcher.is_file() and not _is_sams(app):
+        raise InstallError(f"Another program already uses the folder {app}.")
+    app.mkdir(parents=True, exist_ok=True)
     for source, target in ((here / "launcher.py", launcher), (here / "sam.ico", app / "SAM.ico")):
         if not _same(source, target):
             temporary = target.with_suffix(".new")
             shutil.copyfile(source, temporary)
             os.replace(temporary, target)
     return launcher
+
+
+def _check_place(home: Path, place: Path) -> None:
+    """A shortcut that belongs to something else stays. One of a moved SAM may be replaced."""
+    if place.is_file() and not (_is_ours(place, home) or "\\app\\launch.pyw" in _words(place)):
+        raise InstallError(
+            f"There is already something else called SAM: {place}. Please rename it first."
+        )
 
 
 def _link(home: Path, place: Path, arguments: str = "") -> None:
@@ -72,9 +92,11 @@ def install(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, A
     """Make the starter, the shortcuts, and the entry in the list of installed apps."""
     if not (home / "src" / "sam").is_dir() and not read_state(app_folder(home)):
         raise InstallError(f"There is no SAM in {home}.")
-    write_launcher(home)
     real = places is None
     places = places or shortcut_places()
+    for place in places.values():
+        _check_place(home, place)
+    write_launcher(home)
     for place in places.values():
         _link(home, place)
     if real:
@@ -84,6 +106,9 @@ def install(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, A
 
 def uninstall(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, Any]:
     """Remove what `install` made. Settings, memory, and models stay in the folder."""
+    app = app_folder(home)
+    if app.exists() and not _is_sams(app):
+        raise InstallError(f"The folder {app} is not from SAM, so nothing was removed.")
     real = places is None
     places = dict(places or shortcut_places())
     if real:
@@ -93,20 +118,39 @@ def uninstall(home: Path, *, places: dict[str, Path] | None = None) -> dict[str,
     for place in places.values():
         if str(place) not in kept:
             place.unlink(missing_ok=True)
-    shutil.rmtree(app_folder(home), ignore_errors=True)
+    _remove_program(app)
     return {
         "ok": True, "removed": "the shortcuts and the installed program files",
         "kept": [str(home / name) for name in ("config", "data", "backups")], "not_ours": kept,
     }  # fmt: skip
 
 
+def _remove_program(app: Path) -> None:
+    """Remove the files that SAM put there, by name. Anything else in the folder stays."""
+    versions = app / "versions"
+    if versions.is_dir():
+        for folder in versions.iterdir():
+            if re.fullmatch(r"\d+\.\d+\.\d+|\.\d+\.\d+\.\d+\.new", folder.name):
+                shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(app / "downloads", ignore_errors=True)
+    for name in ("launch.pyw", "launch.new", "SAM.ico", "SAM.new", "current.json"):
+        (app / name).unlink(missing_ok=True)
+    for left in app.glob("current.json.*tmp"):
+        left.unlink(missing_ok=True)
+    for folder in (versions, app):
+        with suppress(OSError):  # Not empty, or not there.
+            folder.rmdir()
+
+
+def _words(place: Path) -> str:
+    """The readable text in a shortcut."""
+    data = place.read_bytes()
+    return (data.decode("utf-16-le", "ignore") + data[1:].decode("utf-16-le", "ignore")).casefold()
+
+
 def _is_ours(place: Path, home: Path) -> bool:
     """Whether a shortcut starts this SAM. Another program may be called SAM, too."""
-    launcher = str(app_folder(home) / "launch.pyw").casefold()
-    data = place.read_bytes().decode("utf-16-le", "ignore") + place.read_bytes()[1:].decode(
-        "utf-16-le", "ignore"
-    )
-    return launcher in data.casefold()
+    return str(app_folder(home) / "launch.pyw").casefold() in _words(place)
 
 
 def status(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, Any]:
@@ -116,7 +160,7 @@ def status(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, An
     try:
         places = places or shortcut_places()
         shortcuts = {n: p.is_file() and _is_ours(p, home) for n, p in places.items()}
-        at_login = login_shortcut().is_file()
+        at_login = login_shortcut().is_file() and _is_ours(login_shortcut(), home)
     except ShortcutError:
         shortcuts, at_login = {}, False
     installed = folder_of(app, state.get("version"))
@@ -145,7 +189,10 @@ def install_from_source(home: Path) -> str:
     shutil.rmtree(target, ignore_errors=True)
     os.replace(temporary, target)
     state = read_state(app)
-    write_state(app, {"version": version, "previous": state.get("version") or None})
+    before = state.get("version") or None
+    if before == version:
+        before = state.get("previous")
+    write_state(app, {"version": version, "previous": before})
     return version
 
 
@@ -159,6 +206,7 @@ def login_shortcut() -> Path:
 def set_login(home: Path, on: bool) -> None:
     place = login_shortcut()
     if on:
+        _check_place(home, place)
         write_launcher(home)
         _link(home, place, " --at-login")
     elif place.is_file() and _is_ours(place, home):
@@ -183,6 +231,20 @@ def _register(home: Path) -> None:
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, text)
         for name in ("NoModify", "NoRepair"):
             winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 1)
+
+
+def refresh_entry(home: Path) -> None:
+    """After an update, the list of installed apps shows the version that is used now."""
+    import winreg
+
+    access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
+    with (
+        suppress(OSError),  # Not installed, or an entry without these values.
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, _UNINSTALL_KEY, 0, access) as key,
+    ):
+        ours = winreg.QueryValueEx(key, "InstallLocation")[0] == str(home)
+        if ours and winreg.QueryValueEx(key, "DisplayVersion")[0] != sam.__version__:
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, sam.__version__)
 
 
 def _unregister(home: Path) -> None:

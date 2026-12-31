@@ -24,6 +24,9 @@ _MODES = {
 }
 
 
+_NOT_INSTALLED = "{} is not installed yet. Step 3 in README.md says how to get it."
+
+
 def place_words(place: str) -> str:
     return "on the graphics card" if place == "graphics card" else "in main memory"
 
@@ -121,11 +124,19 @@ class VoicePage(Page):
     title = "Voice"
     about = "SAM listens and speaks on this computer. No sound is saved or sent anywhere."
 
+    def on_show(self) -> None:
+        installed = (self.service.voices(), self.service.hearing_models())
+        if self._built and installed != self._installed:  # Something was added meanwhile.
+            self._draw_again()
+            return
+        super().on_show()
+
     def build(self) -> None:
-        self._voices = self.service.voices()
+        self._installed = (self.service.voices(), self.service.hearing_models())
+        self._voices = self._installed[0]
         special: dict[str, Any] = {
             "voice.tts.voice": self._add_voice,
-            "voice.stt.model": lambda s: self.add_setting(s, self.service.hearing_models()),
+            "voice.stt.model": lambda s: self.add_setting(s, self._installed[1]),
             "voice.input_device": lambda s: self._devices(s, True),
             "voice.output_device": lambda s: self._devices(s, False),
         }
@@ -135,12 +146,16 @@ class VoicePage(Page):
             for setting in settings:
                 special.get(setting.path, self.add_setting)(setting)
             if group == "SAM's voice":
+                if not self._voices:
+                    self.note(_NOT_INSTALLED.format("Her voice"))
                 self.note("The pitch cannot be changed: this voice has no such control.")
                 self.buttons(
                     ("Test the voice", self._test), ("Stop", self.service.stop_voice),
                 )  # fmt: skip
             elif group == "Devices":
                 self.buttons(("Look for devices again", self._look_for_devices))
+        if not self._installed[1]:
+            self.note(_NOT_INSTALLED.format("Speech recognition"))
         self.heading("What wakes SAM")
         self._phrases = self.listing()
 
@@ -176,7 +191,12 @@ class VoicePage(Page):
         self.add_setting(setting, options)
 
     def _look_for_devices(self) -> None:
-        """Windows lists devices only once per program start of the sound library."""
+        """The sound library lists devices only when it starts, so it is started anew."""
+        self.window.run(self.service.renew_devices, lambda _r: self._draw_again(), lane="voice")
+
+    def _draw_again(self) -> None:
+        if not self.winfo_exists():
+            return
         for child in self.body.winfo_children():
             child.destroy()
         self.shows.clear()

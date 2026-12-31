@@ -27,7 +27,9 @@ _STATES = {
     "not_set_up": "SAM has no memory yet. When you set it up, notes are encrypted with your "
     "Windows account and stay on this computer.",
     "needs_help": "An earlier change of the memory did not finish. SAM leaves everything as it "
-    "is, so that no note gets lost.",
+    "is, so that no note gets lost. In README.md, the part about problems says what to do.",
+    "incomplete": "A file of the memory is missing, so SAM cannot open your notes. If you have a "
+    "backup, bring it back. In README.md, the part about problems says how.",
     "ready": "",
 }
 
@@ -79,6 +81,7 @@ class MemoryPage(Page):
         state = self.service.memory_state()
         self._state.configure(text=_STATES[state])
         if state == "not_set_up":
+            self._set_up.state(["!disabled"])
             self._set_up.pack()
         else:
             self._set_up.pack_forget()
@@ -121,6 +124,7 @@ class MemoryPage(Page):
         self.window.run(work, done, lane="memory")
 
     def _create(self) -> None:
+        self._set_up.state(["disabled"])  # A second press would only find it done.
         self._job(self.service.set_up_memory, "The memory is ready.")
 
     def _add(self) -> None:
@@ -142,6 +146,11 @@ class MemoryPage(Page):
         if (note := self._chosen()) is None:
             return
         text = f"Delete this note for good?\n\n{note.payload.text[:300]}"
+        if self.service.has_update_copies():
+            text += (
+                "\n\nThe encrypted copies that SAM made before updates still have it. The newest "
+                "three are kept."
+            )
         if self.window.ask("Delete a note", text, "Delete", danger=True):
             self._job(partial(self.service.delete_note, note.memory_id), "The note is deleted.")
 
@@ -164,8 +173,9 @@ class MemoryPage(Page):
     def _wipe(self) -> None:
         found = self.ask_text(
             "Delete the whole memory",
-            "This deletes every note and the key that opens them. It cannot be undone. Encrypted "
-            f"backups that you made stay. To go on, type: {WIPE_LIVE_CONFIRMATION_PHRASE}",
+            "This deletes every note, the key that opens them, and the copies that SAM made before "
+            "updates. It cannot be undone. Encrypted backups that you made yourself stay. To go "
+            f"on, type: {WIPE_LIVE_CONFIRMATION_PHRASE}",
             (("Your confirmation", ""),), "Delete everything", danger=True,
         )  # fmt: skip
         if found is not None:

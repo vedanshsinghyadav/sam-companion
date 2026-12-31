@@ -103,10 +103,16 @@ class SystemPage(Page):
         if self.window.ask("Check for updates", text, "Check"):
             self._look.state(["disabled"])
             self.window.run(
-                update.look, self._found, failed=lambda: self._look.state(["!disabled"])
+                update.look, self._found, failed=partial(self._allow, self._look)
             )
 
+    def _allow(self, button: ttk.Button) -> None:
+        if button.winfo_exists():  # The page may be a new one, in other colors.
+            button.state(["!disabled"])
+
     def _found(self, release: update.Release) -> None:
+        if not self.winfo_exists():
+            return
         self._release = release
         self._look.state(["!disabled"])
         self._page_button.state(["!disabled"])
@@ -141,7 +147,7 @@ class SystemPage(Page):
 
         self.window.run(
             work, lambda _v: self.window.start_again(),
-            failed=lambda: self._get.state(["!disabled"]),
+            failed=partial(self._allow, self._get),
         )  # fmt: skip
 
     def _read_page(self) -> None:
@@ -161,8 +167,8 @@ class SystemPage(Page):
 
     def _export(self) -> None:
         text = (
-            "The file has your settings, also names of allowed folders, apps, and devices. It has "
-            "no notes and no keys."
+            "The file has how SAM talks, sounds, and looks, and which features are on. "
+            "Permissions, folders, apps, devices, notes, and keys are not in it."
         )
         if not self.window.ask("Save the settings", text, "Choose a place"):
             return
@@ -237,6 +243,8 @@ class SystemPage(Page):
 
     def _diagnose(self) -> None:
         def show(found: dict[str, Any]) -> None:
+            if not self.winfo_exists():
+                return
             health = found["health"]
             bad = [str(m["name"]) for m in found["modules"]
                    if m["enabled"] and m["status"] in ("error", "blocked_dependency")]  # fmt: skip

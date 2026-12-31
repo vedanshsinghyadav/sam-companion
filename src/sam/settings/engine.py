@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from sam import APP_NAME, ROADMAP_VERSION, __version__
@@ -21,6 +21,7 @@ from sam.core.config import (
     DEFAULT_CONFIG,
     ConfigManager,
     atomic_write_json,
+    deep_merge,
     read_config_json,
     validate_config,
 )
@@ -39,6 +40,7 @@ NEVER_IMPORTED = (
     "voice.input_device", "voice.output_device", "desktop.listen_on_start", "modules",
 )  # fmt: skip
 _MISSING = object()
+_VERBS = {"read": "read", "write": "read and change", "run": "change and run"}
 
 
 class NeedsYesError(ConfigError):
@@ -93,6 +95,37 @@ def differences(old: Mapping[str, Any], new: Mapping[str, Any]) -> tuple[str, ..
     )
 
 
+def _rule_for(folders: Iterable[Mapping[str, str]], path: str) -> str | None:
+    """The access that counts for `path`: that of the innermost folder around it."""
+    place = PureWindowsPath(path.casefold())
+    around = [
+        (len(folder.parts), item["access"])
+        for item in folders
+        if (folder := PureWindowsPath(item["path"].casefold())) in (place, *place.parents)
+    ]
+    return max(around)[1] if around else None
+
+
+def allowed_again(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    """What comes back when a feature that was off is switched on with its old permissions."""
+
+    def back(module: str) -> bool:
+        path = f"modules.{module}.enabled"
+        return get(old, path, True) is False and get(new, path, True) is not False
+
+    found = []
+    if back("pc_control") and get(new, "pc.enabled") is True:
+        may = [text for area, text in AREAS.items() if get(new, f"pc.permissions.{area}") is True]
+        may += [f"use {item['path']}" for item in get(new, "pc.folders", [])]
+        found.append(f"PC control works again, so SAM may {'; '.join(may) or 'be asked for more'}")
+    incognito = get(new, "memory.incognito") is True
+    if back("memory") and get(new, "conversation.use_memory", True) and not incognito:
+        found.append("SAM reads your saved notes in conversations again")
+    if back("voice") and get(new, "voice.wake.enabled") is True:
+        found.append("SAM may keep the microphone on to wait for her name")
+    return found
+
+
 def widened(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
     """Say in plain words what SAM may do, hear, or keep in `new` but not in `old`."""
     found: list[str] = []
@@ -124,8 +157,15 @@ def widened(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
     for item in get(new, "pc.folders", []):
         before = had.get(item["path"].casefold())
         if before is None or ACCESS.index(item["access"]) > ACCESS.index(before):
-            verb = {"read": "read", "write": "read and change", "run": "change and run"}
-            found.append(f"SAM may {verb[item['access']]} files in {item['path']}")
+            found.append(f"SAM may {_VERBS[item['access']]} files in {item['path']}")
+    # Without its own rule, a folder follows the one around it, which may allow more.
+    named = {item["path"].casefold() for item in get(new, "pc.folders", [])}
+    for item in get(old, "pc.folders", []):
+        if item["path"].casefold() in named:
+            continue
+        now = _rule_for(get(new, "pc.folders", []), item["path"])
+        if now is not None and ACCESS.index(now) > ACCESS.index(item["access"]):
+            found.append(f"SAM may {_VERBS[now]} files in {item['path']}")
     for key, text in (("apps", "SAM may use the app {}"), ("sites", "SAM may open {}")):
         known = {name.casefold() for name in get(old, f"pc.{key}", [])}
         found += [text.format(n) for n in get(new, f"pc.{key}", []) if n.casefold() not in known]
@@ -143,7 +183,7 @@ def widened(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
     server = get(new, "conversation.own_server")
     if server and server != get(old, "conversation.own_server"):
         found.append(f"your conversations go to the program at {server['url']}")
-    return found
+    return list(dict.fromkeys([*found, *allowed_again(old, new)]))
 
 
 def _with_network(config: dict[str, Any]) -> None:
@@ -195,7 +235,9 @@ class SettingsEngine:
         self, updated: dict[str, Any], confirmed: Iterable[str], left_out: tuple[str, ...] = ()
     ) -> Change:
         """Compare with the file as it is now, ask if needed, and write. The lock is held."""
-        current = self._manager.load(recover=True).config
+        loaded = self._manager.load(recover=True)
+        current = loaded.config
+        updated = deep_merge(DEFAULT_CONFIG, updated)  # A missing value is judged as what it means.
         _with_network(updated)
         updated["app"] = {
             "name": APP_NAME, "version": __version__, "roadmap_version": ROADMAP_VERSION,
@@ -206,7 +248,7 @@ class SettingsEngine:
         if missing := [r for r in widened(current, updated) if r not in set(confirmed)]:
             raise NeedsYesError(missing)
         changed = differences(current, updated)
-        if not any(not path.startswith("app.") for path in changed):
+        if not loaded.recovered and all(path.startswith("app.") for path in changed):
             return Change(current, (), left_out=left_out)
         return Change(updated, changed, self._manager.save(updated), left_out)
 
@@ -245,6 +287,8 @@ class SettingsEngine:
             updated = copy.deepcopy(self.load())
             left_out = []
             for path, value in _leaves(data["settings"]):
+                if value == {}:  # Nothing in it, so nothing of the user's own goes away.
+                    continue
                 if any(path == p or path.startswith(p + ".") for p in NEVER_IMPORTED):
                     left_out.append(path)
                 elif _known(path):

@@ -36,6 +36,7 @@ def open_window(home: Path, *, at_login: bool = False) -> int:
         return 0
     native.be_sharp()
     from sam.desktop.health import CrashGuard
+    from sam.desktop.install import refresh_entry
     from sam.desktop.update import confirm_start
     from sam.desktop.window import ControlCenter
 
@@ -52,6 +53,7 @@ def open_window(home: Path, *, at_login: bool = False) -> int:
     def settled() -> None:
         if guard.settle():
             confirm_start(home)
+            refresh_entry(home)
 
     window.on_tick = settled
     window.run_window()
@@ -77,7 +79,8 @@ def _uninstall(home: Path) -> int:
     """Used by the list of installed apps in Windows."""
     import ctypes
 
-    from sam.desktop.install import uninstall
+    from sam.desktop.install import InstallError, uninstall
+    from sam.desktop.native import say
 
     question = (
         "Remove SAM from the desktop and the Start menu?\n\nYour settings, notes, and models stay "
@@ -85,7 +88,11 @@ def _uninstall(home: Path) -> int:
     )
     if ctypes.WinDLL("user32.dll", winmode=0x800).MessageBoxW(None, question, "SAM", 0x24) != 6:
         return 1
-    uninstall(home)
+    try:
+        uninstall(home)
+    except InstallError as exc:
+        say("SAM", str(exc))
+        return 1
     return 0
 
 
@@ -105,6 +112,8 @@ def self_test(config: Path) -> int:
         if config.is_file():
             (home / "config").mkdir()
             shutil.copyfile(config, home / "config" / "local_config.json")
+            if (usual := config.with_name("default_config.json")).is_file():
+                shutil.copyfile(usual, home / "config" / usual.name)
         service = SamService(home)
         manager: ConfigManager = service.app.config_manager
         if manager.load(recover=True).recovered:

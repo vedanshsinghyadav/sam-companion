@@ -24,23 +24,31 @@ from sam.pc_control.policy import ACCESS, AREAS, CONFIRM, OPEN_APPS, SITE_RE
 SCHEMA_VERSION = 1
 KEPT_BACKUPS = 50  # Of the settings; the oldest ones go first.
 
-ALLOWED_PERSONALITY_MODES = frozenset(
+
+class OneOf(frozenset[str]):
+    """Allowed words. A list or an object in a damaged file is just not one of them."""
+
+    def __contains__(self, item: object) -> bool:
+        return isinstance(item, str) and super().__contains__(item)
+
+
+ALLOWED_PERSONALITY_MODES = OneOf(
     {"companion", "best_friend", "assistant", "teacher", "researcher", "agent", "support"}
 )
-ALLOWED_RESOURCE_MODES = frozenset({"normal", "eco", "low_resource", "gaming_focus"})
-ALLOWED_NETWORK_MODES = frozenset({"offline", "online_approved"})
-ALLOWED_LANGUAGE_MIX = frozenset({"mirror", "english", "hindi", "hinglish"})
-ALLOWED_WARMTH = frozenset({"reserved", "balanced", "warm"})
-ALLOWED_PLAYFULNESS = frozenset({"off", "light", "moderate"})
-ALLOWED_RESPONSE_LENGTH = frozenset({"concise", "adaptive", "expressive"})
-ALLOWED_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+ALLOWED_RESOURCE_MODES = OneOf({"normal", "eco", "low_resource", "gaming_focus"})
+ALLOWED_NETWORK_MODES = OneOf({"offline", "online_approved"})
+ALLOWED_LANGUAGE_MIX = OneOf({"mirror", "english", "hindi", "hinglish"})
+ALLOWED_WARMTH = OneOf({"reserved", "balanced", "warm"})
+ALLOWED_PLAYFULNESS = OneOf({"off", "light", "moderate"})
+ALLOWED_RESPONSE_LENGTH = OneOf({"concise", "adaptive", "expressive"})
+ALLOWED_LOG_LEVELS = OneOf({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
-ALLOWED_STT_BACKENDS = frozenset({"faster_whisper"})
-ALLOWED_STT_LANGUAGES = frozenset({"auto", "hi", "en"})
-ALLOWED_STT_DEVICES = frozenset({"cpu", "cuda"})
-ALLOWED_STT_COMPUTE_TYPES = frozenset({"int8", "int8_float16", "float16", "float32"})
-ALLOWED_TTS_BACKENDS = frozenset({"kokoro", "piper"})
-ALLOWED_BARGE_IN = frozenset({"off", "wake_word", "speech"})
+ALLOWED_STT_BACKENDS = OneOf({"faster_whisper"})
+ALLOWED_STT_LANGUAGES = OneOf({"auto", "hi", "en"})
+ALLOWED_STT_DEVICES = OneOf({"cpu", "cuda"})
+ALLOWED_STT_COMPUTE_TYPES = OneOf({"int8", "int8_float16", "float16", "float32"})
+ALLOWED_TTS_BACKENDS = OneOf({"kokoro", "piper"})
+ALLOWED_BARGE_IN = OneOf({"off", "wake_word", "speech"})
 # Model and voice names become file names, so they must not contain path separators.
 _VOICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _WAKE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}\Z")
@@ -234,6 +242,22 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
         else:
             merged[key] = copy.deepcopy(value)
     return merged
+
+
+def rebase(old: Any, mine: Any, latest: Any) -> Any:
+    """Put what changed from `old` to `mine` on top of `latest`, and leave the rest of it alone."""
+    if not (isinstance(old, dict) and isinstance(mine, dict) and isinstance(latest, dict)):
+        return copy.deepcopy(latest if mine == old else mine)
+    result = copy.deepcopy(latest)
+    for key in {*old, *mine}:
+        if key not in mine:
+            result.pop(key, None)
+        elif key not in old or key not in latest:
+            if key not in old or mine[key] != old[key]:
+                result[key] = copy.deepcopy(mine[key])
+        else:
+            result[key] = rebase(old[key], mine[key], latest[key])
+    return result
 
 
 def _scan_forbidden_keys(data: Any, path: str = "") -> list[str]:
@@ -851,7 +875,8 @@ class ConfigManager:
             try:
                 raw = read_config_json(self.default_config_path)
                 if isinstance(raw, dict) and not validate_config(raw):
-                    return copy.deepcopy(raw)
+                    # An update brings new settings, but never changes this file.
+                    return deep_merge(DEFAULT_CONFIG, raw)
             except (OSError, ValueError):
                 pass
         return copy.deepcopy(DEFAULT_CONFIG)

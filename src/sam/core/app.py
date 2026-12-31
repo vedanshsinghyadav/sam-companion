@@ -37,6 +37,7 @@ from sam.core.config import (
     COMPANION_SWITCHES,
     ConfigManager,
     atomic_write_json,
+    rebase,
 )
 from sam.core.errors import (
     ConfigError,
@@ -567,8 +568,7 @@ class SamApp:
         voice = dict(self.config.get("voice", {}))
         voice["wake"] = dict(voice.get("wake", {})) | changes
         updated = self.config | {"voice": voice}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     def _shutdown_voice(self) -> None:
         if self._standby is not None:
@@ -620,8 +620,7 @@ class SamApp:
         }
         if mode is not None:
             updated["modes"] = dict(self.config["modes"]) | {"personality_mode": mode}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     # Avatar
 
@@ -705,8 +704,7 @@ class SamApp:
         """Change the `avatar` section: checked, backed up, and written atomically."""
         self._refuse_if_damaged()
         updated = self.config | {"avatar": dict(self.config.get("avatar", {})) | changes}
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(updated)
 
     def _avatar_health_check(self) -> dict[str, object]:
         if self.avatar is None:
@@ -829,15 +827,7 @@ class SamApp:
         Only the user's own commands call this. Nothing in a conversation or workflow can.
         """
         self._refuse_if_damaged()
-        pc = dict(self.config.get("pc", {})) | changes
-        online = pc.get("enabled") is True and pc.get("permissions", {}).get("browser") is True
-        network = "online_approved" if online else "offline"
-        updated = self.config | {
-            "pc": pc,
-            "modes": dict(self.config["modes"]) | {"network_mode": network},
-        }
-        self.config_manager.save(updated)
-        self.config = updated
+        self._save_changes(self.config | {"pc": dict(self.config.get("pc", {})) | changes})
 
     def _pc_health_check(self) -> dict[str, object]:
         """Starts nothing: PC control has no work in the background."""
@@ -847,6 +837,29 @@ class SamApp:
         if self._pc is not None:
             self._pc.close()
             self._pc = None
+
+    def _save_changes(self, updated: dict[str, Any]) -> Path | None:
+        """Save what differs from the settings this SAM knows, on top of the newest file.
+
+        Another window may have changed other settings meanwhile, such as taken permissions back.
+        """
+        lock = AdvisoryFileLock(self.paths.data_dir / "settings.lock", timeout_s=3.0)
+        try:
+            lock.acquire()
+        except (MemoryBusyError, OSError):
+            raise ConfigError("Another SAM window is saving settings. Please try again.") from None
+        try:
+            latest = self.config_manager.load(recover=False).config
+            merged: dict[str, Any] = rebase(self.config, updated, latest)
+            pc = merged.get("pc", {})
+            if pc != latest.get("pc", {}):
+                online = pc.get("enabled") is True and pc["permissions"].get("browser") is True
+                merged["modes"]["network_mode"] = "online_approved" if online else "offline"
+            backup = self.config_manager.save(merged)
+        finally:
+            lock.release()
+        self.config = merged
+        return backup
 
     def _refuse_if_damaged(self) -> None:
         if self._config_recovered:
@@ -1101,8 +1114,7 @@ class SamApp:
             modules_map = dict(updated.get("modules", {}))
             modules_map[module_id] = {"enabled": enabled}
             updated["modules"] = modules_map
-            backup_path = self.config_manager.save(updated)
-            self.config = updated
+            backup_path = self._save_changes(updated)
             if self.logger:
                 self.logger.info("Module '%s' set enabled=%s", module_id, enabled)
             return {

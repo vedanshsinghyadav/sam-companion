@@ -318,6 +318,7 @@ class ConversationEngine:
     def _prepare(self) -> None:
         with self._lock:  # So that nothing is started after `close()`.
             for model in [] if self._stopped else self.models:
+                self._make_room(model)
                 if model.problem() is None:
                     model.prepare()
                     return
@@ -809,6 +810,7 @@ class ConversationEngine:
         """Try each model in order. Once one has started to answer, no other takes over."""
         reasons = []
         for model in self.models if models is None else models:
+            self._make_room(model)
             started = self._clock()
             empty = True
             try:
@@ -827,6 +829,15 @@ class ConversationEngine:
         raise ModelUnavailableError(
             " ".join(dict.fromkeys(reasons)) or "No language model is set up. See: sam chat status"
         )
+
+    def _make_room(self, model: ChatModel) -> None:
+        """Two models are never in memory together. One at work or without files changes nothing."""
+        startable = getattr(model, "can_start", None)
+        if getattr(model, "is_loaded", True) or startable is None or not startable():
+            return
+        for other in (*self.models, *([self.sight] if self.sight else [])):
+            if other is not model and getattr(other, "is_loaded", False):
+                other.release()
 
     # Lifecycle
 

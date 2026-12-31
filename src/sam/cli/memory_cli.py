@@ -35,7 +35,11 @@ from sam.memory.errors import (
 )
 from sam.memory.manager import MemoryManager
 from sam.memory.models import MemoryPayload
-from sam.memory.wipe import WIPE_ALL_CONFIRMATION_PHRASE, WIPE_LIVE_CONFIRMATION_PHRASE
+from sam.memory.wipe import (
+    WIPE_ALL_CONFIRMATION_PHRASE,
+    WIPE_LIVE_CONFIRMATION_PHRASE,
+    remove_update_copies,
+)
 
 EmitFn = Callable[..., None]
 
@@ -578,12 +582,14 @@ def handle_memory_command(app: SamApp, args: argparse.Namespace, *, emit: EmitFn
                 include_backups=bool(args.include_backups),
                 backups_dir=(app.paths.backups_dir / "memory") if args.include_backups else None,
             )
+            update_copies_removed = remove_update_copies(app.paths.backups_dir)
             emit(
                 {
                     "ok": True,
                     "mode": w_res.mode,
                     "removed_live_count": len(w_res.removed_live_files),
                     "removed_backup_count": len(w_res.removed_backup_dirs),
+                    "removed_update_copies": update_copies_removed,
                     "backups_preserved": w_res.backups_preserved,
                     "external_copies_deleted": w_res.external_copies_deleted,
                     "physical_ssd_erasure_guaranteed": w_res.physical_ssd_erasure_guaranteed,

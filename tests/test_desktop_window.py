@@ -31,6 +31,7 @@ from sam.desktop.window import ControlCenter
 from sam.pc_control.policy import Protected
 from sam.settings import NeedsYesError
 from sam.settings.catalog import CATALOG
+from sam.settings.engine import get
 from sam.voice.activation import ActivationController
 from sam.voice.manager import VoiceManager
 from sam.voice.standby import StandbySession, StandbySettings
@@ -583,6 +584,14 @@ def _reasons(service: SamService) -> tuple[str, ...]:
     return ()
 
 
+def _allow(service: SamService, changes: dict[str, Any]) -> None:
+    """Save it, and say yes to exactly what it asks."""
+    try:
+        service.change(changes)
+    except NeedsYesError as exc:
+        service.change(changes, confirmed=exc.reasons)
+
+
 @pytest.fixture()
 def papers(service: SamService, tmp_path: Path) -> Path:
     """A folder that may be allowed, although tests run in a protected place."""
@@ -792,3 +801,278 @@ def test_events_never_show_private_words_in_a_log() -> None:
     from sam.desktop.service import Event
 
     assert "secret" not in repr(Event("heard", "my secret", {"a": "secret"}))
+
+
+# Found by the review before the release
+
+
+def test_forbidding_everything_never_loosens_and_never_asks(service: SamService) -> None:
+    """Also for somebody who is more careful than usual."""
+    strict = {"confirm": "everything", "approval_seconds": 30, "permissions.system": False}
+    service.change({f"pc.{key}": value for key, value in strict.items()})
+    _allow(service, {"pc.enabled": True, "pc.permissions.files": True})
+    service._key_store().save("k" * 40)
+    service.forbid_everything()
+    pc = service.app.config["pc"]
+    assert not pc["enabled"] and not any(pc["permissions"].values())
+    assert pc["confirm"] == "everything" and pc["approval_seconds"] == 30
+    assert not service._key_store().path.exists()
+
+
+def test_a_key_is_kept_only_with_its_server(
+    service: SamService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sam.devices import home
+
+    monkeypatch.setattr(home.HomeAssistantLink, "states", lambda _self: [])
+    _allow(service, {"pc.enabled": True, "pc.permissions.home": True})
+    key, store = "n" * 40, service._key_store()
+    found = service.connect_home("http://192.168.1.5:8123", key)
+    assert not store.path.exists()  # The user may still say no.
+    with pytest.raises(NeedsYesError):
+        service.change(found)
+    assert not store.path.exists()
+    service.change({"personality.warmth": "warm"})  # Something else is saved in between.
+    assert not store.path.exists()
+    _allow(service, service.connect_home("http://192.168.1.5:8123", key))
+    assert store.load() == key
+    service.app.set_module_enabled("pc_control", False)
+    service.reset("pc.home")
+    assert not store.path.exists()
+
+
+def test_a_stop_during_a_change_stays_a_stop(
+    service: SamService, rig: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.change({"voice.wake.enabled": True}, confirmed=_reasons(service))
+    service.start_listening()
+    _wait(lambda: rig["mic"].is_recording)
+    apply = service.app.follow_config
+
+    def slow(*args: Any, **more: Any) -> Any:
+        service.stop_listening()  # The user presses Stop just now.
+        return apply(*args, **more)
+
+    monkeypatch.setattr(service.app, "follow_config", slow)
+    service.change({"voice.tts.speed": 1.2})
+    time.sleep(0.2)
+    assert not service.is_listening and not rig["mic"].is_recording
+
+
+def test_a_stop_before_the_answer_begins_counts(service: SamService, rig: dict[str, Any]) -> None:
+    rig["chat"].answers = [["One ", "two ", "three."]]
+    engine = service.app.conversation
+    assert engine is not None
+    ask = engine.ask
+
+    def slow(*args: Any, **more: Any) -> Any:
+        reply = ask(*args, **more)
+        service.stop_answer()
+        return reply
+
+    engine.ask = slow  # type: ignore[method-assign]
+    service.send("Count, please")
+    _wait(lambda: not service.is_answering)
+    pieces = []
+    while not service.events.empty():
+        event = service.events.get()
+        pieces += [event.text] if event.kind == "piece" else []
+    assert len(pieces) <= 1
+
+
+def test_a_switch_brings_its_own_permissions_back_without_a_second_question(
+    service: SamService,
+) -> None:
+    assert get(service.app.config, "conversation.use_memory", True)
+    service.switch_module("memory", False)
+    service.switch_module("memory", True)
+    assert next(m for m in service.modules() if m["module_id"] == "memory")["enabled"]
+
+
+def test_wiping_also_removes_the_copies_made_before_updates(service: SamService) -> None:
+    service.set_up_memory()
+    service.add_note("I like chai")
+    copy = update.back_up(service.app.paths.root)
+    other = copy.parent / "of the user.txt"
+    other.write_text("stays")
+    assert (copy / "memory" / "key.envelope").is_file() and service.has_update_copies()
+    with pytest.raises(SamError):
+        service.delete_all_notes("no")
+    assert service.has_update_copies()
+    service.delete_all_notes("WIPE SAM MEMORY")
+    assert not service.has_update_copies() and other.is_file()
+    assert (copy / "local_config.json").exists() == service.app.paths.local_config_file.exists()
+
+
+def test_a_missing_memory_file_is_told_apart(service: SamService) -> None:
+    service.set_up_memory()
+    service.add_note("I like chai")
+    assert service.memory_state() == "ready"
+    service.app.memory_manager.close()  # type: ignore[union-attr]
+    next(service.app.paths.root.rglob("memory.sqlite")).unlink()
+    assert service.memory_state() == "incomplete"
+
+
+def test_changes_in_the_terminal_appear_in_the_open_window(desk: Rig) -> None:
+    path = desk.window.service.app.paths.local_config_file
+    desk.window.save({"personality.warmth": "warm"})
+    desk.until(lambda: desk.window.value("personality.warmth") == "warm")
+    saved = desk.saved()
+    saved["personality"]["warmth"] = "reserved"
+    time.sleep(0.05)
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    desk.until(lambda: desk.window.value("personality.warmth") == "reserved", 6.0)
+
+
+def test_a_fault_never_stops_the_heartbeat(desk: Rig) -> None:
+    window = desk.window
+
+    def broken() -> None:
+        raise RuntimeError("oh no")
+
+    window.on_tick = broken
+    desk.until(lambda: "RuntimeError" in window._notice.cget("text"))
+    window.on_tick = lambda: None
+    window.service.tell("done", data=(lambda _r, _e: broken(), None, None))
+    window.service.tell("sight", "a page")
+    desk.until(lambda: window._sees == "a page")
+
+
+def test_a_question_does_not_stop_the_heartbeat(desk: Rig) -> None:
+    """The line that says the microphone is on must also follow behind an open question."""
+    window, beats = desk.window, []
+
+    def ask(*_args: Any, **_more: Any) -> bool:
+        window.on_tick = lambda: beats.append(1)
+        desk.until(lambda: len(beats) > 2)
+        return False
+
+    window.ask = ask  # type: ignore[method-assign]
+    window.save({"pc.enabled": True})
+    desk.until(lambda: len(beats) > 2)
+    window.on_tick = lambda: None
+
+
+def test_a_full_screen_window_is_not_hidden(desk: Rig) -> None:
+    desk.window.tk.state("zoomed")
+    desk.window.tk.update()
+    assert desk.window._beat() == 150  # Milliseconds, as for any window in view.
+    desk.window.tk.withdraw()
+    assert desk.window._beat() == 400
+
+
+def test_the_wheel_scrolls_and_never_changes_a_setting(desk: Rig) -> None:
+    desk.window.show("voice")
+    desk.settle()
+    before = desk.window.service.app.config
+    for box in desk.widgets("voice", ttk.Combobox):
+        for name in ("<MouseWheel>", "<Shift-MouseWheel>"):
+            box.event_generate(name, delta=-120)
+    desk.settle()
+    assert desk.window.service.app.config == before
+    desk.window._wheel(type("E", (), {"widget": ".x.popdown.f.l", "x_root": 1, "y_root": 1,
+                                      "delta": 120})())  # fmt: skip
+
+
+def test_a_low_window_keeps_the_listen_button(desk: Rig) -> None:
+    window = desk.window
+    window.tk.minsize(1, 1)
+    for height, shown in ((420, False), (900, True)):
+        window.tk.geometry(f"900x{window.theme.px(height)}")
+        desk.until(lambda shown=shown: bool(window._portrait.winfo_ismapped()) is shown)
+        bottom = window._listen.winfo_y() + window._listen.winfo_height()
+        assert bottom <= window._listen.master.winfo_height()
+        last = [b for b in window._listen.master.winfo_children()
+                if isinstance(b, ttk.Radiobutton)][-1]  # fmt: skip
+        assert last.winfo_y() + last.winfo_height() <= window._listen.winfo_y() or not shown
+
+
+def test_a_double_click_starts_listening_once(desk: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    pressed: list[int] = []
+    monkeypatch.setattr(desk.window, "toggle_listening", lambda: pressed.append(1))
+    desk.window._listen.invoke()
+    desk.window._listen.invoke()
+    assert pressed == [1]
+
+
+def test_an_old_answer_does_not_reach_a_new_conversation(desk: Rig, rig: dict[str, Any]) -> None:
+    rig["chat"].answers = [["Old words ", "and more."], ["A new answer."]]
+    rig["chat"].hold = threading.Event()
+    desk.window.show("chat")
+    page = desk.window.pages["chat"]
+    page._say("First")
+    desk.until(rig["chat"].waiting.is_set)
+    page._new()
+    rig["chat"].hold = None
+    desk.until(lambda: not desk.window.service.is_answering)
+    page._say("Second")
+    desk.until(lambda: "A new answer." in page._text.get("1.0", "end"))
+    text = page._text.get("1.0", "end")
+    assert "Old words" not in text and "and more" not in text and "First" not in text
+    assert page._open == page._old == 0 and page._send.cget("text") == "Send"
+
+
+def test_spoken_words_stay_above_a_written_answer(desk: Rig, rig: dict[str, Any]) -> None:
+    rig["chat"].answers = [["Begin ", "and end."]]
+    rig["chat"].hold = threading.Event()
+    desk.window.show("chat")
+    page = desk.window.pages["chat"]
+    page._say("Tell me")
+    desk.until(lambda: "Begin" in page._text.get("1.0", "end"))
+    desk.window.service.tell("heard", "Spoken words")
+    desk.until(lambda: "Spoken words" in page._text.get("1.0", "end"))
+    kept = page.saved()
+    assert kept[3] == 1
+    rig["chat"].hold.set()
+    desk.until(lambda: not desk.window.service.is_answering and page._open == 0)
+    lines = [x for x in page._text.get("1.0", "end").splitlines() if x]
+    assert lines[1:] == ["Tell me", "Spoken words", "Begin and end."]
+
+
+def test_a_message_that_is_too_long_stays_in_the_field(desk: Rig, rig: dict[str, Any]) -> None:
+    desk.window.show("chat")
+    page = desk.window.pages["chat"]
+    page._input.insert("1.0", "x" * 8001)
+    page._press()
+    assert len(page._input.get("1.0", "end-1c")) == 8001 and not rig["chat"].seen
+    assert "8,001 characters" in desk.window._notice.cget("text")
+    page._input.delete("1.0", "2.0")
+    page._input.insert("1.0", "y" * 7000)
+    page._press()
+    desk.until(lambda: rig["chat"].seen and page._open == 0)
+    assert "(5,500 more)" in page._text.get("1.0", "end")
+    assert "y" * 7000 in rig["chat"].seen[0][-1].text
+
+
+def test_devices_are_looked_for_again_only_while_nothing_listens(
+    desk: Rig, rig: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[int] = []
+    monkeypatch.setattr("sam.voice.audio.find_devices_again", lambda: looked.append(1))
+    desk.window.show("voice")
+    desk.settle()
+    desk.press("voice", "Look for devices again")
+    desk.until(lambda: looked)
+    service = desk.window.service
+    service.change({"voice.wake.enabled": True}, confirmed=_reasons(service))
+    service.start_listening()
+    desk.until(lambda: rig["mic"].is_recording)
+    with pytest.raises(SamError, match="stop listening"):
+        service.renew_devices()
+    assert looked == [1]
+
+
+def test_a_new_voice_appears_without_a_restart(desk: Rig, temp_workspace: Path) -> None:
+    desk.window.show("voice")
+    desk.settle()
+    texts = {str(x.cget("text")) for x in desk.widgets("voice", ttk.Label)}
+    assert any(x.startswith("Speech recognition is not installed") for x in texts)
+    (temp_workspace / "data" / "models" / "voice" / "stt" / "faster-whisper-small").mkdir(
+        parents=True
+    )
+    desk.window.show("home")
+    desk.window.show("voice")
+    desk.settle()
+    texts = {str(x.cget("text")) for x in desk.widgets("voice", ttk.Label)}
+    assert not any(x.startswith("Speech recognition is not installed") for x in texts)
+

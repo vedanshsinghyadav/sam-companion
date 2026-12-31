@@ -14,7 +14,7 @@ from sam.voice.interfaces import BYTES_PER_SAMPLE, AudioClip, AudioDevice
 STALL_TIMEOUT_S = 2.0
 ROLLING_S = 2.0  # The most audio standby may ever hold.
 _ROLLING_BLOCK_S = 0.1  # Wake up ten times a second, not a hundred.
-INSTALL_HINT = "Install it with: python -m pip install \"sam-companion[voice]\""
+INSTALL_HINT = "Start 'Install SAM.cmd' in SAM's folder and say yes to the voice packages."
 
 
 def _sounddevice() -> ModuleType:
@@ -29,6 +29,16 @@ def _host_devices(sd: Any) -> list[tuple[int, dict[str, Any]]]:
     """Return devices of the default audio system only; Windows lists each one several times."""
     host = sd.query_hostapis(sd.default.hostapi if sd.default.hostapi >= 0 else 0)
     return [(i, sd.query_devices(i)) for i in host["devices"]]
+
+
+def find_devices_again() -> None:
+    """Start the sound library anew, so that it sees devices that were connected meanwhile.
+
+    Only while nothing records or plays: it would lose the ground under its feet.
+    """
+    sd = _sounddevice()
+    sd._terminate()
+    sd._initialize()
 
 
 def list_devices() -> list[AudioDevice]:

@@ -6,6 +6,7 @@ one queue that the window empties, so no other thread ever touches the window.
 
 from __future__ import annotations
 
+import copy
 import logging
 import queue
 import re
@@ -13,6 +14,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,14 +26,15 @@ from sam.conversation.errors import ConversationError
 from sam.conversation.recall import is_secret
 from sam.core.app import SamApp
 from sam.core.config import DEFAULT_CONFIG
-from sam.core.errors import SamError
+from sam.core.errors import ConfigError, SamError
 from sam.memory.manager import MemoryManager
 from sam.memory.models import MemoryPayload, MemoryRecord
+from sam.memory.wipe import remove_update_copies, update_copies
 from sam.monitoring.models import ModelManager
 from sam.pc_control.model import Context
 from sam.pc_control.policy import ACCESS, check_folder, check_site
 from sam.settings import Change, SettingsEngine
-from sam.settings.engine import get
+from sam.settings.engine import allowed_again, get
 from sam.voice.activation import MICROPHONE_STATES, ActivationState
 from sam.voice.errors import VoiceError
 from sam.voice.interfaces import SpokenAnswer, Transcript
@@ -39,6 +42,7 @@ from sam.voice.phrases import phrases_from_config, set_phrase_enabled
 from sam.voice.standby import StandbySession
 
 if TYPE_CHECKING:
+    from sam.devices.home import KeyStore
     from sam.pc_control.control import PCControl
 
 logger = logging.getLogger("sam.desktop")
@@ -91,6 +95,12 @@ class SamService:
         self._threads: list[threading.Thread] = []
         self._standby: StandbySession | None = None
         self._standby_thread: threading.Thread | None = None
+        # Counts how often the user ended listening, so that no change of a setting undoes it.
+        self._ended = 0
+        self._listen_lock = threading.RLock()
+        self._opened = False
+        self._new_home_key: tuple[str, str] | None = None
+        self._stop_wanted = False
         self._answering = False
         self._closing = False
         self._saved_at = 0.0
@@ -138,6 +148,7 @@ class SamService:
         health = self.app.start()
         self.app.sight_listener = self._sees
         self._saved_at = self._config_time()
+        self._opened = True
         return health
 
     def close(self) -> None:
@@ -183,8 +194,23 @@ class SamService:
     def _follow(self, save: Callable[[], Change]) -> Change:
         self._keep_avatar_place()
         change = save()
+        self._keep_home_key(str(get(change.config, "pc.home.address", "")))
         self._apply(change.config)
         return change
+
+    def _key_store(self) -> KeyStore:
+        from sam.devices.home import KeyStore
+
+        return KeyStore(self.app.paths.data_dir / "home" / "key.bin")
+
+    def _keep_home_key(self, address: str) -> None:
+        """The access key follows the saved server: a new one is kept, one without a server goes."""
+        store = self._key_store()
+        new, self._new_home_key = self._new_home_key, None
+        if not address:
+            store.remove()
+        elif new is not None and new[0] == address:
+            store.save(new[1])
 
     def _apply(self, config: dict[str, Any]) -> None:
         self._saved_at = self._config_time()
@@ -196,17 +222,21 @@ class SamService:
         restart = (
             spoken[0] != spoken[1]
             or any(talk[0].get(k) != talk[1].get(k) for k in keys)
+            or get(config, "modes.resource_mode") != get(self.app.config, "modes.resource_mode")
             or not get(config, "modules.voice.enabled", True)
         )
-        was_listening = self.is_listening
-        muted = self._standby is not None and self._standby.muted
-        if restart and was_listening:
-            self.stop_listening()  # It holds the old microphone, voice, and wake words.
+        with self._listen_lock:
+            was_listening, ended = self.is_listening, self._ended
+            muted = self._standby is not None and self._standby.muted
+            if restart and was_listening:
+                self._end_standby()  # It holds the old microphone, voice, and wake words.
         for problem in self.app.follow_config(config):
             self.tell("problem", problem)
         may = get(config, "voice.wake.enabled") and get(config, "modules.voice.enabled", True)
-        if restart and was_listening and may:
-            self.start_listening(muted=muted)
+        with self._listen_lock:
+            # Not if the user pressed Stop meanwhile. The lock keeps both in order.
+            if restart and was_listening and may and self._ended == ended:
+                self.start_listening(muted=muted)
         self.tell("settings")
 
     def _keep_avatar_place(self) -> None:
@@ -223,7 +253,12 @@ class SamService:
         }
         moved = {k: v for k, v in moved.items() if old.get(k.split(".")[1]) != v}
         if moved:
-            self.app.config = self.settings.change(moved).config
+            with suppress(ConfigError):  # A damaged file must not stop the reset that repairs it.
+                self.app.config = self.settings.change(moved).config
+
+    def settings_changed(self) -> bool:
+        """Whether somebody else saved the settings file. Costs one look at the file."""
+        return self._opened and self._config_time() != self._saved_at
 
     def reload_if_changed(self) -> bool:
         """Follow settings that another SAM window or a text editor saved meanwhile."""
@@ -245,7 +280,7 @@ class SamService:
 
     def send(self, text: str) -> None:
         """Answer typed text. Pieces arrive as `piece` events, then one `answered`."""
-        self._answering = True
+        self._answering, self._stop_wanted = True, False
         self.do("chat", lambda: self._answer(text))
 
     def _answer(self, text: str) -> None:
@@ -255,8 +290,10 @@ class SamService:
         try:
             engine = app.conversation
             if engine is None or session is None:
-                raise ConversationError("Conversation is turned off. Turn it on under Modules.")
+                raise ConversationError("Conversation is turned off. Turn it on under Features.")
             with engine.ask(session, text) as reply:
+                if self._stop_wanted:  # Pressed while the model was still being prepared.
+                    reply.cancel()
                 app.show_mood(session, AvatarState.THINKING)
                 first = True
                 for piece in reply:
@@ -277,6 +314,7 @@ class SamService:
             self.tell("answered", problem, waits)
 
     def stop_answer(self) -> None:
+        self._stop_wanted = True
         if self.app.conversation is not None:
             self.app.conversation.stop_answer()
 
@@ -300,13 +338,16 @@ class SamService:
 
     @property
     def microphone_on(self) -> bool:
-        voice = self.app.voice_manager
+        voice = self.app.voice_manager if self._opened else None  # Its parts come one by one.
         return voice is not None and voice.microphone.is_recording
 
     def start_listening(self, *, muted: bool = False) -> None:
         """Wait for the wake word. The user pressed a button or chose it for every start."""
-        if self.is_listening or self._closing:
-            return
+        with self._listen_lock:
+            if not self.is_listening and not self._closing:
+                self._start_standby(muted)
+
+    def _start_standby(self, muted: bool) -> None:
         session = self.app.create_standby(
             reply=self._reply, on_change=self._voice_state,
             on_problem=lambda text: self.tell("problem", text),
@@ -346,7 +387,12 @@ class SamService:
             self._standby.unmute() if self._standby.muted else self._standby.mute()
 
     def stop_listening(self) -> None:
-        """Close the microphone. It is off when this returns."""
+        """Close the microphone. It is off when this returns, and stays off."""
+        self._ended += 1
+        with self._listen_lock:
+            self._end_standby()
+
+    def _end_standby(self) -> None:
         session, self._standby = self._standby, None
         if session is not None:
             session.stop()
@@ -357,7 +403,7 @@ class SamService:
     def test_voice(self) -> None:
         voice = self.app.voice_manager
         if voice is None:
-            raise VoiceError("Voice is turned off. Turn it on under Modules.")
+            raise VoiceError("Voice is turned off. Turn it on under Features.")
         try:
             voice.speak(TEST_SENTENCE)
         finally:
@@ -370,6 +416,15 @@ class SamService:
 
     def wake_phrases(self) -> list[dict[str, Any]]:
         return list(self.app.wake_status()["phrases"])
+
+    def renew_devices(self) -> None:
+        """Let the sound library look for devices again. It does that only when it starts."""
+        from sam.voice.audio import find_devices_again
+
+        voice = self.app.voice_manager
+        if self.is_listening or (voice is not None and voice.state != "idle"):
+            raise VoiceError("Please stop listening first. Then SAM can look for devices again.")
+        find_devices_again()
 
     def voices(self) -> list[tuple[tuple[str, str], str]]:
         """SAM's voices on this computer as ((backend, voice), name). Only female ones."""
@@ -420,19 +475,24 @@ class SamService:
     def _memory(self) -> MemoryManager:
         manager = self.app.memory_manager
         if manager is None or not self.app.registry.get("memory").enabled:
-            raise SamError("Memory is turned off. Turn it on under Modules.")
+            raise SamError("Memory is turned off. Turn it on under Features.")
         return manager
 
     def memory_state(self) -> str:
-        """`off`, `incognito`, `not_set_up`, `needs_help`, or `ready`. Unlocks nothing."""
+        """`off`, `incognito`, `not_set_up`, `needs_help`, `incomplete`, or `ready`.
+
+        Unlocks nothing.
+        """
         try:
             manager = self._memory()
         except SamError:
             return "off"
         if manager.incognito:
             return "incognito"
-        if manager.inspect_status(verify=False)["recovery_artifacts"]["recovery_required"]:
-            return "needs_help"
+        found = manager.inspect_status(verify=False)["recovery_artifacts"]
+        if found["recovery_required"]:
+            unfinished = any(value for key, value in found.items() if key != "recovery_required")
+            return "needs_help" if unfinished else "incomplete"
         return "ready" if manager.envelope_path.is_file() else "not_set_up"
 
     def set_up_memory(self) -> None:
@@ -469,6 +529,11 @@ class SamService:
     def delete_all_notes(self, phrase: str) -> None:
         """Delete the whole memory. The user types the exact words that the store asks for."""
         self._memory().wipe(confirmation=phrase)
+        remove_update_copies(self.app.paths.backups_dir)
+
+    def has_update_copies(self) -> bool:
+        """Whether SAM keeps copies of the notes from before an update."""
+        return bool(update_copies(self.app.paths.backups_dir))
 
     def delete_note(self, memory_id: str) -> None:
         result = self._memory().delete(memory_id)
@@ -500,7 +565,7 @@ class SamService:
         else:
             pc = self.app.pc_control
             if pc is None:
-                raise SamError("PC control is turned off. Turn it on under Modules.")
+                raise SamError("PC control is turned off. Turn it on under Features.")
             name = pc.catalog.find(name).name
         kept = [n for n in self._listed(kind) if n.casefold() != name.casefold()]
         return {f"pc.{kind}": [*kept, name]}
@@ -539,20 +604,19 @@ class SamService:
         return {"pc.phones": {s: n for s, n in phones.items() if s != serial}}
 
     def connect_home(self, address: str, key: str) -> dict[str, Any]:
-        """Try the smart-home server, keep its key encrypted, and return the change to save."""
+        """Try the smart-home server and return the change. Its key is kept once that is saved."""
         from sam.devices.home import HomeAssistantLink, check_address
 
-        pc, context = self._pc("home")
+        _, context = self._pc("home")
         address = check_address(address)
         HomeAssistantLink(address, key.strip).states()  # Fails here if one of them is wrong.
-        pc.home_key.save(key)
+        self._new_home_key = (address, key)
         same = address == context.policy.home_address
         devices = dict(context.policy.home_devices) if same else {}
         return {"pc.home": {"address": address, "devices": devices}}
 
     def disconnect_home(self) -> dict[str, Any]:
-        if self.app.pc_control is not None:
-            self.app.pc_control.home_key.remove()
+        """The change that forgets the server and its devices. The access key goes with it."""
         return {"pc.home": {"address": "", "devices": {}}}
 
     def home_choices(self) -> list[tuple[str, str]]:
@@ -581,12 +645,20 @@ class SamService:
         return {"pc.home": {"address": home.get("address", ""), "devices": kept}}
 
     def forbid_everything(self) -> Change:
-        """Take every PC permission back at once and forget a smart-home key."""
-        change = self.change({"pc": DEFAULT_CONFIG["pc"]})
+        """Take every PC permission back at once and forget a smart-home key. Never asks."""
         if (pc := self.app.pc_control) is not None:
             pc.engine.revoke_all()
-            pc.home_key.remove()
-        return change
+        now, nothing = get(self.app.config, "pc", {}), copy.deepcopy(DEFAULT_CONFIG["pc"])
+        for area, usual in nothing["permissions"].items():
+            nothing["permissions"][area] = usual and now.get("permissions", {}).get(area) is True
+        # The user's own choices stay where they are more careful than usual.
+        if now.get("confirm") == "everything":
+            nothing["confirm"] = "everything"
+        nothing["approval_seconds"] = min(nothing["approval_seconds"], now["approval_seconds"])
+        try:
+            return self.change({"pc": nothing})
+        finally:
+            self._key_store().remove()  # Also if the settings cannot be saved.
 
     def history(self, limit: int = 100) -> tuple[list[dict[str, Any]], str | None]:
         """What SAM did on the PC, newest first, and whether the log was tampered with."""
@@ -619,7 +691,11 @@ class SamService:
                    if not self.app.registry.get(d.module_id).enabled]  # fmt: skip
             if off:
                 raise SamError(f"{record.name} needs these first: {', '.join(off)}.")
-        return self.change({f"modules.{module_id}": {"enabled": on}}, confirmed=confirmed)
+        new = copy.deepcopy(self.app.config)
+        new.setdefault("modules", {})[module_id] = {"enabled": on}
+        # The user pressed exactly this switch, so what it brings back needs no second question.
+        agreed = (*confirmed, *allowed_again(self.app.config, new))
+        return self.change({f"modules.{module_id}": {"enabled": on}}, confirmed=agreed)
 
     # Looking after memory
 

@@ -4,6 +4,7 @@ It needs only Python itself, because it must also work if the newest version of 
 a new version that never gets its window open is replaced by the one before.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -26,9 +27,31 @@ def read_state(app):
 
 
 def write_state(app, state):
-    temporary = app / "current.json.tmp"
-    temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
-    os.replace(temporary, app / "current.json")
+    temporary = app / f"current.json.{os.getpid()}.tmp"  # Two starts may write at once.
+    try:
+        temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        os.replace(temporary, app / "current.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def signal_name(home):
+    """The name under which an open window can be found and called, one per SAM folder."""
+    key = hashlib.sha256(str(home.resolve()).casefold().encode()).hexdigest()[:24]
+    return rf"Local\SAM-{key}-show"
+
+
+def window_is_open(home):
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32.dll", winmode=0x800)
+    kernel.OpenEventW.restype = ctypes.c_void_p
+    kernel.OpenEventW.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p)
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    signal = kernel.OpenEventW(0x00100000, 0, signal_name(home))  # Only to look at it.
+    if signal:
+        kernel.CloseHandle(signal)
+    return bool(signal)
 
 
 def folder_of(app, version):
@@ -49,44 +72,73 @@ def source_version(home):
     return found[1] if found else ""
 
 
-def choose(home):
+def runs_source(home, state):
+    """Whether the source code is used and not an installed version. That suits developers."""
+    source = version_key(source_version(home))
+    if not source:
+        return False
+    if folder_of(home / "app", state.get("version")) is None:
+        return True
+    # Whoever went back from this source code gets it again only when it is newer than then.
+    left = version_key(str(state.get("chosen", "")))
+    return source > version_key(state["version"]) and source > left
+
+
+def _before(home, state):
+    """What to use instead of a new version that does not start, or None."""
+    if folder_of(home / "app", state.get("previous")):
+        return {"version": state["previous"], "failed": state.get("version")}
+    if source_version(home):
+        return {"version": "", "failed": state.get("version")}
+    return None
+
+
+def choose(home, count=True):
     """Return the folder to load SAM from, and count the tries of a new version."""
     app = home / "app"
     state = read_state(app)
     if state.get("trial"):
-        if state.get("tries", 0) >= TRIES and folder_of(app, state.get("previous")):
-            state = {"version": state["previous"], "failed": state.get("version")}
-        elif state.get("tries", 0) >= TRIES and source_version(home):
-            state = {"version": "", "failed": state.get("version")}
+        tries = state.get("tries", 0)
+        before = _before(home, state)
+        if tries >= TRIES and before:
+            state, changed = before, True
         else:
-            state["tries"] = state.get("tries", 0) + 1
-        write_state(app, state)
-    installed = folder_of(app, state.get("version"))
-    source = source_version(home)
-    # Without a better installed version, the source code counts. That suits developers.
-    newer = source and (
-        installed is None or version_key(source) > version_key(str(state.get("version")))
-    )
-    if newer and not state.get("chosen"):
+            state, changed = {**state, "tries": tries + 1}, False
+        if count:
+            try:
+                write_state(app, state)
+            except OSError:
+                # A try that is not counted could go on for ever, so not this time.
+                state = state if changed or not before else before
+    if runs_source(home, state):
         return home / "src"
-    return installed or (home / "src" if source else None)
+    return folder_of(app, state.get("version"))
 
 
 def main():
-    home = Path(__file__).resolve().parent.parent
-    folder = choose(home)
+    home, words = Path(__file__).resolve().parent.parent, sys.argv[1:]
+    terminal = words[:1] == ["--terminal"]
+    # Only a start that opens the window can show whether a new version works.
+    count = not terminal and "--uninstall" not in words and not window_is_open(home)
+    folder = choose(home, count)
     if folder is None:
         raise RuntimeError(f"There is no SAM in {home}. Please install it again.")
     sys.path.insert(0, str(folder))
+    if terminal:
+        from sam.cli.main import main as command
+
+        return command(words[1:])
     from sam.desktop.main import main as start
 
-    return start(home, sys.argv[1:])
+    return start(home, words)
 
 
 if __name__ == "__main__":
     try:
         code = main()
     except Exception as exc:
+        if sys.argv[1:2] == ["--terminal"]:
+            raise
         import ctypes
 
         ctypes.windll.user32.MessageBoxW(

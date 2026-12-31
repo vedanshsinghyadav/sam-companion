@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import ctypes
-import hashlib
 import sys
 import threading
 from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any
+
+from sam.desktop.launcher import signal_name
 
 APP_ID = "SAM.Samriddhi.Companion"  # Joins the window with its shortcut on the task bar.
 _LRESULT = ctypes.c_ssize_t
@@ -92,9 +93,8 @@ class OneWindow:
     """Lets a second start show the first window instead of opening another one."""
 
     def __init__(self, root: Path) -> None:
-        key = hashlib.sha256(str(root.resolve()).casefold().encode()).hexdigest()[:24]
         self._kernel = _kernel()
-        self._event = self._kernel.CreateEventW(None, False, False, rf"Local\SAM-{key}-show")
+        self._event = self._kernel.CreateEventW(None, False, False, signal_name(root))
         self.is_first = ctypes.get_last_error() != _ALREADY_EXISTS
 
     def call_first(self) -> None:

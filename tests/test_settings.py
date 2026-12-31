@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from sam.core import config as core_config
+from sam.core.app import SamApp
 from sam.core.config import DEFAULT_CONFIG, ConfigManager, validate_config
 from sam.core.errors import ConfigError
 from sam.settings import CATALOG, Kind, NeedsYesError, SettingsEngine
@@ -357,3 +358,106 @@ def test_a_migration_runs_once_per_version(
     assert migrated["schema_version"] == 2 and migrated["personality"]["warmth"] == "warm"
     assert raw["personality"]["warmth"] == "balanced"  # The original stays as it was.
     assert core_config.migrate(migrated) is migrated
+
+
+# Found by the review before the release
+
+
+def test_a_reset_writes_even_if_the_values_in_use_are_the_usual_ones(
+    engine: SettingsEngine, manager: ConfigManager
+) -> None:
+    """A damaged file is replaced by the defaults in memory, but on disk it stays damaged."""
+    broken = copy.deepcopy(DEFAULT_CONFIG)
+    broken["voice"]["tts"]["speed"] = 9
+    manager.local_config_path.parent.mkdir(parents=True, exist_ok=True)
+    manager.local_config_path.write_text(json.dumps(broken), encoding="utf-8")
+    engine.reset()
+    assert not manager.load(recover=True).recovered
+    engine.change({"personality.warmth": "warm"})
+
+
+def test_a_module_switched_on_again_names_what_comes_back() -> None:
+    old, new = copy.deepcopy(DEFAULT_CONFIG), copy.deepcopy(DEFAULT_CONFIG)
+    old["modules"] = {m: {"enabled": False} for m in ("pc_control", "memory", "voice")}
+    assert [r for r in widened(old, new) if "notes" in r]  # Only the memory did anything.
+    assert len(widened(old, new)) == 1
+    for config in (old, new):
+        config["pc"]["enabled"] = config["pc"]["permissions"]["files"] = True
+        config["pc"]["folders"] = [{"path": "C:\\Papers", "access": "write"}]
+        config["voice"]["wake"]["enabled"] = True
+    reasons = " ".join(widened(old, new))
+    assert "C:\\Papers" in reasons and "microphone" in reasons and "notes" in reasons
+    assert widened(new, old) == []
+
+
+def test_removing_a_strict_folder_inside_a_wide_one_is_wider() -> None:
+    old, new = copy.deepcopy(DEFAULT_CONFIG), copy.deepcopy(DEFAULT_CONFIG)
+    wide = {"path": "C:\\Work", "access": "write"}
+    old["pc"]["folders"] = [wide, {"path": "C:\\Work\\Taxes", "access": "read"}]
+    new["pc"]["folders"] = [wide]
+    assert widened(old, new) == ["SAM may read and change files in C:\\Work\\Taxes"]
+    new["pc"]["folders"] = [{"path": "C:\\Work", "access": "read"}]
+    assert widened(old, new) == []
+    new["pc"]["folders"] = []
+    assert widened(old, new) == []
+
+
+def test_a_missing_value_is_judged_as_its_default(engine: SettingsEngine) -> None:
+    """An imported file without a module must not switch it on again without a question."""
+    engine.change({"modules.memory": {"enabled": False}})
+    with pytest.raises(NeedsYesError, match="notes"):
+        engine.change({"modules.memory": {}})
+
+
+@pytest.mark.parametrize("value", [[], {}, ["mirror"], {"a": 1}, None, 3])
+def test_a_list_where_a_word_belongs_is_a_plain_error(value: object) -> None:
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["personality"]["language_mix"] = value
+    config["modes"]["resource_mode"] = value
+    assert len(validate_config(config)) >= 2
+
+
+def test_an_older_file_of_defaults_gets_the_new_settings(manager: ConfigManager) -> None:
+    older = copy.deepcopy(DEFAULT_CONFIG)
+    del older["desktop"], older["voice"]["wake"]
+    older["personality"]["warmth"] = "reserved"
+    assert manager.default_config_path is not None
+    manager.default_config_path.parent.mkdir(parents=True, exist_ok=True)
+    manager.default_config_path.write_text(json.dumps(older), encoding="utf-8")
+    config = manager.load(recover=True).config
+    assert config["desktop"] == DEFAULT_CONFIG["desktop"]
+    assert config["voice"]["wake"] == DEFAULT_CONFIG["voice"]["wake"]
+    assert config["personality"]["warmth"] == "reserved"
+
+
+def test_an_older_window_does_not_give_permissions_back(temp_workspace: Path) -> None:
+    """A SAM that was open all the time saves only what she changed herself."""
+    first, second = SamApp(temp_workspace), SamApp(temp_workspace)
+    try:
+        for app in (first, second):
+            app.start()
+        granted = {"enabled": True, "permissions": {**first.config["pc"]["permissions"],
+                                                    "browser": True}}  # fmt: skip
+        first.save_pc_config(granted)
+        assert first.config["modes"]["network_mode"] == "online_approved"
+        second.save_wake_config({"enabled": True})  # Knows nothing of the permission.
+        saved = second.config_manager.load(recover=False).config
+        assert saved["pc"]["enabled"] and saved["voice"]["wake"]["enabled"]
+        second.save_pc_config({"enabled": False})
+        first.save_companion_config({"adapt_voice": False})
+        saved = first.config_manager.load(recover=False).config
+        assert saved["pc"]["enabled"] is False
+        assert saved["modes"]["network_mode"] == "offline"
+        assert first.config == saved
+    finally:
+        first.shutdown()
+        second.shutdown()
+
+
+def test_rebase_keeps_both_changes() -> None:
+    old = {"a": 1, "b": {"x": 1, "y": [1]}, "gone": 1, "c": 1}
+    mine = {"a": 2, "b": {"x": 1, "y": [1, 2]}, "c": 1, "new.with.dots": {"z": 1}}
+    latest = {"a": 1, "b": {"x": 5, "y": [1]}, "gone": 1, "c": 7, "other": True}
+    assert core_config.rebase(old, mine, latest) == {
+        "a": 2, "b": {"x": 5, "y": [1, 2]}, "c": 7, "other": True, "new.with.dots": {"z": 1},
+    }  # fmt: skip

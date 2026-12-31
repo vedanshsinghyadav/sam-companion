@@ -19,10 +19,15 @@ from sam.core.logging_setup import redact_text
 CRASHES_FOR_SAFE_START = 2
 SETTLED_S = 30.0  # After this long a start counts as a good one.
 _LOG_LINES = 80
-_PRIVATE = ("folders", "apps", "sites", "phones", "home", "workflows", "own_server",
+_PRIVATE = ("folders", "apps", "sites", "phones", "home", "workflows", "own_server", "phrases",
             "custom_modes", "custom_mode", "input_device", "output_device")  # fmt: skip
 _PACKAGES = ("psutil", "cryptography", "numpy", "sounddevice", "faster-whisper", "kokoro-onnx",
              "piper-tts", "sherpa-onnx")  # fmt: skip
+# A message about one of these settings repeats the names that the user gave.
+_NAMES = re.compile(
+    r"\b(pc\.(?:folders|apps|sites|phones|home|workflows)|companion\.custom_modes?"
+    r"|voice\.wake\.phrases|conversation\.own_server)\b[^;]*"
+)
 
 
 class CrashGuard:
@@ -78,6 +83,14 @@ def _public(config: Any) -> Any:
     return {k: _hidden(v) if k in _PRIVATE else _public(v) for k, v in config.items()}
 
 
+def _without_names(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_names(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_without_names(item) for item in value]
+    return _NAMES.sub(r"\1 (not shown)", value) if isinstance(value, str) else value
+
+
 def _clean(text: str, app: SamApp) -> str:
     """Take the names of folders and of the user out of a text."""
     for place, name in ((str(app.paths.root), "<SAM>"), (str(Path.home()), "<HOME>")):
@@ -98,8 +111,8 @@ def report(app: SamApp) -> str:
     data = {
         "sam": sam.__version__, "windows": platform.version(),
         "python": platform.python_version(), "packages": packages,
-        "health": found["health"], "modules": found["modules"], "resources": found["resources"],
-        "settings": _public(app.config),
+        "health": _without_names(found["health"]), "modules": found["modules"],
+        "resources": found["resources"], "settings": _public(app.config),
     }  # fmt: skip
     try:
         log = app.paths.log_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -110,6 +123,6 @@ def report(app: SamApp) -> str:
         "Made on this computer and sent to nobody. Please read it before you pass it on.",
         "It contains no notes, no conversations, no keys, and no names of folders.", "",
         json.dumps(data, indent=2, ensure_ascii=False, default=str), "", "The end of the log:",
-        *(redact_text(line) for line in log[-_LOG_LINES:]), "",
+        *(_without_names(redact_text(line)) for line in log[-_LOG_LINES:]), "",
     ])  # fmt: skip
     return _clean(text, app)

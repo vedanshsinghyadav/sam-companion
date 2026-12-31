@@ -26,6 +26,8 @@ logger = logging.getLogger("sam.desktop")
 ICON = Path(__file__).parent / "sam.ico"
 _BUSY_MS, _CALM_MS, _HIDDEN_MS = 30, 150, 400
 _NOTICE_S = 9.0
+_LOOK_AT_FILE_S = 2.0
+_PRESS_AGAIN_S = 0.5
 _TIDY_COUNT, _TIDY_ALL_S = 5000, 60.0
 _FACES = {
     ActivationState.STANDBY: AvatarState.IDLE,
@@ -88,6 +90,8 @@ class ControlCenter:
         self._face = ""
         self._notice_until = 0.0
         self._sees = ""
+        self._looked_at_file = 0.0
+        self._pressed = float("-inf")
         self.pages: dict[str, Page] = {}
         self.shown = ""
 
@@ -136,6 +140,9 @@ class ControlCenter:
         side = ttk.Frame(self._frame, style="Side.TFrame", width=px(224))
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
+        # Packed first, so that this button is never the part that a low window cuts off.
+        self._listen = ttk.Button(side, style="Side.TButton", command=self.press_listen)
+        self._listen.pack(side="bottom", fill="x", padx=px(12), pady=px(16))
         self._portrait = tk.Label(side, background=c.side, borderwidth=0)
         self._portrait.pack(pady=(px(18), px(6)))
         self._doing = ttk.Label(side, style="SideStrong.TLabel", anchor="center")
@@ -147,8 +154,7 @@ class ControlCenter:
                 style="Nav.TRadiobutton", command=partial(self.show, name),
             )  # fmt: skip
             button.pack(fill="x", padx=px(12), pady=px(1))
-        self._listen = ttk.Button(side, style="Side.TButton", command=self.toggle_listening)
-        self._listen.pack(side="bottom", fill="x", padx=px(12), pady=px(16))
+        side.bind("<Configure>", self._fit_portrait)
 
         self._right = ttk.Frame(self._frame)
         self._right.pack(side="left", fill="both", expand=True)
@@ -164,12 +170,27 @@ class ControlCenter:
         self._area.pack(fill="both", expand=True)
         self.tk.unbind_all("<MouseWheel>")
         self.tk.bind_all("<MouseWheel>", self._wheel)
+        for turned in ("<MouseWheel>", "<Shift-MouseWheel>"):
+            # Scrolling a page must not change a setting that happens to be under the mouse.
+            self.tk.unbind_class("TCombobox", turned)
         self.tk.bind("<FocusIn>", self._focus)
         for number, name in enumerate(list(PAGES)[:9], 1):
             self.tk.bind(f"<Control-Key-{number}>", lambda _e, name=name: self.show(name))
         self.tk.update_idletasks()
         native.dark_title(self.tk.winfo_id(), True, c.side)
         self._show_state()
+
+    def _fit_portrait(self, event: Any) -> None:
+        """In a low window the list of pages is more useful than the picture."""
+        needed = self.theme.px(150) + sum(
+            child.winfo_reqheight() + self.theme.px(4)
+            for child in event.widget.winfo_children() if child is not self._portrait
+        )  # fmt: skip
+        fits, shown = event.height >= needed, bool(self._portrait.winfo_manager())
+        if fits and not shown:
+            self._portrait.pack(before=self._doing, pady=(self.theme.px(18), self.theme.px(6)))
+        elif shown and not fits:
+            self._portrait.pack_forget()
 
     def rebuild(self) -> None:
         """Draw everything again, in other colors."""
@@ -201,8 +222,11 @@ class ControlCenter:
             page.on_show()
 
     def _wheel(self, event: Any) -> None:
-        where = self.tk.winfo_containing(event.x_root, event.y_root)
-        if isinstance(where, (tk.Text, ttk.Treeview, tk.Listbox)):
+        try:
+            where = self.tk.winfo_containing(event.x_root, event.y_root)
+        except KeyError:  # The open list of a field belongs to Tk itself and scrolls by itself.
+            return
+        if isinstance(event.widget, str) or isinstance(where, (tk.Text, ttk.Treeview, tk.Listbox)):
             return  # They scroll by themselves.
         page = self.pages.get(self.shown)
         if page is not None and event.widget.winfo_toplevel() is self.tk:
@@ -252,7 +276,15 @@ class ControlCenter:
             elif done is not None:
                 done(result)
 
-        self.service.do(lane, work, finished)
+        self.service.do(lane, work, self._later(finished))
+
+    def _later(self, finished: Callable[[Any, Any], None]) -> Callable[[Any, Any], None]:
+        """Run it outside of `_tick`. If it asks something, the window lives on behind it."""
+
+        def soon(result: Any, error: BaseException | None) -> None:
+            self.tk.after(0, lambda: None if self._closing else finished(result, error))
+
+        return soon
 
     def save(self, changes: Mapping[str, Any], done: Callable[[], None] | None = None) -> None:
         self.save_with(lambda yes: self.service.change(changes, confirmed=yes), done)
@@ -275,7 +307,7 @@ class ControlCenter:
             if error is None and done is not None:
                 done()
 
-        self.service.do("settings", lambda: save(yes), finished)
+        self.service.do("settings", lambda: save(yes), self._later(finished))
 
     def refresh(self) -> None:
         """Show the saved values, also after a change that was refused."""
@@ -336,6 +368,12 @@ class ControlCenter:
         self.tk.wait_window(box)
 
     # Listening and what Samriddhi shows
+
+    def press_listen(self) -> None:
+        """The button. The second click of a double click would undo the first one."""
+        if time.monotonic() - self._pressed > _PRESS_AGAIN_S:
+            self._pressed = time.monotonic()
+            self.toggle_listening()
 
     def toggle_listening(self) -> None:
         if not self.ready:
@@ -439,14 +477,30 @@ class ControlCenter:
             self._page("chat").on_event(event)
 
     def _tick(self) -> None:
+        """The heartbeat. A fault in one part must never stop it."""
         if self._closing:
             return
+        pause = _CALM_MS
+        try:
+            pause = self._beat()
+        except Exception as exc:
+            self._fault(type(exc), exc, exc.__traceback__)
+        finally:
+            if not self._closing:
+                self.tk.after(pause, self._tick)
+
+    def _beat(self) -> int:
+        """Do what has come in. Returns after how many milliseconds to look again."""
         count = 0
         while count < 200 and not self.service.events.empty():
-            self._handle(self.service.events.get())
+            event = self.service.events.get()
+            try:
+                self._handle(event)
+            except Exception as exc:
+                self._fault(type(exc), exc, exc.__traceback__)
             count += 1
             if self._closing:
-                return
+                return _CALM_MS
         if self._was_called():
             self.bring_back()
         self._show_state()
@@ -455,12 +509,16 @@ class ControlCenter:
         if self.ready:
             self.service.look_after_memory()
             self.on_tick()
+            if time.monotonic() - self._looked_at_file > _LOOK_AT_FILE_S:
+                self._looked_at_file = time.monotonic()
+                if self.service.settings_changed():  # Such as by a command in the terminal.
+                    self.service.do("settings", self.service.reload_if_changed, self._ignore)
         self._tidy()
-        hidden = self.tk.state() != "normal"
+        hidden = self.tk.state() in ("withdrawn", "iconic")  # "zoomed" fills the screen.
         if not hidden and self.ready and self.shown in self.pages:
             self.pages[self.shown].on_tick()
         busy = count or self.service.is_answering
-        self.tk.after(_BUSY_MS if busy else _HIDDEN_MS if hidden else _CALM_MS, self._tick)
+        return _BUSY_MS if busy else _HIDDEN_MS if hidden else _CALM_MS
 
     def _tidy(self) -> None:
         if time.monotonic() - self._tidied > _TIDY_ALL_S:

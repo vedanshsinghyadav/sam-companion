@@ -88,6 +88,9 @@ class HomePage(Page):
         on = [m for m in modules if m["enabled"]]
         broken = [feature_name(m) for m in on if m["status"] in ("error", "blocked_dependency")]
         problem = f"{', '.join(broken)}: not working." if broken else ""
+        if service.memory_state() in ("needs_help", "incomplete"):
+            broken.append("Memory")
+            problem = f"{problem} Your notes cannot be opened. The Memory page says why.".strip()
         self._greeting.configure(
             text="Samriddhi needs your attention" if broken else "Samriddhi is ready"
         )
@@ -134,6 +137,7 @@ class HomePage(Page):
         return {
             "off": "Turned off", "incognito": "Incognito, nothing is read or written",
             "not_set_up": "Not set up yet", "needs_help": "Has a problem",
+            "incomplete": "Has a problem",
             "ready": "Ready, encrypted with your Windows account",
         }[self.service.memory_state()]  # fmt: skip
 
