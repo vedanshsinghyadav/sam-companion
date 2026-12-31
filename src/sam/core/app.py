@@ -254,6 +254,7 @@ class SamApp:
             constitution,
             memory=self.memory_manager,
             free_gpu_mb=self._free_gpu_mb,
+            on_freed=self.forget_gpu_answer,
             free_ram_mb=lambda: psutil.virtual_memory().available / 2**20,
             memory_on=lambda: self.registry.get("memory").enabled,
             pc=lambda: self.pc_control,
@@ -718,19 +719,18 @@ class SamApp:
         before, after = self._avatar.settings.placement, self._avatar.placement
         if after == before or self._config_recovered:
             return
-        # Read again: another window may have changed other settings since this one started.
-        latest = self.config_manager.load(recover=True)
-        if latest.recovered:
-            return
         moved = {
             "size": after.height,
             "position": None if after.position is None else list(after.position),
             "always_on_top": after.always_on_top,
         }
         try:
-            self.config_manager.save(
-                latest.config | {"avatar": dict(latest.config.get("avatar", {})) | moved}
-            )
+            with self._settings_lock():
+                # Read again: another window may have changed other settings meanwhile.
+                latest = self.config_manager.load(recover=True)
+                if not latest.recovered:
+                    avatar = dict(latest.config.get("avatar", {})) | moved
+                    self.config_manager.save(latest.config | {"avatar": avatar})
         except ConfigError as exc:
             if self.logger:
                 self.logger.warning("The place of the avatar was not saved: %s", exc)
@@ -838,17 +838,24 @@ class SamApp:
             self._pc.close()
             self._pc = None
 
-    def _save_changes(self, updated: dict[str, Any]) -> Path | None:
-        """Save what differs from the settings this SAM knows, on top of the newest file.
-
-        Another window may have changed other settings meanwhile, such as taken permissions back.
-        """
+    @contextmanager
+    def _settings_lock(self) -> Iterator[None]:
         lock = AdvisoryFileLock(self.paths.data_dir / "settings.lock", timeout_s=3.0)
         try:
             lock.acquire()
         except (MemoryBusyError, OSError):
             raise ConfigError("Another SAM window is saving settings. Please try again.") from None
         try:
+            yield
+        finally:
+            lock.release()
+
+    def _save_changes(self, updated: dict[str, Any]) -> Path | None:
+        """Save what differs from the settings this SAM knows, on top of the newest file.
+
+        Another window may have changed other settings meanwhile, such as taken permissions back.
+        """
+        with self._settings_lock():
             latest = self.config_manager.load(recover=False).config
             merged: dict[str, Any] = rebase(self.config, updated, latest)
             pc = merged.get("pc", {})
@@ -856,8 +863,6 @@ class SamApp:
                 online = pc.get("enabled") is True and pc["permissions"].get("browser") is True
                 merged["modes"]["network_mode"] = "online_approved" if online else "offline"
             backup = self.config_manager.save(merged)
-        finally:
-            lock.release()
         self.config = merged
         return backup
 

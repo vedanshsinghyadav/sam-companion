@@ -27,6 +27,9 @@ class ChatPage(Page):
         self._prepared = False
         self._open = 0  # Answers that have not come to their end yet.
         self._old = 0  # How many of them belong to a conversation that is over.
+        self._leaving = 0  # Conversations that were left, and what was said there still comes in.
+        self._asks = False  # Whether SAM waits for a yes or no.
+        self._send_next = False  # Send was pressed while an old answer was still ending.
 
         top = ttk.Frame(self, padding=(px(36), px(22), px(24), px(8)))
         top.pack(side="top", fill="x")
@@ -117,10 +120,12 @@ class ChatPage(Page):
 
     def saved(self) -> Any:
         typed = self._input.get("1.0", "end").rstrip("\n")
-        return self._lines, typed, self._answer, self._open, self._old
+        state = (self._open, self._old, self._leaving, self._asks, self._send_next)
+        return self._lines, typed, self._answer, state
 
     def restore(self, kept: Any) -> None:
-        lines, typed, self._answer, self._open, self._old = kept
+        lines, typed, self._answer, state = kept
+        self._open, self._old, self._leaving, asks, self._send_next = state
         for who, text in lines[1:]:
             self._write(who, text)
         if self._open > self._old:
@@ -128,6 +133,7 @@ class ChatPage(Page):
             self._put("sam", self._answer)
             self._send.configure(text="Stop")
         self._input.insert("1.0", typed)
+        self._show_ask(asks)
 
     # Asking
 
@@ -139,11 +145,21 @@ class ChatPage(Page):
     def _enter(self, event: Any) -> str | None:
         if event.state & 0x1:  # Shift
             return None
-        if not self.service.is_answering:
+        if not self.service.is_answering or self._ends_old:
             self._press()
         return "break"
 
+    @property
+    def _ends_old(self) -> bool:
+        """Whether only an answer of the last conversation is still coming to its end."""
+        return self._old > 0 and self._open == self._old
+
     def _press(self) -> None:
+        if self._ends_old:
+            if self._input.get("1.0", "end").strip():
+                self._send_next = True
+                self.window.notice("SAM is ending her last answer. Then she gets your message.")
+            return
         if self.service.is_answering:
             self.service.stop_answer()
             return
@@ -160,7 +176,7 @@ class ChatPage(Page):
     def _say(self, text: str) -> None:
         if self.service.is_answering:
             return
-        self._ask.pack_forget()
+        self._show_ask(False)
         more = len(text) - _SHOWN_CHARS
         self._write("you", f"{text[:_SHOWN_CHARS]} … ({more:,} more)" if more > 0 else text)
         self._answer = ""
@@ -169,12 +185,21 @@ class ChatPage(Page):
         self.service.send(text)
         self._send.configure(text="Stop")
 
+    def _show_ask(self, asks: bool) -> None:
+        self._asks = asks
+        if asks:
+            self._ask.pack(side="bottom", fill="x", after=self._hint.master)
+        else:
+            self._ask.pack_forget()
+
     def _mark_answer(self) -> None:
         self._text.mark_set("answer", "end-1c")
         self._text.mark_gravity("answer", "left")
 
     def _new(self) -> None:
-        self._ask.pack_forget()
+        self._show_ask(False)
+        self._leaving += 1
+        self._send_next = False
         self.service.new_conversation()
         self._old, self._answer = self._open, ""  # What still comes of them is not shown.
         self._send.configure(text="Send")
@@ -186,13 +211,20 @@ class ChatPage(Page):
         self._prepared = False
 
     def on_event(self, event: Event) -> None:
-        if event.kind == "heard":
+        if event.kind == "fresh":
+            self._leaving = max(0, self._leaving - 1)
+        elif event.kind in ("heard", "said") and self._leaving:
+            return  # Said before the new conversation began.
+        elif event.kind == "heard":
             self._write_above("you", event.text)
         elif event.kind == "said":
             self._write_above("sam", event.text)
         elif self._old:  # Answers come one after the other, so this is still an old one.
             if event.kind == "answered":
                 self._open, self._old = self._open - 1, self._old - 1
+                if self._send_next and not self._old:
+                    self._send_next = False
+                    self._press()
         elif event.kind == "piece":
             self._answer += event.text
             self._put("sam", event.text)
@@ -212,6 +244,5 @@ class ChatPage(Page):
         self._answer = ""
         if event.text:
             self._write("note", event.text)
-        if event.data:
-            self._ask.pack(side="bottom", fill="x", after=self._hint.master)
+        self._show_ask(bool(event.data))
         self._text.see("end")

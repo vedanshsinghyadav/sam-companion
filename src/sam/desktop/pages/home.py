@@ -152,7 +152,8 @@ class HomePage(Page):
         return words
 
     def _toggle_avatar(self) -> None:
-        self.window.run(self.service.show_avatar, lambda _r: self.after(300, self.refresh))
+        window = self.window
+        window.run(self.service.show_avatar, lambda _r: window.tk.after(300, window.refresh))
 
     # Measuring: only while this page is seen
 

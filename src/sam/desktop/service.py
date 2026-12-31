@@ -154,11 +154,11 @@ class SamService:
     def close(self) -> None:
         """Turn the microphone off, end every job, and free everything SAM uses."""
         self._closing = True
-        self.stop_answer()
-        self.stop_listening()
-        voice = self.app.voice_manager
-        if voice is not None:
-            voice.stop_speaking()
+        if self._opened:  # Before that there is nothing to stop, and no part to ask for it.
+            self.stop_answer()
+            self.stop_listening()
+            if (voice := self.app.voice_manager) is not None:
+                voice.stop_speaking()
         for jobs in self._lanes.values():
             jobs.put(None)
         limit = time.monotonic() + _CLOSE_WAIT_S
@@ -193,8 +193,9 @@ class SamService:
 
     def _follow(self, save: Callable[[], Change]) -> Change:
         self._keep_avatar_place()
+        before = get(self.app.config, "pc.home.address", "")
         change = save()
-        self._keep_home_key(str(get(change.config, "pc.home.address", "")))
+        self._keep_home_key(before, str(get(change.config, "pc.home.address", "")))
         self._apply(change.config)
         return change
 
@@ -203,14 +204,17 @@ class SamService:
 
         return KeyStore(self.app.paths.data_dir / "home" / "key.bin")
 
-    def _keep_home_key(self, address: str) -> None:
+    def _keep_home_key(self, before: str, address: str) -> None:
         """The access key follows the saved server: a new one is kept, one without a server goes."""
-        store = self._key_store()
-        new, self._new_home_key = self._new_home_key, None
+        store, new = self._key_store(), self._new_home_key
         if not address:
             store.remove()
         elif new is not None and new[0] == address:
-            store.save(new[1])
+            store.save(new[1], address)
+        elif before == address:
+            return  # Something else was saved. The new server may still get its yes.
+        if address or before:
+            self._new_home_key = None
 
     def _apply(self, config: dict[str, Any]) -> None:
         self._saved_at = self._config_time()
@@ -254,7 +258,9 @@ class SamService:
         moved = {k: v for k, v in moved.items() if old.get(k.split(".")[1]) != v}
         if moved:
             with suppress(ConfigError):  # A damaged file must not stop the reset that repairs it.
-                self.app.config = self.settings.change(moved).config
+                saved = self.settings.change(moved).config
+                # Only this part: what else is new in the file is still to be followed.
+                self.app.config = self.app.config | {"avatar": saved["avatar"]}
 
     def settings_changed(self) -> bool:
         """Whether somebody else saved the settings file. Costs one look at the file."""
@@ -323,6 +329,7 @@ class SamService:
         session = self.app.talk_session()
         if session is not None:
             self.do("chat", session.clear)
+        self.tell("fresh")  # What was said before this belongs to the old conversation.
 
     def prepare_model(self) -> None:
         """The user is about to type, so the model may begin to load."""
@@ -648,7 +655,10 @@ class SamService:
         """Take every PC permission back at once and forget a smart-home key. Never asks."""
         if (pc := self.app.pc_control) is not None:
             pc.engine.revoke_all()
-        now, nothing = get(self.app.config, "pc", {}), copy.deepcopy(DEFAULT_CONFIG["pc"])
+        # From the file, because it may have become stricter a moment ago.
+        saved = self.app.config_manager.load(recover=True).config
+        now, nothing = saved["pc"], copy.deepcopy(DEFAULT_CONFIG["pc"])
+        self._new_home_key = None
         for area, usual in nothing["permissions"].items():
             nothing["permissions"][area] = usual and now.get("permissions", {}).get(area) is True
         # The user's own choices stay where they are more careful than usual.

@@ -21,6 +21,7 @@ import pytest
 
 import sam.core.app as app_module
 from conversation_fakes import FakeModel
+from sam.core.app import SamApp
 from sam.core.errors import SamError
 from sam.desktop import install, update
 from sam.desktop.pages import PAGES
@@ -345,12 +346,14 @@ def test_closing_frees_everything_and_python_tidies_again(
     before = {t.name for t in threading.enumerate()}
     desk = Rig(temp_workspace)
     assert not gc.isenabled()  # Only the thread of the window may free its parts.
+    asked: list[Any] = []
+    desk.window.ask = lambda *a, **_k: bool(asked.append(a))  # type: ignore[method-assign]
     desk.window.save({"voice.wake.enabled": True})
+    desk.until(lambda: asked)  # Nobody is there to answer, so it must not wait for ever.
     desk.window.service.change({"voice.wake.enabled": True},
                                confirmed=_reasons(desk.window.service))  # fmt: skip
     desk.window.service.start_listening()
     desk.until(lambda: rig["mic"].is_recording)
-    desk.window.ask = lambda *_a, **_k: False  # type: ignore[method-assign]
     desk.window.quit()
     assert gc.isenabled()
     assert not rig["mic"].is_recording
@@ -537,6 +540,7 @@ def test_settings_can_be_saved_loaded_and_reset(
     desk.until(lambda: window.pages["system"]._health.cget("text"))
     source = window.service.app.paths.root / "src" / "sam"
     source.mkdir(parents=True)
+    (source / "__init__.py").write_text('__version__ = "1.0.0"\n')
     desk.press("system", "Make the desktop and Start menu icons")
     desk.until(lambda: "on the desktop" in window._notice.cget("text"))
 
@@ -811,7 +815,7 @@ def test_forbidding_everything_never_loosens_and_never_asks(service: SamService)
     strict = {"confirm": "everything", "approval_seconds": 30, "permissions.system": False}
     service.change({f"pc.{key}": value for key, value in strict.items()})
     _allow(service, {"pc.enabled": True, "pc.permissions.files": True})
-    service._key_store().save("k" * 40)
+    service._key_store().save("k" * 40, "http://192.168.1.5:8123")
     service.forbid_everything()
     pc = service.app.config["pc"]
     assert not pc["enabled"] and not any(pc["permissions"].values())
@@ -835,7 +839,14 @@ def test_a_key_is_kept_only_with_its_server(
     service.change({"personality.warmth": "warm"})  # Something else is saved in between.
     assert not store.path.exists()
     _allow(service, service.connect_home("http://192.168.1.5:8123", key))
-    assert store.load() == key
+    assert store.load("http://192.168.1.5:8123") == key
+    other = service.connect_home("http://192.168.1.9:8123", "b" * 40)
+    service.change({"personality.warmth": "balanced"})  # Saved before the user says yes.
+    _allow(service, other)
+    assert store.load("http://192.168.1.9:8123") == "b" * 40
+    with pytest.raises(SamError, match="another smart-home server"):
+        store.load("http://192.168.1.5:8123")  # Such as after going back to older settings.
+    assert not list(update.back_up(service.app.paths.root).rglob("key.*"))
     service.app.set_module_enabled("pc_control", False)
     service.reset("pc.home")
     assert not store.path.exists()
@@ -1022,7 +1033,7 @@ def test_spoken_words_stay_above_a_written_answer(desk: Rig, rig: dict[str, Any]
     desk.window.service.tell("heard", "Spoken words")
     desk.until(lambda: "Spoken words" in page._text.get("1.0", "end"))
     kept = page.saved()
-    assert kept[3] == 1
+    assert kept[3][0] == 1
     rig["chat"].hold.set()
     desk.until(lambda: not desk.window.service.is_answering and page._open == 0)
     lines = [x for x in page._text.get("1.0", "end").splitlines() if x]
@@ -1087,7 +1098,7 @@ def test_a_double_click_removes_one_entry(desk: Rig) -> None:
     desk.press("permissions", "Remove")
     desk.settle()
     assert len(window.value("pc.sites")) == 2
-    window._pressed = float("-inf")  # Later it is a click of its own.
+    window._pressed.clear()  # Later it is a click of its own.
     desk.press("permissions", "Remove")
     desk.until(lambda: len(window.value("pc.sites")) == 1)
 
@@ -1111,3 +1122,182 @@ def test_the_icon_by_the_clock_tells_that_the_microphone_is_on(
     service.stop_listening()
     desk.until(lambda: not window._tray._now[1])
     assert window._tray._now[0] == "SAM: Not listening"
+
+
+# Found when the repairs were checked again
+
+
+def test_forbidding_everything_knows_what_a_terminal_just_made_stricter(
+    service: SamService,
+) -> None:
+    _allow(service, {"pc.enabled": True, "pc.permissions.files": True})
+    terminal = SamApp(root=service.app.paths.root)
+    terminal.save_pc_config({"approval_seconds": 30, "confirm": "everything"})
+    service.forbid_everything()
+    pc = service.app.config["pc"]
+    assert not pc["enabled"] and pc["approval_seconds"] == 30 and pc["confirm"] == "everything"
+
+
+def test_a_moved_avatar_does_not_hide_a_change_from_a_terminal(
+    service: SamService, rig: dict[str, Any]
+) -> None:
+    from types import SimpleNamespace
+
+    service.change({"voice.wake.enabled": True}, confirmed=_reasons(service))
+    service.start_listening()
+    _wait(lambda: rig["mic"].is_recording)
+    SamApp(root=service.app.paths.root).save_wake_config({"enabled": False})
+    moved = SimpleNamespace(height=300, position=(5, 5), always_on_top=True)
+    service.app._avatar = SimpleNamespace(is_open=True, placement=moved)  # type: ignore[assignment]
+    try:
+        service._keep_avatar_place()
+        assert service.app.config["avatar"]["size"] == 300
+        assert service.reload_if_changed() and not service.is_listening
+    finally:
+        service.app._avatar = None
+
+
+def test_closing_while_sam_still_starts(temp_workspace: Path) -> None:
+    service = SamService(temp_workspace)
+    service.close()  # Nothing is registered yet, so there is nothing to ask.
+    assert not service.app.running
+
+
+def test_a_message_sent_while_the_last_conversation_ends_is_not_lost(
+    desk: Rig, rig: dict[str, Any]
+) -> None:
+    rig["chat"].answers = [["Old words ", "and more."], ["A new answer."]]
+    rig["chat"].hold = hold = threading.Event()
+    desk.window.show("chat")
+    page = desk.window.pages["chat"]
+    page._say("First")
+    desk.until(rig["chat"].waiting.is_set)
+    page._new()
+    assert page._send.cget("text") == "Send"
+    page._input.insert("1.0", "Second")
+    page._press()
+    page._press()
+    rig["chat"].hold = None
+    hold.set()
+    desk.until(lambda: "A new answer." in page._text.get("1.0", "end"))
+    text = page._text.get("1.0", "end")
+    assert text.count("Second") == 1 and "Old words" not in text
+    assert not page._input.get("1.0", "end").strip()
+
+
+def test_spoken_words_from_before_do_not_enter_a_new_conversation(desk: Rig) -> None:
+    desk.window.show("chat")
+    page = desk.window.pages["chat"]
+    desk.window.service.tell("heard", "An old question")
+    desk.window.service.tell("said", "An old reply")
+    page._new()
+    desk.window.service.tell("heard", "A new question")
+    desk.until(lambda: "A new question" in page._text.get("1.0", "end"))
+    assert "old" not in page._text.get("1.0", "end")
+
+
+def test_yes_and_no_stay_when_the_colors_change(desk: Rig) -> None:
+    desk.window.show("chat")
+    desk.window.pages["chat"]._show_ask(True)
+    desk.window.rebuild()
+    page = desk.window.pages["chat"]
+    assert page._ask.winfo_manager() == "pack"
+    page._new()
+    desk.window.rebuild()
+    assert not desk.window.pages["chat"]._ask.winfo_manager()
+
+
+def _dialogs(desk: Rig) -> list[tk.Toplevel]:
+    return [c for c in desk.window.tk.winfo_children()
+            if isinstance(c, tk.Toplevel) and c.winfo_viewable()]  # fmt: skip
+
+
+def test_questions_come_one_after_the_other(desk: Rig) -> None:
+    window, seen = desk.window, []
+
+    def answer() -> None:
+        boxes = _dialogs(desk)
+        if boxes:
+            seen.append(len(boxes))
+            boxes[0].destroy()
+        if len(seen) < 2:
+            window.tk.after(200, answer)
+
+    window.tk.after(400, answer)
+    window.save({"voice.wake.enabled": True})
+    window.save({"pc.enabled": True, "pc.permissions.files": True})
+    desk.until(lambda: len(seen) == 2 and not window._open_dialogs)
+    assert seen == [1, 1]
+    assert not window.value("voice.wake.enabled") and not window.value("pc.enabled")
+
+
+def test_a_question_brings_a_hidden_window_back(desk: Rig) -> None:
+    window = desk.window
+    window.tk.withdraw()
+    state = []
+
+    def close() -> None:
+        state.append(window.tk.state())
+        _dialogs(desk)[0].destroy()
+
+    window.tk.after(300, close)
+    assert window.ask("Please check", "Really?", "Allow") is False
+    assert state == ["normal"]
+
+
+def test_a_press_elsewhere_does_not_swallow_the_microphone_button(desk: Rig) -> None:
+    window = desk.window
+    assert not window.is_double_click("a list")
+    assert window.is_double_click("a list")
+    assert not window.is_double_click("listen")
+
+
+def test_an_answer_for_a_page_that_was_drawn_again(
+    desk: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, faults = desk.window, []
+    monkeypatch.setattr(window, "_fault", lambda *a: faults.append(a))
+    window.tk.report_callback_exception = lambda *a: faults.append(a)
+    window.show("models")
+    page = window.pages["models"]
+    from types import SimpleNamespace
+
+    page._do(lambda _i: None, SimpleNamespace(name="A model", model_id="x"))
+    window.show("system")
+    monkeypatch.setattr(install, "set_login", lambda *_a: None)
+    window.pages["system"]._set_login(True)
+    window.rebuild()
+    desk.settle()
+    assert not faults
+
+
+def test_the_setup_button_can_be_pressed_again_after_a_fault(
+    desk: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = desk.window
+
+    def full() -> None:
+        raise SamError("The disk is full.")
+
+    monkeypatch.setattr(window.service, "set_up_memory", full)
+    window.show("memory")
+    desk.settle()
+    page = window.pages["memory"]
+    page._create()
+    desk.until(lambda: "disk is full" in str(window._notice.cget("text")))
+    desk.settle()
+    assert not page._set_up.instate(["disabled"])
+
+
+def test_the_voice_page_follows_what_was_added_meanwhile(
+    desk: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = desk.window
+    window.show("voice")
+    page, drawn = window.pages["voice"], []
+    monkeypatch.setattr(page, "_draw_again", lambda: drawn.append(1))
+    page.on_return()
+    assert not drawn
+    monkeypatch.setattr(window.service, "hearing_models", lambda: ["a new one"])
+    page.on_return()
+    assert drawn

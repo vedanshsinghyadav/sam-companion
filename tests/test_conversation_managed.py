@@ -203,3 +203,24 @@ def test_a_model_that_is_freed_after_each_answer_is_not_loaded_early(make: Make)
     assert not model.stays_loaded
     assert not model.is_loaded
     assert _answer(model)
+
+
+def test_a_model_knows_whether_it_fits_once_another_is_gone(tmp_path: Path) -> None:
+    megabyte = 2**20
+    for name, size in (("big", 6), ("small", 4)):
+        with (tmp_path / f"{name}.gguf").open("wb") as file:
+            file.truncate(size * megabyte)
+
+    def model(name: str, ram: float, gpu: float | None = None) -> ManagedServerModel:
+        return ManagedServerModel(
+            name, tmp_path, free_ram_mb=lambda: ram, free_gpu_mb=lambda: gpu
+        )
+
+    small, needed = model("small", 0), model("big", 0).required_mb
+    assert model("big", needed - 4).fits_after([small])
+    assert not model("big", needed - 5).fits_after([small])
+    assert not model("big", needed - 4).fits_after([])
+    # What lies in main memory makes no room on the graphics card.
+    assert not model("big", 10**6, gpu=needed - 4).fits_after([small])
+    small.on_gpu = True
+    assert model("big", 0, gpu=needed - 4).fits_after([small])

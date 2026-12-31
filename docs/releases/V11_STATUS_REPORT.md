@@ -1,6 +1,6 @@
 # V11 Performance, Control Center & Windows App — Status Report
 
-Complete on `feature/v11-control-center`, built on `v1.0.0`. State on 2026-12-27, before any release
+Built on `v1.0.0` and released as `v1.1.0`. State on 2026-12-31, at the release
 ([notes](V011_RELEASE_NOTES.md)). "Stand-in" means a program made for the tests that answers like
 the real thing.
 
@@ -43,20 +43,40 @@ There is no `SAM.exe`; the reasons are in the [design](../V11_CONTROL_CENTER_DES
 - The Memory page accepted passwords, although it said that it refuses them.
 - Some messages in the window told the user to type a command.
 
+Before the release, reviewers who had not written the code searched it for faults. They were AI
+agents, not people. The first round found 52 faults, one of them serious enough to stop the release.
+The second round checked the repairs and found 28 that were new or left over. The most important:
+
+- **Permissions could come back.** A window with old settings could undo a permission that was taken
+  back in the terminal. Changes are now added to the newest file, entry by entry.
+- **Update and uninstall could delete a folder called `app`** that belonged to another project. Now
+  SAM touches only what she made, by name.
+- **The key of the smart home** could be sent to another address after settings were changed. It is
+  now bound to its server and is not copied before updates.
+- **A new version that does not start** could not be left from the terminal.
+- **`Install SAM.cmd`** stopped for ever at a half-unpacked `pip`.
+- **`.\sam` ignored updates** in folders with Hindi letters in their names.
+- **A message was lost** if it was sent while the answer of the last conversation was still ending.
+- Two programs that saved at the very same moment could get a wrong "busy" message.
+
+Accepted: Start can say "Voice is
+busy" while settings are being applied; a terminal command that takes away an inner folder does not
+ask, even if the folder around it is allowed more.
+
 ## 6. Security and privacy
 
-- Bandit, `pip-audit`, `pip check`, and a search for secrets report nothing.
+- Bandit reports nothing in SAM herself. `pip-audit`, `pip check`, and a search for secrets found
+  nothing real.
 - More access needs a yes that names it. Imported settings never change permissions.
 - Packages with changed files, extra files, paths that lead outside, links, a wrong checksum, or a
   redirect away from GitHub are refused.
 - The report about problems was tested to hold no folder names and no name of the user.
-- The updates are **not signed**. No independent person has reviewed this version.
+- The updates are **not signed**. No person other than the owner has reviewed this version.
 
 ## 7. Tests
 
-2,696 passed, 0 failed, 13 skipped, over 63 files. V10 had 2,525 passed. No earlier test was
-weakened. Two were adapted: the one that names the version, and one that used a text at its old
-place. All of SAM is covered to 90 %. Least covered is `desktop/main.py` (35 %), which was tried with
+2,769 passed, 0 failed, 13 skipped, over 63 files. V10 had 2,525 passed. No earlier test was
+weakened. Some were adapted where a function got a new form, a text moved, or a rule became stricter. All of SAM is covered to 91 %. Least covered is `desktop/main.py` (51 %), which was tried with
 the real program instead.
 
 ## 8. Changed files
@@ -72,10 +92,12 @@ four test files. Extended: core, voice, conversation, and avatar, so that settin
 | Spoken and typed conversation for the window | c0b29d3 |
 | V11.5 to V11.9 | 8090337 |
 
-The version number and the documents follow in a later commit.
+| V11.10: documents, version | 46a231f |
+| Repairs after the first review | 592e9c3, 3259d5d, 366b8c1, b4cee32 |
+
+The repairs after the second review and this report follow in a later commit.
 
 ## 9. Ready for a release?
 
-Yes, with the limits above. Before the release: build the file for updates with
-`python tools/build_package.py` and add it to the release on GitHub. Without it, SAM can only point
-to the page.
+Yes, with the limits above. The release needs the file for updates from
+`python tools/build_package.py`. Without it, SAM can only point to the page.

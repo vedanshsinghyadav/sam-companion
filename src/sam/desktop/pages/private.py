@@ -116,16 +116,16 @@ class MemoryPage(Page):
             return None
         return self._notes.get(chosen[0])
 
-    def _job(self, work: Any, words: str) -> None:
+    def _job(self, work: Any, words: str, failed: Any = None) -> None:
         def done(_result: Any) -> None:
             self.window.notice(words)
             self.window.refresh()
 
-        self.window.run(work, done, lane="memory")
+        self.window.run(work, done, lane="memory", failed=failed)
 
     def _create(self) -> None:
         self._set_up.state(["disabled"])  # A second press would only find it done.
-        self._job(self.service.set_up_memory, "The memory is ready.")
+        self._job(self.service.set_up_memory, "The memory is ready.", failed=self.window.refresh)
 
     def _add(self) -> None:
         about = "SAM can use it in conversations. Passwords and card numbers are refused."

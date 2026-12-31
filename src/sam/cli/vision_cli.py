@@ -237,7 +237,7 @@ def _home(app: SamApp, args: argparse.Namespace) -> dict[str, Any]:
             _notice("Note: with http://, others in your home network could read the access key.")
         key = getpass.getpass("Access key from Home Assistant (nothing is shown): ")
         HomeAssistantLink(address, key.strip).states()  # Fails here if one of them is wrong.
-        pc.home_key.save(key)
+        pc.home_key.save(key, address)
         same = address == policy.home_address
         app.save_pc_config({"home": {"address": address, "devices": devices if same else {}}})
         _notice("Connected. See the devices with: sam home devices")

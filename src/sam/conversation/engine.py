@@ -140,9 +140,11 @@ class ConversationEngine:
         pc: Callable[[], PCLink | None] = lambda: None,
         sight: ChatModel | None = None,
         settings: EngineSettings | None = None,
+        on_freed: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.models = list(models)
+        self._on_freed = on_freed  # Free memory must be measured anew after this.
         self._constitution = constitution
         self.memory = memory or MemoryLink(None)
         self._pc = pc
@@ -831,13 +833,19 @@ class ConversationEngine:
         )
 
     def _make_room(self, model: ChatModel) -> None:
-        """Two models are never in memory together. One at work or without files changes nothing."""
+        """Two models are never in memory together. One at work or without files changes nothing.
+
+        Nor does one that would not fit: then the model that is loaded goes on answering.
+        """
         startable = getattr(model, "can_start", None)
         if getattr(model, "is_loaded", True) or startable is None or not startable():
             return
-        for other in (*self.models, *([self.sight] if self.sight else [])):
-            if other is not model and getattr(other, "is_loaded", False):
-                other.release()
+        all_models = (*self.models, *([self.sight] if self.sight else []))
+        others = [m for m in all_models if m is not model and getattr(m, "is_loaded", False)]
+        if others and model.fits_after(others):  # type: ignore[attr-defined]
+            for other in others:
+                other.release()  # type: ignore[attr-defined]
+            self._on_freed()
 
     # Lifecycle
 

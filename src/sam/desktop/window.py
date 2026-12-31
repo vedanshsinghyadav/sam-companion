@@ -29,6 +29,7 @@ _BUSY_MS, _CALM_MS, _HIDDEN_MS = 30, 150, 400
 _NOTICE_S = 9.0
 _LOOK_AT_FILE_S = 2.0
 _PRESS_AGAIN_S = 0.5
+_NEXT_QUESTION_MS = 150
 _TIDY_COUNT, _TIDY_ALL_S = 5000, 60.0
 _FACES = {
     ActivationState.STANDBY: AvatarState.IDLE,
@@ -92,7 +93,8 @@ class ControlCenter:
         self._notice_until = 0.0
         self._sees = ""
         self._looked_at_file = 0.0
-        self._pressed = float("-inf")
+        self._pressed: dict[str, float] = {}
+        self._open_dialogs = 0
         self.pages: dict[str, Page] = {}
         self.shown = ""
 
@@ -237,6 +239,8 @@ class ControlCenter:
         if event.widget is self.tk:
             if self.ready:
                 self.service.do("settings", self.service.reload_if_changed, self._ignore)
+                if (page := self.pages.get(self.shown)) is not None:
+                    page.on_return()
         elif (page := self.pages.get(self.shown)) is not None:
             page.reveal(event.widget)
 
@@ -279,11 +283,15 @@ class ControlCenter:
 
         self.service.do(lane, work, self._later(finished))
 
-    def _later(self, finished: Callable[[Any, Any], None]) -> Callable[[Any, Any], None]:
+    def _later(
+        self, finished: Callable[[Any, Any], None], wait_ms: int = 0
+    ) -> Callable[[Any, Any], None]:
         """Run it outside of `_tick`. If it asks something, the window lives on behind it."""
 
         def soon(result: Any, error: BaseException | None) -> None:
-            self.tk.after(0, lambda: None if self._closing else finished(result, error))
+            self.tk.after(
+                wait_ms, lambda: None if self._closing else finished(result, error)
+            )
 
         return soon
 
@@ -298,6 +306,9 @@ class ControlCenter:
 
         def finished(_result: Any, error: BaseException | None) -> None:
             if isinstance(error, NeedsYesError):
+                if self._open_dialogs:  # One question after the other.
+                    self._later(finished, _NEXT_QUESTION_MS)(None, error)
+                    return
                 what = "\n".join(f"•  {reason[0].upper()}{reason[1:]}." for reason in error.reasons)
                 if self.ask("Please check", f"After this change:\n\n{what}", "Allow"):
                     self.save_with(save, done, tuple(error.reasons))
@@ -359,6 +370,9 @@ class ControlCenter:
 
     def wait(self, box: tk.Toplevel) -> None:
         """Show a dialog in the middle of the window until it is closed."""
+        if self.tk.state() in ("withdrawn", "iconic"):  # Nobody could see it.
+            self.bring_back()
+        before = self.tk.grab_current()
         box.update_idletasks()
         left = self.tk.winfo_rootx() + (self.tk.winfo_width() - box.winfo_reqwidth()) // 2
         top = self.tk.winfo_rooty() + (self.tk.winfo_height() - box.winfo_reqheight()) // 3
@@ -366,21 +380,27 @@ class ControlCenter:
         box.deiconify()
         native.dark_title(box.winfo_id(), self.theme.dark, self.theme.colors.page)
         box.grab_set()
-        self.tk.wait_window(box)
+        self._open_dialogs += 1
+        try:
+            self.tk.wait_window(box)
+        finally:
+            self._open_dialogs -= 1
+        if before is not None and before.winfo_exists():
+            before.grab_set()  # Another question is still open below this one.
 
     # Listening and what Samriddhi shows
 
     def press_listen(self) -> None:
         """The button. The second click of a double click would undo the first one."""
-        if not self.is_double_click():
+        if not self.is_double_click("listen"):
             self.toggle_listening()
 
-    def is_double_click(self) -> bool:
-        """Whether this press comes right after another one, so that nobody can have meant it."""
-        now, before = time.monotonic(), self._pressed
+    def is_double_click(self, button: str) -> bool:
+        """Whether this press comes right after another one there, so nobody can have meant it."""
+        now, before = time.monotonic(), self._pressed.get(button, float("-inf"))
         if now - before <= _PRESS_AGAIN_S:
             return True
-        self._pressed = now
+        self._pressed[button] = now
         return False
 
     def toggle_listening(self) -> None:
@@ -483,7 +503,7 @@ class ControlCenter:
             self.refresh()
         elif event.kind == "tray":
             self._from_tray(event.text)
-        elif event.kind in ("piece", "answered", "heard", "said"):
+        elif event.kind in ("piece", "answered", "heard", "said", "fresh"):
             self._page("chat").on_event(event)
 
     def _tick(self) -> None:

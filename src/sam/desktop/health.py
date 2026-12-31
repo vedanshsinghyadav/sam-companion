@@ -19,14 +19,17 @@ from sam.core.logging_setup import redact_text
 CRASHES_FOR_SAFE_START = 2
 SETTLED_S = 30.0  # After this long a start counts as a good one.
 _LOG_LINES = 80
+_NEXT_ENTRY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")  # One may have several lines.
 _PRIVATE = ("folders", "apps", "sites", "phones", "home", "workflows", "own_server", "phrases",
             "custom_modes", "custom_mode", "input_device", "output_device")  # fmt: skip
 _PACKAGES = ("psutil", "cryptography", "numpy", "sounddevice", "faster-whisper", "kokoro-onnx",
              "piper-tts", "sherpa-onnx")  # fmt: skip
-# A message about one of these settings repeats the names that the user gave.
+# A message about one of these settings repeats the names that the user gave. A name may contain
+# any sign, so all that follows is hidden.
 _NAMES = re.compile(
     r"\b(pc\.(?:folders|apps|sites|phones|home|workflows)|companion\.custom_modes?"
-    r"|voice\.wake\.phrases|conversation\.own_server)\b[^;]*"
+    r"|voice\.wake\.phrases|conversation\.own_server)\b.*",
+    re.DOTALL,
 )
 
 
@@ -115,7 +118,7 @@ def report(app: SamApp) -> str:
         "resources": found["resources"], "settings": _public(app.config),
     }  # fmt: skip
     try:
-        log = app.paths.log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        log = _NEXT_ENTRY.split(app.paths.log_file.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         log = []
     text = "\n".join([

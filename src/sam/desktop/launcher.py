@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 TRIES = 2
@@ -30,7 +31,14 @@ def write_state(app, state):
     temporary = app / f"current.json.{os.getpid()}.tmp"  # Two starts may write at once.
     try:
         temporary.write_text(json.dumps(state, indent=2), encoding="utf-8")
-        os.replace(temporary, app / "current.json")
+        for wait in (0.02, 0.05, 0.1, 0.2, 0):
+            try:
+                os.replace(temporary, app / "current.json")
+                break
+            except PermissionError:  # Another start, or a virus scanner, holds it just now.
+                if not wait:
+                    raise
+                time.sleep(wait)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -87,7 +95,8 @@ def runs_source(home, state):
 def _before(home, state):
     """What to use instead of a new version that does not start, or None."""
     if folder_of(home / "app", state.get("previous")):
-        return {"version": state["previous"], "failed": state.get("version")}
+        kept = {"chosen": state["chosen"]} if "chosen" in state else {}
+        return {"version": state["previous"], "failed": state.get("version"), **kept}
     if source_version(home):
         return {"version": "", "failed": state.get("version")}
     return None
@@ -108,8 +117,11 @@ def choose(home, count=True):
             try:
                 write_state(app, state)
             except OSError:
-                # A try that is not counted could go on for ever, so not this time.
-                state = state if changed or not before else before
+                now = read_state(app)
+                if now.get("tries", 0) > tries:  # Another start was faster and counted.
+                    state = now
+                elif before and not changed:
+                    state = before  # A try that is not counted could go on for ever.
     if runs_source(home, state):
         return home / "src"
     return folder_of(app, state.get("version"))
@@ -119,8 +131,15 @@ def main():
     home, words = Path(__file__).resolve().parent.parent, sys.argv[1:]
     terminal = words[:1] == ["--terminal"]
     # Only a start that opens the window can show whether a new version works.
-    count = not terminal and "--uninstall" not in words and not window_is_open(home)
-    folder = choose(home, count)
+    opens = words[1:] in (["app"], ["app", "open"]) if terminal else "--uninstall" not in words
+    folder = choose(home, opens and not window_is_open(home))
+    state = read_state(home / "app")
+    if words == ["--terminal", "app", "rollback"] and state.get("trial"):
+        # The new version may not even start, so the one before does this.
+        before = _before(home, state) or {}
+        folder = folder_of(home / "app", before.get("version")) or (
+            home / "src" if before else folder
+        )
     if folder is None:
         raise RuntimeError(f"There is no SAM in {home}. Please install it again.")
     sys.path.insert(0, str(folder))

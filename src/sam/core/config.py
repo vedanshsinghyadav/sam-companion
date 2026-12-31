@@ -244,8 +244,25 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
     return merged
 
 
-def rebase(old: Any, mine: Any, latest: Any) -> Any:
+# Lists in which each entry stands for itself, and the order means nothing.
+_SETS = ("pc.folders", "pc.apps", "pc.sites")
+
+
+def _rebase_entries(old: list[Any], mine: list[Any], latest: list[Any]) -> list[Any]:
+    """Add and remove only what `mine` did, so that nobody brings back what another took away."""
+
+    def name(entry: Any) -> str:
+        return str(entry.get("path") if isinstance(entry, dict) else entry).casefold()
+
+    added = [entry for entry in mine if entry not in old]
+    gone = {name(entry) for entry in (*old, *added) if entry not in mine or entry in added}
+    return copy.deepcopy([entry for entry in latest if name(entry) not in gone] + added)
+
+
+def rebase(old: Any, mine: Any, latest: Any, path: str = "") -> Any:
     """Put what changed from `old` to `mine` on top of `latest`, and leave the rest of it alone."""
+    if path in _SETS and all(isinstance(value, list) for value in (old, mine, latest)):
+        return _rebase_entries(old, mine, latest)
     if not (isinstance(old, dict) and isinstance(mine, dict) and isinstance(latest, dict)):
         return copy.deepcopy(latest if mine == old else mine)
     result = copy.deepcopy(latest)
@@ -256,7 +273,8 @@ def rebase(old: Any, mine: Any, latest: Any) -> Any:
             if key not in old or mine[key] != old[key]:
                 result[key] = copy.deepcopy(mine[key])
         else:
-            result[key] = rebase(old[key], mine[key], latest[key])
+            inner = f"{path}.{key}" if path else str(key)
+            result[key] = rebase(old[key], mine[key], latest[key], inner)
     return result
 
 
@@ -956,8 +974,14 @@ class ConfigManager:
         if not self.local_config_path.exists():
             return None
         self.backups_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%fZ")
-        backup_path = self.backups_dir / f"local_config.{stamp}.json.bak"
+        while True:
+            stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%S_%fZ")
+            backup_path = self.backups_dir / f"local_config.{stamp}.json.bak"
+            try:
+                backup_path.open("xb").close()
+                break
+            except FileExistsError:  # Saved twice in one moment: no copy may replace another.
+                time.sleep(0.002)
         shutil.copy2(self.local_config_path, backup_path)
         for old in sorted(self.backups_dir.glob("local_config.*.json.bak"))[:-KEPT_BACKUPS]:
             with suppress(OSError):

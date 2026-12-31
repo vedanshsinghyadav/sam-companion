@@ -6,7 +6,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 title Install SAM
 
-".venv\Scripts\python.exe" -c "import sys, pip; sys.exit(sys.version_info[:2] != (3, 12))" >nul 2>&1
+".venv\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))" >nul 2>&1
 if not errorlevel 1 goto packages
 py -3.12 --version >nul 2>&1
 if errorlevel 1 (
@@ -16,7 +16,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo Making SAM's own Python folder .venv ...
-rem One that was not finished, or is for another Python, is made anew. It holds only packages.
+rem One without a working Python 3.12 is made anew. It holds only packages.
 py -3.12 -m venv --clear .venv || goto failed
 
 :packages
@@ -26,6 +26,7 @@ echo.
 echo SAM needs two packages from pypi.org: psutil and cryptography (about 5 MB).
 choice /c YN /m "Download them now"
 if errorlevel 2 goto stopped
+call :pip || goto failed
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check "psutil>=6.0,<8.0" "cryptography>=51.0,<52.0" || goto failed
 
 :voice
@@ -35,6 +36,7 @@ echo.
 echo For voice SAM needs more packages from pypi.org (about 300 MB, optional).
 choice /c YN /m "Download them now"
 if errorlevel 2 goto app
+call :pip
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check "sounddevice>=0.5,<0.6" "faster-whisper>=1.2,<1.3" "kokoro-onnx>=0.6,<0.7" "sherpa-onnx>=2.0.4,<2.1" && goto app
 echo.
 echo The voice packages could not be installed, so SAM can only write for now.
@@ -48,6 +50,12 @@ echo SAM is installed. Double-click SAM on your desktop.
 echo AI models are not included. README.md says how to get them.
 pause
 exit /b 0
+
+:pip
+rem It may be missing, or the computer was turned off while it was unpacked. Python brings it along.
+".venv\Scripts\python.exe" -c "import pip._internal.commands.install" >nul 2>&1 && exit /b 0
+".venv\Scripts\python.exe" -m ensurepip --upgrade
+exit /b %errorlevel%
 
 :stopped
 echo Nothing was downloaded, and SAM is not installed.

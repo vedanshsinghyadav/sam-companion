@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Container
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,16 @@ def _is_sams(app: Path) -> bool:
     return isinstance(read_state(app).get("version"), str)
 
 
+def check_home(home: Path) -> None:
+    """Refuse a folder without a SAM, or where another program uses the name `app`."""
+    app = app_folder(home)
+    source = (home / "src" / "sam" / "__init__.py").is_file()
+    if not source and not isinstance(read_state(app).get("version"), str):
+        raise InstallError(f"There is no SAM in {home}.")
+    if (app / "launch.pyw").is_file() and not _is_sams(app):
+        raise InstallError(f"Another program already uses the folder {app}.")
+
+
 def _same(a: Path, b: Path) -> bool:
     return b.is_file() and a.read_bytes() == b.read_bytes()
 
@@ -61,8 +72,7 @@ def write_launcher(home: Path) -> Path:
     """Copy the small starter and the icon. They stay in place when SAM is updated."""
     app, here = app_folder(home), Path(__file__).parent
     launcher = app / "launch.pyw"
-    if launcher.is_file() and not _is_sams(app):
-        raise InstallError(f"Another program already uses the folder {app}.")
+    check_home(home)
     app.mkdir(parents=True, exist_ok=True)
     for source, target in ((here / "launcher.py", launcher), (here / "sam.ico", app / "SAM.ico")):
         if not _same(source, target):
@@ -74,9 +84,17 @@ def write_launcher(home: Path) -> Path:
 
 def _check_place(home: Path, place: Path) -> None:
     """A shortcut that belongs to something else stays. One of a moved SAM may be replaced."""
-    if place.is_file() and not (_is_ours(place, home) or "\\app\\launch.pyw" in _words(place)):
+    if not place.is_file() or _is_ours(place, home):
+        return
+    found = re.search(r'"([^"\0]{1,400}\\app\\launch\.pyw)"', _words(place))
+    if found is None:
         raise InstallError(
             f"There is already something else called SAM: {place}. Please rename it first."
+        )
+    if Path(found[1]).is_file():
+        raise InstallError(
+            f"{place} opens another SAM, in {Path(found[1]).parents[1]}. "
+            "Uninstall that one first, or delete the shortcut."
         )
 
 
@@ -90,8 +108,7 @@ def _link(home: Path, place: Path, arguments: str = "") -> None:
 
 def install(home: Path, *, places: dict[str, Path] | None = None) -> dict[str, Any]:
     """Make the starter, the shortcuts, and the entry in the list of installed apps."""
-    if not (home / "src" / "sam").is_dir() and not read_state(app_folder(home)):
-        raise InstallError(f"There is no SAM in {home}.")
+    check_home(home)
     real = places is None
     places = places or shortcut_places()
     for place in places.values():
@@ -117,29 +134,49 @@ def uninstall(home: Path, *, places: dict[str, Path] | None = None) -> dict[str,
     kept = [str(p) for p in places.values() if p.exists() and not _is_ours(p, home)]
     for place in places.values():
         if str(place) not in kept:
-            place.unlink(missing_ok=True)
+            with suppress(OSError):
+                place.unlink(missing_ok=True)
     _remove_program(app)
+    still = [p for p in (*places.values(), *_program_files(app)) if p.exists()]
     return {
         "ok": True, "removed": "the shortcuts and the installed program files",
+        "in_use": [str(p) for p in still if str(p) not in kept],
         "kept": [str(home / name) for name in ("config", "data", "backups")], "not_ours": kept,
     }  # fmt: skip
 
 
+def _program_files(app: Path) -> list[Path]:
+    names = ("launch.pyw", "launch.new", "SAM.ico", "SAM.new", "current.json")
+    return [*(app / name for name in names), *app.glob("current.json.*tmp")]
+
+
+def remove_versions(app: Path, keep: Container[str | None] = ()) -> None:
+    """Remove downloads and installed versions, by name. Files of somebody else stay."""
+    versions, downloads = app / "versions", app / "downloads"
+    for folder in versions.iterdir() if versions.is_dir() else ():
+        made = re.fullmatch(r"\d+\.\d+\.\d+|\.\d+\.\d+\.\d+\.new", folder.name)
+        if made and folder.name not in keep:
+            shutil.rmtree(folder / "sam", ignore_errors=True)
+            _remove_empty(folder)
+    for package in downloads.glob("sam_companion-*.whl"):
+        with suppress(OSError):
+            package.unlink()
+    _remove_empty(downloads)
+
+
 def _remove_program(app: Path) -> None:
-    """Remove the files that SAM put there, by name. Anything else in the folder stays."""
-    versions = app / "versions"
-    if versions.is_dir():
-        for folder in versions.iterdir():
-            if re.fullmatch(r"\d+\.\d+\.\d+|\.\d+\.\d+\.\d+\.new", folder.name):
-                shutil.rmtree(folder, ignore_errors=True)
-    shutil.rmtree(app / "downloads", ignore_errors=True)
-    for name in ("launch.pyw", "launch.new", "SAM.ico", "SAM.new", "current.json"):
-        (app / name).unlink(missing_ok=True)
-    for left in app.glob("current.json.*tmp"):
-        left.unlink(missing_ok=True)
-    for folder in (versions, app):
-        with suppress(OSError):  # Not empty, or not there.
-            folder.rmdir()
+    """Remove the files that SAM put there. One that is in use stays, and the rest still goes."""
+    remove_versions(app)
+    for path in _program_files(app):
+        with suppress(OSError):
+            path.unlink(missing_ok=True)
+    _remove_empty(app / "versions")
+    _remove_empty(app)
+
+
+def _remove_empty(folder: Path) -> None:
+    with suppress(OSError):  # Not empty, or not there.
+        folder.rmdir()
 
 
 def _words(place: Path) -> str:

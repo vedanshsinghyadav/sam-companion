@@ -96,6 +96,14 @@ class ManagedServerModel:
         """Whether it is allowed and installed. It may still need more free memory."""
         return not self._paused and not self.missing()
 
+    def fits_after(self, others: Sequence[Any]) -> bool:
+        """Whether there is room for it once these loaded models are gone."""
+        gpu = self._free_gpu_mb()
+        free = self._free_ram_mb() if gpu is None else gpu
+        # Only what surely comes back: the model itself, and only in the same kind of memory.
+        there = [o for o in others if bool(getattr(o, "on_gpu", None)) == (gpu is not None)]
+        return free + sum(o.required_mb - _EXTRA_MB for o in there) >= self.required_mb
+
     @property
     def in_use(self) -> bool:
         """True while it answers or is being asked."""

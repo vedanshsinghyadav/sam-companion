@@ -125,11 +125,20 @@ class VoicePage(Page):
     about = "SAM listens and speaks on this computer. No sound is saved or sent anywhere."
 
     def on_show(self) -> None:
-        installed = (self.service.voices(), self.service.hearing_models())
-        if self._built and installed != self._installed:  # Something was added meanwhile.
-            self._draw_again()
-            return
-        super().on_show()
+        if not self._follow_installed():
+            super().on_show()
+
+    def on_return(self) -> None:
+        self._follow_installed()
+
+    def _follow_installed(self) -> bool:
+        """Draw the page again if a voice or a model was added meanwhile."""
+        if not self._built:
+            return False
+        if (self.service.voices(), self.service.hearing_models()) == self._installed:
+            return False
+        self._draw_again()
+        return True
 
     def build(self) -> None:
         self._installed = (self.service.voices(), self.service.hearing_models())
@@ -223,7 +232,8 @@ class VoicePage(Page):
 
     def _phrase(self, name: str, on: bool) -> None:
         self.window.run(
-            lambda: self.service.set_wake_phrase(name, on), lane="settings", failed=self.refresh
+            lambda: self.service.set_wake_phrase(name, on), lane="settings",
+            failed=self.window.refresh,
         )
 
     def _test(self) -> None:
@@ -319,9 +329,11 @@ class ModelsPage(Page):
 
         def done(_result: Any) -> None:
             self.window.notice(f"{state.name}: done.")
-            self.refresh()
+            self.window.refresh()  # This page may have been drawn again, in other colors.
 
-        self.window.run(lambda: job(state.model_id), done, lane="models", failed=self.refresh)
+        self.window.run(
+            lambda: job(state.model_id), done, lane="models", failed=self.window.refresh
+        )
 
     def _add_server(self) -> None:
         found = self.ask_text(

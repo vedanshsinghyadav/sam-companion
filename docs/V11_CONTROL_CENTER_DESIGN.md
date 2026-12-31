@@ -1,7 +1,7 @@
 # SAM V11: Performance, Control Center, and Windows App — Design
 
-SAM opens with a double-click and is set up in a window. No terminal, no editor, and no browser is
-needed for normal use. The window is a new face for what V1 to V10 can do; it replaces nothing.
+SAM opens with a double-click and is set up in a window. Daily use needs no terminal, editor, or
+browser. Downloading models, backups of notes, and workflows of your own still need the terminal. The window is a new face for what V1 to V10 can do; it replaces nothing.
 
 ![Four pages of the Control Center](images/control-center.png)
 
@@ -126,6 +126,9 @@ window is built from it, and a test makes sure that each setting exists and is s
 - **Checked** by the same rules as the config file. One wrong value stops the whole change.
 - **Safe on disk:** A lock, a backup of the file before, and an atomic write. A damaged file is
   never overwritten by a change.
+- **Several programs at once:** Before saving, SAM reads the newest file and adds only what this
+  program changed. So a window and a terminal do not undo each other, and a permission that was
+  taken back stays taken back.
 - **More access needs a yes** to exactly that: a permission, a folder, the microphone, less asking,
   or the end of incognito. Less access never asks.
 - **Files:** An export has no notes and no keys. An import changes style, but **never permissions**.
@@ -150,7 +153,8 @@ window is built from it, and a test makes sure that each setting exists and is s
 The core of the personality and its safety rules are not settings.
 
 The microphone stays closed until you press "Start listening" or choose that SAM listens as soon as
-she opens. A yellow line shows whenever she hears or sees something. Notes leave the screen and the
+she opens. A yellow line shows whenever she hears or sees something. The icon by the clock gets a
+yellow dot at the same time, because the window can be closed. Notes leave the screen and the
 memory of the window when you leave the page.
 
 ## 7. Install, update, go back
@@ -169,12 +173,18 @@ SAM/
   desktop and in the Start menu and an entry under Installed apps. Nothing starts with Windows
   unless you turn it on.
 - **Uninstall** removes these. Your settings, notes, and models stay.
+- **Uninstall never deletes by guessing:** It removes only the files that SAM made, by their names,
+  and only shortcuts that lead to this folder. A file that is in use stays, and SAM names it.
+- **Two SAMs on one computer:** The second one does not take over the shortcuts of the first.
 - **One window:** Opening SAM again brings the open window to the front.
+- **The terminal** uses the same starter, so `.\sam` runs the version that the window runs. If a new
+  version does not even start, `.\sam app rollback` is done by the version before.
 - **Updates** happen only when you press the buttons. SAM asks GitHub for the newest release,
   downloads one file from this project over HTTPS, compares its SHA-256 with the one GitHub names,
   checks every file in it, and refuses anything that does not belong to SAM.
 - **Trial:** The new version starts once in an empty folder with a copy of your settings. Only then
-  it is used, and your settings and notes are copied before.
+  it is used, and your settings and notes are copied before. The last three copies are kept, and
+  `sam memory wipe` removes the notes in them. The access key of the smart home is not copied.
 - **Going back:** With a button. If a new version does not get its window open twice, the starter
   goes back by itself.
 - **After two crashes in a row** SAM opens without turning anything on by herself.

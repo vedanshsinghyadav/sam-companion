@@ -79,27 +79,44 @@ def home_ip(host: str, port: int) -> str:
     raise BlockedError("This server is not in your home network, so I don't talk to it.")
 
 
+class _OtherServer(Exception):
+    pass
+
+
 class KeyStore:
-    """The access key of the server, encrypted by Windows for this user account."""
+    """The access key of the server, encrypted by Windows for this user account.
+
+    The address of the server lies next to it, so that no other server ever gets the key.
+    """
 
     def __init__(self, path: Path, protector: Any = None) -> None:
         self.path = path
+        self._server = path.with_suffix(".server")
         self._protector = protector or WindowsDPAPIProtector(description="SAM smart home")
 
-    def save(self, key: str) -> None:
+    def save(self, key: str, address: str) -> None:
         key = key.strip()
         if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{20,2000}", key):
             raise PCControlError("This does not look like an access key of Home Assistant.")
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.unlink(missing_ok=True)  # The old key must never stand next to a new address.
+        self._server.write_text(address, encoding="utf-8")
         self.path.write_bytes(self._protector.protect(key.encode()))
         restrict_envelope_permissions(self.path)
 
-    def load(self) -> str:
+    def load(self, address: str) -> str:
         try:
+            # Keys from before version 1.1 have no address next to them.
+            if self._server.is_file() and self._server.read_text(encoding="utf-8") != address:
+                raise _OtherServer
             return str(self._protector.unprotect(self.path.read_bytes()).decode())
         except FileNotFoundError:
             raise NotAllowedError(
                 "No smart home is connected. You can do that with: sam home connect ADDRESS"
+            ) from None
+        except _OtherServer:
+            raise PCControlError(
+                "The saved access key belongs to another smart-home server. Connect this one again."
             ) from None
         except Exception:  # Damaged, or from another account. The text could repeat parts of it.
             raise PCControlError("The saved access key can't be read. Connect again.") from None
@@ -107,6 +124,7 @@ class KeyStore:
     def remove(self) -> bool:
         there = self.path.is_file()
         self.path.unlink(missing_ok=True)
+        self._server.unlink(missing_ok=True)
         return there
 
 

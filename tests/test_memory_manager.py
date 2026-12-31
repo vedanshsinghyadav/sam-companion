@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import subprocess
 import sys
@@ -323,6 +324,20 @@ def test_hybrid_search_fallback_and_privacy_hygiene(
 
         assert sentinel not in caplog.text
         assert sentinel not in str(mgr._db.audit_events())
+
+
+def test_a_lock_file_that_is_still_empty_can_be_waited_for(tmp_path: Path) -> None:
+    """Two begin at the same moment: the slower one waits, as with an older file."""
+    lock_path = tmp_path / "new.lock"
+    first = AdvisoryFileLock(lock_path, timeout_s=1)
+    first.acquire()
+    assert first._fd is not None
+    os.ftruncate(first._fd, 0)
+    with pytest.raises(MemoryBusyError):
+        AdvisoryFileLock(lock_path, timeout_s=0.1).acquire()
+    first.release()
+    with AdvisoryFileLock(lock_path, timeout_s=0.5):
+        pass
 
 
 def test_cross_process_advisory_lock_timeout_and_release(tmp_path: Path) -> None:

@@ -279,7 +279,7 @@ class House:
 @pytest.fixture
 def house(desk: Desk) -> Iterator[House]:
     found = House()
-    desk.pc.home_key.save(KEY)
+    desk.pc.home_key.save(KEY, found.url)
     names = {d: s["attributes"]["friendly_name"] for d, s in found.devices.items()}
     desk.allow(home_address=found.url, home_devices=names)
     yield found
@@ -435,15 +435,17 @@ def test_only_servers_in_the_home_network(monkeypatch: pytest.MonkeyPatch) -> No
 def test_the_access_key_is_encrypted_and_can_be_removed(desk: Desk, house: House) -> None:
     store = desk.pc.home_key
     assert KEY.encode() not in store.path.read_bytes()
-    assert store.load() == KEY
+    assert store.load(house.url) == KEY
+    with pytest.raises(PCControlError, match="another smart-home server"):
+        store.load("http://192.168.1.9:8123")
     desk.do("home.status", device="room")
     assert KEY not in desk.log
     store.path.write_bytes(b"damaged")
     with pytest.raises(PCControlError, match="can't be read"):
-        store.load()
+        store.load(house.url)
     assert store.remove() is True
     with pytest.raises(NotAllowedError, match="connect"):
-        store.load()
+        store.load(house.url)
     for wrong in ("", "short", "with\r\nHeader: x" + "y" * 30):
         with pytest.raises(PCControlError):
-            store.save(wrong)
+            store.save(wrong, house.url)

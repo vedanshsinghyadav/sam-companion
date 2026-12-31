@@ -89,10 +89,13 @@ def _uninstall(home: Path) -> int:
     if ctypes.WinDLL("user32.dll", winmode=0x800).MessageBoxW(None, question, "SAM", 0x24) != 6:
         return 1
     try:
-        uninstall(home)
+        done = uninstall(home)
     except InstallError as exc:
         say("SAM", str(exc))
         return 1
+    if done["in_use"]:
+        say("SAM", "SAM is removed. These files were in use and are still there:\n\n"
+            + "\n".join(done["in_use"]))  # fmt: skip
     return 0
 
 

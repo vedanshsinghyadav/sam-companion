@@ -604,8 +604,13 @@ class _Loadable(FakeModel):
     is_loaded = False
     installed = True
 
+    fits = True
+
     def can_start(self) -> bool:
         return self.installed
+
+    def fits_after(self, _others: Any) -> bool:
+        return self.fits
 
     def release(self) -> bool:
         self.is_loaded = False
@@ -624,7 +629,10 @@ def test_a_model_makes_room_for_another_one() -> None:
     chat.installed = False
     engine._make_room(chat)
     assert sight.is_loaded, "Nothing was gained by freeing it"
-    chat.installed = True
+    chat.installed, chat.fits = True, False
+    engine._make_room(chat)
+    assert sight.is_loaded, "It goes on answering, because the other one is too big"
+    chat.fits = True
     engine._make_room(chat)
     assert not sight.is_loaded
     chat.is_loaded = sight.is_loaded = True

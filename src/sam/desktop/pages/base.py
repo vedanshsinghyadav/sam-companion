@@ -47,6 +47,9 @@ class Page(ScrollPage):
             self.build()
         self.refresh()
 
+    def on_return(self) -> None:
+        """Called when the user comes back from another program while the page is shown."""
+
     def on_hide(self) -> None:
         """Called when another page is shown and when the window closes."""
 
@@ -99,7 +102,7 @@ class Page(ScrollPage):
 
         def press(key: Any) -> None:
             # After the first click the next entry moves up, right under the mouse.
-            if not self.window.is_double_click():
+            if not self.window.is_double_click(str(frame)):
                 command(key)
 
         if not items and empty:

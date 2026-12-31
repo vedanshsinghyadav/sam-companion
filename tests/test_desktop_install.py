@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -758,13 +759,13 @@ def test_the_trial_uses_the_users_own_defaults(home: Path, capfd: Any) -> None:
 
 def test_the_installer_mends_a_half_made_python_folder() -> None:
     text = (ROOT / "Install SAM.cmd").read_text(encoding="utf-8")
-    assert "import sys, pip" in text and "-m venv --clear .venv" in text
+    assert "import pip._internal.commands.install" in text and "-m venv --clear .venv" in text
     voice = next(line for line in text.splitlines() if '"faster-whisper' in line)
     assert voice.endswith("&& goto app")  # Without voice SAM is installed all the same.
 
 
 def test_a_report_about_wrong_settings_does_not_repeat_names(temp_workspace: Path) -> None:
-    config = {"pc": {"workflows": {"HIDDEN_NAME": {"steps": 5}}},
+    config = {"pc": {"workflows": {"HIDDEN_NAME; HIDDEN\nHIDDEN_TOO": {"steps": 5}}},
               "companion": {"custom_modes": {"HIDDEN_MODE": {"manner": 7}}},
               "voice": {"wake": {"phrases": {"HIDDEN_WORD": 1}}}}  # fmt: skip
     (temp_workspace / "config" / "local_config.json").write_text(json.dumps(config))
@@ -774,4 +775,173 @@ def test_a_report_about_wrong_settings_does_not_repeat_names(temp_workspace: Pat
     warnings = str(app.startup_warnings)
     app.shutdown()
     assert "HIDDEN_" in warnings, "Otherwise this shows nothing"
-    assert "HIDDEN_" not in text and "pc.workflows (not shown)" in text
+    assert "HIDDEN" not in text
+    assert "voice.wake.phrases (not shown)" in text  # What comes after it is hidden, too.
+
+
+# Found when the repairs were checked again
+
+
+def test_an_update_never_touches_a_foreign_folder(
+    packages: dict[str, Path], home: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "web project"
+    pages = [other / "app" / p for p in ("page.tsx", "versions/v1/page.tsx", "downloads/a.tsx")]
+    for page in pages:
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("mine")
+    release = update.Release("99.0.0", 1, "0" * 64, "https://example.org/x.whl", "")
+    with pytest.raises(install.InstallError, match="no SAM"):
+        update.use_package(packages[NEW], other)
+    with pytest.raises(install.InstallError, match="no SAM"):
+        update.download(release, other, lambda *_a: pytest.fail("It must not even ask"))
+    assert sorted(p for p in other.rglob("*") if p.is_file()) == sorted(pages)
+    # Also next to SAM only what she made herself goes away.
+    mine = [home / "app" / p for p in ("downloads/mine.txt", "versions/0.0.1/mine.txt")]
+    for path in mine:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mine")
+    update.use_package(packages[NEW], home)
+    install.uninstall(home, places=_places(tmp_path))
+    assert all(path.read_text() == "mine" for path in mine)
+    assert not (home / "app" / "versions" / NEW).exists()
+
+
+def test_shortcuts_of_another_sam_stay_while_it_is_there(home: Path, tmp_path: Path) -> None:
+    second = tmp_path / "second"
+    shutil.copytree(home, second)
+    places = _places(tmp_path)
+    install.install(home, places=places)
+    with pytest.raises(install.InstallError, match="another SAM"):
+        install.install(second, places=places)
+    assert install.status(home, places=places)["shortcuts"]["desktop"]
+    install.uninstall(home, places=places)
+    assert install.install(second, places=places)["shortcuts"]["desktop"]
+
+
+def test_uninstalling_goes_on_if_a_file_is_in_use(home: Path, tmp_path: Path) -> None:
+    places = _places(tmp_path)
+    install.install(home, places=places)
+    icon = home / "app" / "SAM.ico"
+    with icon.open("rb"):
+        done = install.uninstall(home, places=places)
+    assert done["in_use"] == [str(icon)] and not (home / "app" / "launch.pyw").exists()
+
+
+def test_the_command_file_works_in_a_folder_with_hindi_letters(
+    packages: dict[str, Path], home: Path, tmp_path: Path
+) -> None:
+    update.use_package(packages[NEW], home)
+    folder = tmp_path / "संजीव SAM & co"
+    shutil.copytree(home, folder)
+    command = (ROOT / "sam.cmd").read_text(encoding="utf-8")
+    (folder / "sam.cmd").write_text(
+        command.replace("%~dp0.venv\\Scripts\\python.exe", sys.executable), encoding="utf-8",
+        newline="\r\n",
+    )  # fmt: skip
+    done = subprocess.run(  # noqa: S603
+        f'cmd /d /c ""{folder / "sam.cmd"}" version"', capture_output=True, text=True,
+        encoding="utf-8", timeout=60, check=False,
+    )  # fmt: skip
+    assert NEW in done.stdout, done.stdout + done.stderr
+
+
+def test_a_new_version_that_cannot_even_start_is_left_from_the_terminal(
+    packages: dict[str, Path], home: Path
+) -> None:
+    shutil.copytree(ROOT / "src" / "sam", home / "src" / "sam", dirs_exist_ok=True)
+    update.use_package(packages[NEW], home)
+    broken = home / "app" / "versions" / NEW / "sam" / "cli" / "main.py"
+    broken.write_text("raise RuntimeError('broken')")
+
+    def run(*words: str) -> subprocess.CompletedProcess[str]:
+        starter = home / "app" / "launch.pyw"
+        return subprocess.run(  # noqa: S603
+            [sys.executable, str(starter), "--terminal", *words], cwd=home, capture_output=True,
+            text=True, encoding="utf-8", timeout=60, check=False,
+        )  # fmt: skip
+
+    assert "broken" in run("app", "status").stderr
+    assert launcher.read_state(home / "app")["tries"] == 0  # This opens no window.
+    assert "broken" in run("app").stderr
+    assert launcher.read_state(home / "app")["tries"] == 1
+    done = run("app", "rollback")
+    assert done.returncode == 0, done.stderr
+    assert launcher.read_state(home / "app")["version"] == sam.__version__
+
+
+def test_a_start_that_another_one_overtook_keeps_the_new_version(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update.use_package(packages[NEW], home)
+    write = launcher.write_state
+
+    def overtaken(app: Path, state: dict[str, Any]) -> None:
+        write(app, state)  # The other start has done it.
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(launcher, "write_state", overtaken)
+    assert launcher.choose(home) == home / "app" / "versions" / NEW
+
+
+def test_the_way_back_remembers_which_source_was_left(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update.use_package(packages[OLD], home)
+    monkeypatch.setattr(sam, "__version__", OLD)
+    (home / "src" / "sam" / "__init__.py").write_text('__version__ = "9.9.8.5"\n')
+    launcher.write_state(home / "app", {"version": OLD, "chosen": "9.9.8"})
+    (home / "src" / "sam" / "__init__.py").write_text('__version__ = "9.9.8"\n')
+    update.use_package(packages[NEW], home)
+    old = home / "app" / "versions" / OLD
+    assert [launcher.choose(home) for _ in range(4)][2:] == [old, old]
+
+
+def test_a_full_disk_does_not_spoil_the_end(
+    packages: dict[str, Path], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update.use_package(packages[NEW], home)
+    monkeypatch.setattr(sam, "__version__", NEW)
+
+    def full(*_a: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(update, "write_state", full)
+    update.confirm_start(home)
+    assert launcher.read_state(home / "app")["trial"]
+
+
+def test_the_installer_repairs_a_half_unpacked_pip(home: Path) -> None:
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "venv", "--without-pip", str(home / ".venv")], check=True, timeout=60
+    )
+    packages_folder = home / ".venv" / "Lib" / "site-packages"
+    (packages_folder / "pip").mkdir()
+    (packages_folder / "pip" / "__init__.py").write_text('__version__ = "1"\n')
+    (packages_folder / "mine.py").write_text("stays = True")
+    text = (ROOT / "Install SAM.cmd").read_text(encoding="utf-8")
+    text = re.sub(r"-m pip install .*? (\|\||&&)", r"-m pip --version \1", text)
+    text = text.replace("-m sam app install", "-c pass")
+    script = home / "Install SAM.cmd"
+    script.write_text(text, encoding="utf-8", newline="\r\n")
+    done = subprocess.run(  # noqa: S603
+        ["cmd", "/c", str(script)], input="Y\nY\n\n", capture_output=True, text=True,  # noqa: S607
+        timeout=120, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0 and "SAM is installed" in done.stdout, done.stdout + done.stderr
+    assert (packages_folder / "mine.py").is_file() and "Making SAM" not in done.stdout
+
+
+def test_two_copies_of_the_settings_in_one_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sam.core import config
+
+    file = tmp_path / "local_config.json"
+    manager = config.ConfigManager(file, backups_dir=tmp_path / "copies")
+    for number in range(20):
+        file.write_text(str(number))
+        manager.backup_existing()
+    assert [p.read_text() for p in sorted((tmp_path / "copies").iterdir())] == [
+        str(n) for n in range(20)
+    ]

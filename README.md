@@ -69,7 +69,7 @@ The two download tools list every file and its size, wait for your `yes`, and ch
 
 ## Try it
 
-Everything can be done in the window. If you prefer a terminal, run these in the project folder. `.\sam --help` shows everything.
+The window is enough for daily use. A terminal is needed for downloading models, backups of your notes, and workflows of your own. Run these in the project folder; `.\sam --help` shows everything.
 
 | Command | What it does |
 |---|---|
@@ -78,6 +78,7 @@ Everything can be done in the window. If you prefer a terminal, run these in the
 | `.\sam voice standby` | Talk by voice. `M` closes the microphone, `Q` quits |
 | `.\sam avatar on` | Show her figure in conversations |
 | `.\sam memory init` | Create the encrypted memory |
+| `.\sam memory backup` | Save an encrypted copy of your notes, with a passphrase of your own |
 | `.\sam pc on` | Allow PC control; then allow single areas, folders, and apps |
 | `.\sam vision on` | Let her look at the screen when you ask |
 | `.\sam pc history` | See everything she did on the PC |
@@ -92,7 +93,7 @@ Things you can say or type:
 
 ## Privacy and safety
 
-- **Nothing runs in secret.** SAM works only while you keep her open. A sign shows when the microphone is open, or when she looks at the screen or uses the camera.
+- **Nothing runs in secret.** SAM works only while you keep her open. A sign shows when the microphone is open, or when she looks at the screen or uses the camera. With the window closed, the icon by the clock gets a yellow dot.
 - **Sound and pictures are not saved,** and nothing is uploaded. Websites open only if you allow them.
 - **Every change on the PC is shown first** and needs your yes to exactly that. Only opening apps can go without, if you choose so. Files are never overwritten or deleted permanently.
 - **The AI model can't start actions.** Neither can text in a file, a website, or a picture.
@@ -106,8 +107,9 @@ No software is perfectly secure. Details: [Security](docs/SECURITY_POLICY.md) ·
 
 - The AI model is small and can be wrong. Do not rely on it for medical, legal, or financial decisions, or in an emergency.
 - Not tried with the real thing yet: an Android phone, a smart home, Hindi text in pictures, and describing photos. Asking her by voice to look at the screen is also untested.
-- The window is in English and works poorly with screen readers. Updating from GitHub was tested only with stand-ins.
+- The window is in English and works poorly with screen readers. Updating from GitHub to a newer version was tested only with stand-ins.
 - Voice was tested by few people. Without headphones she can hear herself.
+- `.\sam` does not work in a folder whose name contains `%`, `^`, or `;`. Hindi letters and spaces are fine.
 - Tested on one computer: Windows 11, 16 GB of memory, NVIDIA RTX 5060 with 8 GB.
 
 Each guide lists its limits and measurements.
@@ -119,10 +121,20 @@ Each guide lists its limits and measurements.
 | Something does not start | `.\sam diagnose`, `.\sam chat status`, or `.\sam voice status` says what is missing |
 | SAM does not open, or not well | Open it again: after two crashes it starts carefully. The System page writes a report |
 | Settings are damaged | `.\sam config --reset` makes a backup and starts with the defaults |
-| "Interrupted restore" | `.\sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"` |
-| "Memory database file is missing or empty" | Restore a backup, or put `data/memory/memory.sqlite` back |
+| A change of the memory did not finish | `.\sam memory status` says which one: see [the three cases](#an-unfinished-change-of-the-memory) |
+| A file of the memory is missing | Put the file back into `data/memory`, or restore a backup: `.\sam memory restore FOLDER --confirm "RESTORE SAM MEMORY"` |
 | Personality integrity error | `git checkout -- src/sam/personality/constitution.json` |
 | Hindi turns into `?` when you pipe text | First run `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` |
+
+### An unfinished change of the memory
+
+SAM leaves everything as it is until you decide. `.\sam memory status` shows one of these under `recovery_artifacts`:
+
+| It shows | What helps |
+|---|---|
+| `rotation_...` (changing the key) | `.\sam memory reconcile` finishes the change. No note is lost |
+| `interrupted_restore_artifacts` | `.\sam memory restore-rollback --confirm "ROLLBACK SAM RESTORE"` brings back the notes from before |
+| `interrupted_wipe` | `.\sam memory wipe --confirm "WIPE SAM MEMORY"` finishes deleting. The notes cannot be saved any more, except from a backup |
 
 ## For developers
 

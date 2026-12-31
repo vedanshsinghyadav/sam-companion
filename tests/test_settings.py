@@ -461,3 +461,20 @@ def test_rebase_keeps_both_changes() -> None:
     assert core_config.rebase(old, mine, latest) == {
         "a": 2, "b": {"x": 5, "y": [1, 2]}, "c": 7, "other": True, "new.with.dots": {"z": 1},
     }  # fmt: skip
+
+
+def test_a_folder_that_was_taken_back_stays_away() -> None:
+    work, new = {"path": "C:\\Work", "access": "write"}, {"path": "C:\\New", "access": "read"}
+    old = {"pc": {"folders": [work], "apps": ["Notepad", "Paint"]}}
+    mine = {"pc": {"folders": [work, new], "apps": ["Notepad"]}}
+    latest = {"pc": {"folders": [], "apps": ["Notepad", "Paint", "Calculator"]}}
+    assert core_config.rebase(old, mine, latest) == {
+        "pc": {"folders": [new], "apps": ["Notepad", "Calculator"]}
+    }
+    # A changed kind of access replaces the entry, and the order of other lists is kept.
+    wider = {"pc": {"folders": [work | {"access": "run"}]}}
+    assert core_config.rebase({"pc": {"folders": [work]}}, wider, old)["pc"]["folders"] == [
+        work | {"access": "run"}
+    ]
+    place = [{"position": p} for p in ([1, 2], [1, 5], [7, 2])]
+    assert core_config.rebase(*place) == {"position": [1, 5]}

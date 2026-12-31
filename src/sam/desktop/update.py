@@ -15,6 +15,7 @@ import hashlib
 import http.client
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -33,7 +34,14 @@ from urllib.parse import urlsplit
 
 import sam
 from sam.core.errors import SamError
-from sam.desktop.install import app_folder, install_from_source, windowed_python, write_launcher
+from sam.desktop.install import (
+    app_folder,
+    check_home,
+    install_from_source,
+    remove_versions,
+    windowed_python,
+    write_launcher,
+)
 from sam.desktop.launcher import (
     folder_of,
     read_state,
@@ -42,6 +50,8 @@ from sam.desktop.launcher import (
     version_key,
     write_state,
 )
+
+logger = logging.getLogger(__name__)
 
 REPOSITORY = "vedanshsinghyadav/sam-companion"
 _API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -135,6 +145,7 @@ def download(release: Release, home: Path, get: Get = _get) -> Path:
         raise UpdateError("You already have the newest version.")
     if not release.url:
         raise UpdateError("This release has no file for updates. See its page on GitHub.")
+    check_home(home)
     data = get(release.url, _MAX_BYTES)
     if hashlib.sha256(data).hexdigest() != release.sha256:
         raise UpdateError("The checksum is wrong, so the file was thrown away.")
@@ -251,9 +262,9 @@ def back_up(home: Path) -> Path:
     config = home / "config" / "local_config.json"
     if config.is_file():
         shutil.copy2(config, target)
-    for name in ("memory", "home"):
-        if (home / "data" / name).is_dir():
-            shutil.copytree(home / "data" / name, target / name)
+    # Not the key of the smart home: whoever disconnects it must not find a copy here.
+    if (home / "data" / "memory").is_dir():
+        shutil.copytree(home / "data" / "memory", target / "memory")
     for old in sorted(p for p in folder.iterdir() if p.is_dir())[:-_KEPT]:
         shutil.rmtree(old, ignore_errors=True)
     return target
@@ -283,6 +294,7 @@ def try_version(home: Path, folder: Path) -> str | None:
 
 def use_package(package: Path, home: Path, *, first: bool = False) -> str:
     """Unpack a checked package next to the version in use, try it, and switch to it."""
+    check_home(home)
     version, app = check_package(package), app_folder(home)
     state = read_state(app)
     installed = str(state["version"]) if folder_of(app, state.get("version")) else ""
@@ -309,22 +321,17 @@ def use_package(package: Path, home: Path, *, first: bool = False) -> str:
     backup = back_up(home)
     state = read_state(app)
     before = state.get("version")
+    kept = {"chosen": state["chosen"]} if "chosen" in state else {}
     if runs_source(home, state):
+        kept = {}
         before = install_from_source(home)  # So that there is something to go back to.
     write_launcher(home)
     write_state(
         app, {"version": version, "previous": before, "trial": True, "tries": 0,
-              "backup": backup.name}
+              "backup": backup.name} | kept
     )  # fmt: skip
-    _tidy(app, keep={version, before})
+    remove_versions(app, keep={version, before})
     return version
-
-
-def _tidy(app: Path, keep: set[str | None]) -> None:
-    for folder in (app / "versions").iterdir():
-        if folder.name not in keep:
-            shutil.rmtree(folder, ignore_errors=True)
-    shutil.rmtree(app / "downloads", ignore_errors=True)
 
 
 def confirm_start(home: Path) -> None:
@@ -334,7 +341,10 @@ def confirm_start(home: Path) -> None:
     if state.get("trial") and state.get("version") == sam.__version__:
         state.pop("trial")
         state.pop("tries", None)
-        write_state(app, state)
+        try:
+            write_state(app, state)
+        except OSError as exc:  # Such as a full disk. The next start confirms it.
+            logger.warning("The new version could not be confirmed (%s).", type(exc).__name__)
 
 
 def can_go_back(home: Path) -> str | None:

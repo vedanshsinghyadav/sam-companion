@@ -6,13 +6,13 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Off
 
 ---
 
-## [1.1.0] — V11 (not released) — Performance, Control Center & Windows App
+## [1.1.0] — V11 (2026-12-31) — Performance, Control Center & Windows App
 
 See the [V11 design](docs/V11_CONTROL_CENTER_DESIGN.md).
 
 ### Added
-- **A window for everything:** Chat, personality, voice, avatar, AI models, features, memory, permissions, and system. No terminal needed.
-- **SAM on the desktop and in the Start menu,** with her own icon. Opening her again shows the open window. Optional: an icon by the clock, and opening when you sign in.
+- **A window for everything:** Chat, personality, voice, avatar, AI models, features, memory, permissions, and system. Daily use needs no terminal.
+- **SAM on the desktop and in the Start menu,** with her own icon. Opening her again shows the open window. Optional: an icon by the clock, with a yellow dot while the microphone is on, and opening when you sign in.
 - **`Install SAM.cmd`** for a new computer. It asks before each download.
 - **Updates on request,** checked and tried before use, with a way back. If a new version does not open, SAM goes back by herself.
 - **One settings engine:** Every change is checked, saved safely, and backed up. More access needs a yes that names it. Settings can be exported, imported, reset, and restored.
@@ -24,7 +24,12 @@ See the [V11 design](docs/V11_CONTROL_CENTER_DESIGN.md).
 ### Changed
 - Commands start about a third faster, because they load only what they need.
 - Speech needs about 740 MB less reserved memory, and frees almost everything afterwards.
-- `.\sam` works without installing the project into Python first.
+- `.\sam` works without installing the project into Python first, and uses the updated version after an update.
+- Several SAM programs can change settings at the same time without undoing each other.
+- `.\sam memory wipe` also removes the encrypted copies that SAM makes before updates.
+
+### Fixed
+- Two independent reviews before the release found 80 faults, mostly in the new window, the settings, and the installer. Two small ones are accepted, and the others are repaired. The [status report](docs/releases/V11_STATUS_REPORT.md#5-found-and-repaired-while-testing) names the most important ones.
 
 No new package.
 

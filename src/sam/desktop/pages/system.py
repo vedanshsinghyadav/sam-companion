@@ -82,14 +82,14 @@ class SystemPage(Page):
 
     def _set_login(self, on: bool) -> None:
         self.window.run(
-            lambda: install.set_login(self._home, on), lambda _r: self.refresh(),
-            failed=self.refresh,
+            lambda: install.set_login(self._home, on), lambda _r: self.window.refresh(),
+            failed=self.window.refresh,
         )  # fmt: skip
 
     def _install(self) -> None:
         def done(_result: Any) -> None:
             self.window.notice("SAM is now on the desktop and in the Start menu.")
-            self.refresh()
+            self.window.refresh()
 
         self.window.run(lambda: install.install(self._home), done)
 
@@ -167,8 +167,8 @@ class SystemPage(Page):
 
     def _export(self) -> None:
         text = (
-            "The file has how SAM talks, sounds, and looks, and which features are on. "
-            "Permissions, folders, apps, devices, notes, and keys are not in it."
+            "The file has how SAM talks, sounds, and looks. Permissions, folders, apps, devices, "
+            "notes, keys, and which features are on are not in it."
         )
         if not self.window.ask("Save the settings", text, "Choose a place"):
             return

@@ -61,6 +61,7 @@ def create_engine(
     memory: MemoryManager | None = None,
     free_gpu_mb: Callable[[], float | None],
     free_ram_mb: Callable[[], float],
+    on_freed: Callable[[], None] = lambda: None,
     memory_on: Callable[[], bool] = lambda: True,
     pc: Callable[[], PCLink | None] = lambda: None,
 ) -> ConversationEngine:
@@ -101,6 +102,7 @@ def create_engine(
         constitution,
         pc=pc,
         sight=sight,
+        on_freed=on_freed,
         memory=memory_link(config, memory, memory_on),
         settings=engine_settings(config),
     )

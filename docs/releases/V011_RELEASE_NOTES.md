@@ -1,6 +1,6 @@
 # SAM V11 (`v1.1.0`) — Performance, Control Center & Windows App: Release Notes
 
-Tested on Windows 11 with Python 3.12: 2,696 automated tests passed, 13 skipped, 0 failed.
+Tested on Windows 11 with Python 3.12: 2,769 automated tests passed, 13 skipped, 0 failed.
 
 ## What is new
 
