@@ -371,9 +371,16 @@ class ControlCenter:
 
     def press_listen(self) -> None:
         """The button. The second click of a double click would undo the first one."""
-        if time.monotonic() - self._pressed > _PRESS_AGAIN_S:
-            self._pressed = time.monotonic()
+        if not self.is_double_click():
             self.toggle_listening()
+
+    def is_double_click(self) -> bool:
+        """Whether this press comes right after another one, so that nobody can have meant it."""
+        now, before = time.monotonic(), self._pressed
+        if now - before <= _PRESS_AGAIN_S:
+            return True
+        self._pressed = now
+        return False
 
     def toggle_listening(self) -> None:
         if not self.ready:

@@ -96,12 +96,18 @@ class Page(ScrollPage):
         for child in frame.winfo_children():
             child.destroy()
         px = self.theme.px
+
+        def press(key: Any) -> None:
+            # After the first click the next entry moves up, right under the mouse.
+            if not self.window.is_double_click():
+                command(key)
+
         if not items and empty:
             ttk.Label(frame, text=empty, style="Quiet.TLabel").pack(anchor="w", pady=px(6))
         for name, details, key in items:
             line = ttk.Frame(frame)
             line.pack(fill="x", pady=px(4))
-            button = ttk.Button(line, text=action, command=partial(command, key))
+            button = ttk.Button(line, text=action, command=partial(press, key))
             button.pack(side="right")
             ttk.Label(line, text=name).pack(anchor="w")
             if details:

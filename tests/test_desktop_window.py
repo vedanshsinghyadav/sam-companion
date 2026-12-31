@@ -1076,3 +1076,17 @@ def test_a_new_voice_appears_without_a_restart(desk: Rig, temp_workspace: Path) 
     texts = {str(x.cget("text")) for x in desk.widgets("voice", ttk.Label)}
     assert not any(x.startswith("Speech recognition is not installed") for x in texts)
 
+
+def test_a_double_click_removes_one_entry(desk: Rig) -> None:
+    window = desk.window
+    window.service.app.save_pc_config({"sites": ["a.example", "b.example", "c.example"]})
+    window.show("permissions")
+    desk.settle()
+    desk.press("permissions", "Remove")
+    desk.until(lambda: len(window.value("pc.sites")) == 2)
+    desk.press("permissions", "Remove")
+    desk.settle()
+    assert window.value("pc.sites") == ["b.example", "c.example"]
+    window._pressed = float("-inf")  # Later it is a click of its own.
+    desk.press("permissions", "Remove")
+    desk.until(lambda: window.value("pc.sites") == ["c.example"])
